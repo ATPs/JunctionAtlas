@@ -1,0 +1,15 @@
+*.egg-info/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+/build/
+/dist/
+
+# Local configuration and generated catalogs
+.env
+.env.*
+!.env.example
+/junctionatlas.toml
+*.duckdb*

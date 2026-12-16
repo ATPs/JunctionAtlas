@@ -1,0 +1,10 @@
+release 20261215
+{"name": "autocomplete", "first_ms": 476.43, "p50_ms": 26.27, "p95_ms": 28.05, "peak_rss_kib": 158916}
+{"name": "detail", "first_ms": 289.76, "p50_ms": 301.22, "p95_ms": 312.84, "peak_rss_kib": 229100}
+{"name": "STMN2", "first_ms": 473.19, "p50_ms": 477.625, "p95_ms": 522.9, "peak_rss_kib": 311932}
+{"name": "TP53", "first_ms": 1148.11, "p50_ms": 1149.405, "p95_ms": 1194.04, "peak_rss_kib": 546880}
+{"name": "MAPT", "first_ms": 721.89, "p50_ms": 717.92, "p95_ms": 742.79, "peak_rss_kib": 546880}
+{"name": "run export", "first_ms": 288.46, "p50_ms": 297.06, "p95_ms": 307.1, "peak_rss_kib": 546880}
+Broad query bounded This selection is too large. Narrow the interval or use exact matching.
+broad ms 179.96
+4 clients STMN2 ms 454.34000000000003 4538.85 max RSS KiB 546880

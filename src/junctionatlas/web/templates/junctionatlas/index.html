@@ -1,0 +1,77 @@
+{% extends shell %}
+{% load static %}
+{% block page_title %}JunctionAtlas · Splice junction discovery{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}">
+<script type="module" src="{% static 'junctionatlas/atlas.js' %}"></script>
+{% endblock %}
+{% block content %}
+<main class="ja" id="ja" data-root="{{ root }}">
+  <header class="ja-head">
+    <div class="ja-width">
+      <div class="ja-brand">
+        <svg width="43" height="28" aria-hidden="true"><path d="M3 21Q15 -14 35 21M3 21Q11 3 18 21" stroke="#91ddd1" stroke-width="2" fill="none"/><path stroke="#f8a373" stroke-width="5" d="M0 21h7m8 0h6m10 0h7"/></svg>
+        JunctionAtlas
+      </div>
+      <div>Human · GRCh38 &nbsp; / &nbsp; GENCODE v50</div>
+      <a href="#ja-guide">How to read the evidence</a>
+    </div>
+  </header>
+  <div class="ja-width ja-body">
+    <form id="ja-form" autocomplete="off">
+      <div class="ja-search">
+        <label>Search by
+          <select name="mode"><option value="auto">Gene or transcript</option><option value="exact">Exact junction</option><option value="contained">Contained in region</option><option value="overlap">Overlapping region</option></select>
+        </label>
+        <label class="ja-grow">Gene, alias, Ensembl ID or coordinates
+          <input name="q" required maxlength="160" list="ja-suggestions" placeholder="STMN2 or chr8:79613938-79615701 (+)">
+          <datalist id="ja-suggestions"></datalist>
+        </label>
+        <button class="ja-primary" type="submit">Explore →</button>
+      </div>
+      <div class="ja-examples">Try <button type="button" data-eg="STMN2">STMN2</button><button type="button" data-eg="TP53">TP53</button><button type="button" data-eg="MAPT">MAPT</button><button type="button" data-eg="chr8:79613938-79615701 (+)">Exact intron</button><span>1-based, both intron ends included</span></div>
+      <div class="ja-controls">
+        <label>Primary cohort<select name="cohort"></select></label>
+        <label>Compare with<select name="compare"></select></label>
+        <label>Reads per run ≥<input name="min_reads" type="number" value="4" min="1" max="4294967295" required></label>
+        <label>Primary runs ≥<input name="min_runs" type="number" value="1" min="1" max="4294967295" required></label>
+        <label class="ja-grow">Discovery order<select name="rank"><option value="balanced">Balanced selection</option><option value="prevalent">Most prevalent</option><option value="outside">Outside reference · ≥2 runs</option><option value="recurring">Recurring across studies</option><option value="all">All source junctions</option></select></label>
+      </div>
+      <details id="ja-filters"><summary>Filter by tissue, study or cell line</summary>
+        <div class="ja-controls" id="ja-fields"></div>
+        <p>Enter an exact value or separate several with |. Filters within each cohort are combined.</p>
+        <button class="ja-primary">Apply filters</button> <button type="button" id="ja-reset">Reset filters</button>
+      </details>
+    </form>
+    <div id="ja-message" role="status" aria-live="polite"></div>
+    <div id="ja-results" hidden>
+      <div class="ja-bar"><div><h1 id="ja-heading"></h1><p id="ja-meta"></p></div><div id="ja-download"></div></div>
+      <section>
+        <div class="ja-bar"><h2>Splicing landscape</h2>
+          <div class="ja-legend"><span>Reference pair</span><span>Outside reference</span><span>Unknown</span></div>
+        </div>
+        <div class="ja-bar">
+          <label>Reference transcript<select id="ja-tx"></select></label>
+          <div id="ja-zoom"><button data-pan="-1" aria-label="Pan left">←</button><button data-zoom="0.5">Zoom in</button><button data-zoom="2">Zoom out</button><button data-pan="1" aria-label="Pan right">→</button><button data-zoom="0">Fit</button></div>
+        </div>
+        <div class="ja-scroll" id="ja-browser"></div>
+        <div id="ja-caption" aria-live="polite"></div>
+        <p id="ja-limit"></p>
+      </section>
+      <div class="ja-split">
+        <section id="ja-match"><h2>Junctions</h2><p id="ja-count"></p><div id="ja-rows" class="ja-scroll"></div><div id="ja-pages"></div></section>
+        <section id="ja-evidence" aria-live="polite"></section>
+      </div>
+      <section id="ja-recs" hidden></section>
+      <section id="ja-runs" hidden></section>
+    </div>
+    <section id="ja-guide">
+      <h2>How to read the evidence</h2>
+      <details><summary>What counts as support?</summary><p>A run qualifies when its read count reaches your threshold. Detection divides qualifying runs by all selected records with a positive dataset-wide junction count. Missing tissue labels are kept separate. Zero observed reads cannot establish biological absence. Counts reflect depth and expression. They do not measure PSI or validate a full-length transcript.</p></details>
+      <details><summary>How are junctions and studies ranked?</summary><p>Balanced selection cycles through prevalence, outside-reference pairs supported by at least two runs, and recurrence across at least two study accessions each with at least two supporting sample IDs. Ranking uses the primary cohort. All source junctions includes observations below threshold or unique to the comparison cohort. An exact query keeps its requested coordinates regardless of threshold.</p><p>Studies for a junction are ordered by supporting sample accessions, detection fraction and median qualifying reads. Sample and study IDs do not guarantee independent biological replication. CCLE is selected within human SRA. The two cohorts can overlap.</p></details>
+      <details><summary>What does the annotation mean?</summary><p>Reference matches require both intron boundaries on the correct strand in one GENCODE v50 transcript. Outside-reference pairs may reuse two known sites. Historical Snaptron annotations use other releases and can match without strand. Locus containment alone does not establish gene membership.</p></details>
+    </section>
+    <noscript>Enable JavaScript for the interactive browser, or use the JunctionAtlas CLI.</noscript>
+  </div>
+</main>
+{% endblock %}

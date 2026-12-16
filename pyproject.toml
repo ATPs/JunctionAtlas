@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "JunctionAtlas"
+version = "0.1.0"
+description = "Investigate splice junctions against local Snaptron Parquet collections"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["duckdb>=1.4.4,<2"]
+
+[project.optional-dependencies]
+web = ["Django>=5.2,<6"]
+
+[project.scripts]
+junctionatlas = "junctionatlas.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"junctionatlas.web" = ["templates/junctionatlas/*.html", "static/junctionatlas/*"]

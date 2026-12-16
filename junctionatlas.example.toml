@@ -1,0 +1,12 @@
+# Relative paths resolve from the TOML file's directory.
+release = "20261215"
+raw = "../raw/snaptron_junctions"
+catalog = "../processed/20261215/catalog.duckdb"
+gtf = "/data1/pub/genome/Human/humanGENCODE/gencode.v50.annotation.gtf.gz"
+fai = "/data1/pub/genome/Human/humanGENCODE/GRCh38.p14.genome.fa.fai"
+hgnc = "/data1/pub/genome/Human/HGNC/raw/2026-10-01/hgnc_complete_set.txt.gz"
+reference = "GENCODE v50"
+threads = 4
+memory_mb = 3072
+concurrency = 2
+max_observations = 12000000
