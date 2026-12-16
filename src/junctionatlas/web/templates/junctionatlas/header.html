@@ -1,0 +1,19 @@
+  <header class="ja-head">
+    <div class="ja-width ja-head-inner">
+      <a class="ja-brand" href="{{ root }}">
+        <svg width="42" height="28" viewBox="0 0 43 28" aria-hidden="true">
+          <path d="M3 21Q15 -12 35 21M3 21Q11 3 18 21" stroke="#8de2d5" stroke-width="2.1" stroke-linecap="round" fill="none"/>
+          <path stroke="#f8a373" stroke-width="5" stroke-linecap="round" d="M1 21h6m9 0h5m11 0h6"/>
+        </svg>
+        <span>JunctionAtlas</span>
+      </a>
+      <span id="ja-reference" class="ja-ref-pill">Splice junction discovery</span>
+      <div class="ja-head-right">
+        {% if request.path == help_url %}
+          <a class="ja-help-btn" href="{{ root }}">← Return to search</a>
+        {% else %}
+          <a class="ja-help-btn" href="{{ help_url }}">Help &amp; API</a>
+        {% endif %}
+      </div>
+    </div>
+  </header>

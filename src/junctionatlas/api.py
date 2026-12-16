@@ -1,7 +1,7 @@
 """All public operations use a bounded read-only catalog connection per request."""
 
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import csv
 from io import StringIO
 import json
@@ -9,7 +9,14 @@ from pathlib import Path
 from threading import BoundedSemaphore
 
 from . import locus, source
-from .query import Query, QueryError, Unavailable, configuration, junction_key
+from .query import (
+    Query,
+    QueryError,
+    RegionTooLarge,
+    Unavailable,
+    resolve_config,
+    junction_key,
+)
 from .ranking import rank, RULE
 
 EMPTY = dict(
@@ -30,6 +37,10 @@ EMPTY = dict(
 class JunctionAtlas:
     def __init__(self, config, connection_factory=None):
         self.config = config
+        self.species = config.get("species", "human")
+        self.assembly = config.get(
+            "assembly", "GRCm38" if self.species == "mouse" else "GRCh38"
+        )
         self.factory = connection_factory
         self.slots = BoundedSemaphore(int(config.get("concurrency", 2)))
         self.sizes = {}
@@ -40,8 +51,8 @@ class JunctionAtlas:
                     self.sizes[name] = int(size)
 
     @classmethod
-    def from_config(cls, path, **kwargs):
-        return cls(configuration(path), **kwargs)
+    def from_config(cls, path, species=None, assembly=None, **kwargs):
+        return cls(resolve_config(path, species, assembly), **kwargs)
 
     @contextmanager
     def _connection(self):
@@ -70,7 +81,7 @@ class JunctionAtlas:
                 if (
                     info.get("release") != str(cfg["release"])
                     or info.get("schema_version") != "1"
-                    or info.get("assembly") != "GRCh38"
+                    or info.get("assembly") != self.assembly
                 ):
                     raise Unavailable(
                         "Unexpected catalog version. Check the release configuration."
@@ -84,7 +95,12 @@ class JunctionAtlas:
             for dataset, chrom in c.execute(
                 "SELECT DISTINCT dataset,chrom FROM junction_files"
             ).fetchall():
-                source.files(c, self.config, dataset, chrom)
+                source.files(
+                    c,
+                    self.config,
+                    dataset,
+                    "chrM" if self.assembly == "GRCm39" and chrom == "other" else chrom,
+                )
             return dict(
                 catalog=info,
                 genes=c.execute("SELECT count(*) FROM genes").fetchone()[0],
@@ -94,13 +110,55 @@ class JunctionAtlas:
                 ),
             )
 
+    def mapping(self, identifier):
+        """Return both mouse coordinates or a rejection reason for an srav1m ID."""
+        with self._connection() as (c, _):
+            return source.mapping(c, self.config, identifier)
+
     def suggest(self, prefix):
         with self._connection() as (c, _):
             return locus.suggestions(c, prefix)
 
+    def transcripts(self, identifier):
+        """Load every exon of one annotated gene, independently of observation limits."""
+        with self._connection() as (db, info):
+            gene = locus.region(db, Query(identifier))
+            if "gene_id" not in gene:
+                raise QueryError("Select a gene or a transcript to draw its isoforms.")
+            data = locus.rows(
+                db,
+                """
+                SELECT transcript_id, list([lo,hi] ORDER BY lo,hi) AS exons,
+                       sum(hi-lo+1)::BIGINT AS bases
+                FROM exons WHERE gene_id=? GROUP BY transcript_id
+                ORDER BY bases DESC, transcript_id
+            """,
+                [gene["gene_id"]],
+            )
+            if not data:
+                raise QueryError("No exon models available for this gene.")
+            from .cds import lookup
+
+            coding = lookup(db, self.config, gene["gene_id"])
+            if coding is not None:
+                for tx in data:
+                    tx["cds"] = coding.get(tx["transcript_id"], [])
+            return {
+                **gene,
+                "transcripts": data,
+                "reference": info["reference"],
+                "assembly": self.assembly,
+            }
+
+    def filter_catalog(self, query, field):
+        from .discovery import catalog_options
+
+        with self._connection() as (db, _):
+            return catalog_options(db, self.config, query, field)
+
     def options(self, q, field, prefix=""):
         with self._connection() as (c, _):
-            return source.options(c, q, field, prefix)
+            return source.options(c, self.config, q, field, prefix)
 
     def gene(self, symbol, **filters):
         return self.search(Query(symbol, **filters))
@@ -112,15 +170,18 @@ class JunctionAtlas:
         return self.detail(Query(coordinates, mode="exact", **filters))
 
     def _prepare(self, c, info, q):
+        if q.compare == "auto":
+            default = "gtex" if self.species == "human" else "smartseq"
+            q = replace(q, compare="bulk" if q.cohort == default else default)
         loc = locus.region(c, q)
         if self.sizes and (
             loc["chrom"] not in self.sizes or loc["hi"] > self.sizes[loc["chrom"]]
         ):
             raise QueryError(
-                "Contig or coordinates outside the configured GRCh38 assembly."
+                f"Contig or coordinates outside the configured {self.assembly} assembly."
             )
         if q.mode != "exact" and loc["hi"] - loc["lo"] >= 2_000_000:
-            raise QueryError(
+            raise RegionTooLarge(
                 "Choose a region of at most 2 Mb or search an exact junction."
             )
         cohorts = []
@@ -149,17 +210,21 @@ class JunctionAtlas:
         for item in cohorts:
             item["unit"] = "indexed record" if item["dataset"] == "gtexv2" else "run"
         return dict(
-            location=loc, cohorts=cohorts, query=asdict(q), version=info, ranking=RULE
+            location=loc,
+            cohorts=cohorts,
+            query={**asdict(q), "species": self.species, "assembly": self.assembly},
+            version=info,
+            ranking=RULE,
         ), records
 
     def _landscape(self, c, info, q):
         result, records = self._prepare(c, info, q)
         ordered, counts = rank(records.values(), q)
-        if q.mode == "exact":
+        if q.mode == "exact" and q.rank != "uncatalogued":
             ordered = sorted(records.values(), key=junction_key)
         pin = records.get(q.pin)
         shown = ordered[:30]
-        if pin and pin not in shown:
+        if pin and pin not in shown and q.rank != "uncatalogued":
             shown = [pin, *shown[:29]]
         result.update(
             counts=counts, total=len(ordered), unfiltered=len(records), shown=shown
@@ -170,10 +235,20 @@ class JunctionAtlas:
         with self._connection() as (c, info):
             result, ordered = self._landscape(c, info, q)
             result["models"] = locus.models(c, result["location"], q.transcript)
+            m = result["models"]
+            if m["selected"]:
+                from .cds import lookup
+
+                tx = next(
+                    t for t in m["transcripts"] if t["transcript_id"] == m["selected"]
+                )
+                coding = lookup(c, self.config, tx["gene_id"], m["selected"])
+                if coding is not None:
+                    m["cds"] = coding.get(m["selected"], [])
             offset = (q.page - 1) * q.size
             result["rows"] = ordered[offset : offset + q.size]
             result["recommendations"] = []
-            if q.cohort != "gtex" and result["shown"]:
+            if q.rank != "uncatalogued" and q.cohort != "gtex" and result["shown"]:
                 ids = [
                     r["tracks"][0]["id"]
                     for r in result["shown"]
@@ -193,7 +268,19 @@ class JunctionAtlas:
             if len(records) > 1:
                 raise QueryError("Multiple strands observed. Select a strand.")
             row = next(iter(records.values()))
-            result.update(junction=row, groups=[], studies=[])
+            matching = locus.rows(
+                c,
+                """
+                SELECT DISTINCT i.gene_id,g.symbol,i.transcript_id
+                FROM introns i JOIN genes g USING(gene_id)
+                WHERE i.chrom=? AND i.lo=? AND i.hi=? AND i.strand=?
+                ORDER BY g.symbol,i.transcript_id
+            """,
+                [row["chrom"], row["lo"], row["hi"], row["strand"]],
+            )
+            result.update(
+                junction=row, groups=[], studies=[], matching_transcripts=matching
+            )
             for i, group in enumerate(result["cohorts"]):
                 gt = group["dataset"] == "gtexv2"
                 observed = row["tracks"][i]["id"]
@@ -332,10 +419,18 @@ class JunctionAtlas:
                     "fraction",
                     "snaptron_annotated",
                 ]
+                if self.assembly == "GRCm39":
+                    measures.extend(["mm10_start", "mm10_end", "mm10_strand"])
+                site_fields = (
+                    ["site_class", "donor_known", "acceptor_known"]
+                    if q.rank == "uncatalogued"
+                    else []
+                )
                 yield line(
                     [
                         "key",
                         "reference_match",
+                        *site_fields,
                         "gene_ids",
                         "track",
                         "dataset",
@@ -355,12 +450,13 @@ class JunctionAtlas:
                                 [
                                     row["key"],
                                     row["reference"],
+                                    *[row[k] for k in site_fields],
                                     ",".join(row["genes"]),
                                     i,
                                     group_info["dataset"],
                                     group_info["cohort"],
                                     group_info["eligible"],
-                                    *[r[k] for k in measures],
+                                    *[r.get(k) for k in measures],
                                     *meta,
                                 ]
                             )

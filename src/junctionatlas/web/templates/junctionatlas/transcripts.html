@@ -1,0 +1,115 @@
+<div class="ja-card-surface ja-figure-head">
+  <label class="ja-grow">Gene<select id="ja-gene"></select></label>
+  <div class="ja-exports">
+    <span class="ja-dl-label">Export publication figure</span>
+    <button type="button" data-format="pdf">PDF</button>
+    <button type="button" data-format="svg">SVG</button>
+    <button type="button" data-format="png">PNG</button>
+  </div>
+</div>
+
+<div class="ja-studio">
+  <div class="ja-studio-main">
+    <section class="ja-card-surface ja-preview-card">
+      <div class="ja-bar">
+        <div>
+          <h2 id="ja-figure-name">Transcript structures</h2>
+          <p id="ja-figure-status" role="status"></p>
+        </div>
+        <button type="button" class="ja-btn-ghost" id="ja-figure-reset">Reset settings</button>
+      </div>
+
+      <div class="ja-bar ja-zoom-bar">
+        <p class="ja-muted">Drag across preview to zoom · <strong id="ja-region-label" class="ja-mono">Full gene</strong></p>
+        <div class="ja-action-group">
+          <button type="button" id="ja-undo-region" class="ja-btn-ghost" disabled>Undo zoom</button>
+          <button type="button" id="ja-fit-gene" class="ja-btn-ghost" disabled>Fit gene</button>
+        </div>
+      </div>
+
+      <div id="ja-figure-wrap" class="ja-scroll ja-figure-wrap" data-loading="false">
+        <span class="ja-figure-loading-pill" aria-hidden="true">Updating preview…</span>
+        <img id="ja-figure" alt="Aligned transcript exon structures" hidden>
+      </div>
+    </section>
+
+    <section class="ja-card-surface ja-models-card">
+      <div id="ja-model-actions" class="ja-bar">
+        <div>
+          <h3>Include transcripts <span id="ja-model-count" class="ja-badge ja-badge-subtle"></span></h3>
+          <p id="ja-model-note" class="ja-muted"></p>
+        </div>
+        <div class="ja-action-group">
+          <input type="search" id="ja-model-filter" class="ja-inline-search" placeholder="Filter transcripts…" aria-label="Filter transcript models">
+          <button type="button" id="ja-carrying" class="ja-pill-btn ja-pill-accent" hidden></button>
+          <button type="button" id="ja-all" class="ja-btn-ghost">Select all</button>
+          <button type="button" id="ja-none" class="ja-btn-ghost">Clear</button>
+        </div>
+      </div>
+      <div id="ja-models"></div>
+    </section>
+  </div>
+
+  <form id="ja-style" class="ja-card-surface ja-style-sidebar" autocomplete="off">
+    <div class="ja-style-group">
+      <h3>Layout &amp; scale</h3>
+      <label>Scale
+        <select name="scale">
+          <option value="compressed">Compressed introns</option>
+          <option value="proportional">Proportional to genomic distance</option>
+        </select>
+      </label>
+      <label>Intron cap (bp)<input name="max_intron" type="number" min="20" max="100000" value="500" required></label>
+      <label>Direction
+        <select name="direction">
+          <option value="genomic">Genomic · increasing coordinates</option>
+          <option value="transcription">Transcript · 5′ to 3′</option>
+        </select>
+      </label>
+      <label>Highlight differences from<select name="reference"></select></label>
+      <label>Transcript order
+        <select name="order">
+          <option value="bases">Longest spliced length first</option>
+          <option value="exons">Most exons first</option>
+          <option value="id">Transcript ID</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="ja-style-group">
+      <h3>Annotations</h3>
+      <div class="ja-check-stack">
+        <label class="ja-check"><input type="checkbox" name="show_labels" checked>Transcript IDs</label>
+        <label class="ja-check"><input type="checkbox" name="show_arrows" checked>Strand arrows</label>
+        <label class="ja-check"><input type="checkbox" name="show_axis" checked>Genomic axis</label>
+        <label class="ja-check"><input type="checkbox" name="exon_numbers">Exon numbers</label>
+        <label class="ja-check"><input type="checkbox" name="show_cds" checked>Show CDS blocks</label>
+      </div>
+      <p id="ja-cds-note" class="ja-muted"></p>
+      <label>Intron line width (pt)<input name="line_width" type="number" min="0.25" max="3" step="0.05" value="0.75" required></label>
+    </div>
+
+    <div class="ja-style-group">
+      <h3>Publication &amp; export</h3>
+      <label>Figure title<input name="title" maxlength="120" placeholder="Optional"></label>
+      <div class="ja-pair">
+        <label>Width (in)<input name="width" type="number" min="4" max="18" step="0.1" value="8.5" required></label>
+        <label>Row height (in)<input name="row_height" type="number" min="0.18" max="1" step="0.01" value="0.28" required></label>
+        <label>Font
+          <select name="font">
+            <option value="sans">Sans serif</option>
+            <option value="serif">Serif</option>
+            <option value="mono">Monospace</option>
+          </select>
+        </label>
+        <label>Size (pt)<input name="font_size" type="number" min="6" max="18" step="0.5" value="9" required></label>
+      </div>
+      <div class="ja-palette">
+        <label>Exons<input type="color" name="exon_color" value="#365874"></label>
+        <label>Differences<input type="color" name="highlight_color" value="#bd4d26"></label>
+        <label>Introns<input type="color" name="intron_color" value="#77828e"></label>
+      </div>
+      <label>PNG resolution (dpi)<input name="dpi" type="number" min="72" max="600" value="300" required></label>
+    </div>
+  </form>
+</div>

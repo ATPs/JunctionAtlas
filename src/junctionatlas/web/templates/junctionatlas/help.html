@@ -1,0 +1,132 @@
+{% extends shell %}
+{% load static %}
+{% block page_title %}Help · JunctionAtlas{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}">{% endblock %}
+{% block content %}
+<main class="ja" id="ja">
+  {% include "junctionatlas/header.html" %}
+  <div class="ja-width ja-body ja-doc">
+    <nav aria-label="Help topics">
+      <a href="{{ root }}">← Open JunctionAtlas</a>
+      <a href="#inputs">Search formats</a>
+      <a href="#mouse">Mouse assemblies</a>
+      <a href="#overview">Reading the tracks</a>
+      <a href="#isoforms">Transcript figures</a>
+      <a href="#novel">Novel candidates</a>
+      <a href="#junctions">Junction evidence</a>
+      <a href="#cohorts">Finding samples</a>
+      <a href="#support">Counts and rankings</a>
+      <a href="#exports">Exports and sharing</a>
+      <a href="#api">API and examples</a>
+      <a href="#snaptron">Snaptron queries</a>
+      <a href="#limits">Troubleshooting</a>
+    </nav>
+    <article>
+      <h1>JunctionAtlas Help</h1>
+      <p>Choose a species and assembly, search a gene or intron, then trace a junction back to its supporting samples. Try <a href="{{ root }}?q=STMN2">human STMN2</a> or <a href="{{ root }}?assembly=mm39&amp;q=Stmn2">mouse Stmn2</a>. The available assemblies depend on the installed catalogs.</p>
+      <h2 id="inputs">Search formats</h2>
+      <table>
+        <thead><tr><th>Search by</th><th>Try it</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td>Gene or transcript</td><td><a href="{{ root }}?q=STMN2">STMN2</a> or <a href="{{ root }}?q=SCG10">SCG10</a></td><td>Approved gene symbol or HGNC alias. Choose a gene ID if an alias resolves to several loci.</td></tr>
+          <tr><td>Ensembl gene</td><td><a href="{{ root }}?q=ENSG00000104435">ENSG00000104435</a></td><td>Gene locus and reference transcripts. A version suffix such as .16 requests that specific version.</td></tr>
+          <tr><td>Ensembl transcript</td><td><a href="{{ root }}?q=ENST00000220876.12">ENST00000220876.12</a></td><td>Parent gene with the selected transcript on the landscape. Unversioned IDs also work.</td></tr>
+          <tr><td>Mouse Ensembl IDs</td><td><a href="{{ root }}?assembly=mm39&amp;q=ENSMUSG00000027500">ENSMUSG00000027500</a> or <a href="{{ root }}?assembly=mm39&amp;q=ENSMUST00000029002">ENSMUST00000029002</a></td><td>Mouse gene or transcript in GRCm39. Use unversioned IDs to compare releases.</td></tr>
+          <tr><td>Exact junction</td><td><a href="{{ root }}?q=chr8%3A79613938-79615701%20%28%2B%29&amp;mode=exact">chr8:79613938-79615701 (+)</a></td><td>Both intron ends must match. You can also enter <code>chr8:79613938-79615701:+</code>. Omit strand to search both.</td></tr>
+          <tr><td>Contained in region</td><td><a href="{{ root }}?q=chr17%3A7661779-7687546%20%28-%29&amp;mode=contained">chr17:7661779-7687546 (-)</a></td><td>Both endpoints fall inside the interval on the specified strand.</td></tr>
+          <tr><td>Overlapping region</td><td><a href="{{ root }}?q=chr8%3A79613930-79613950&amp;mode=overlap">chr8:79613930-79613950</a></td><td>Any part of the intron intersects the interval, including a junction spanning it.</td></tr>
+        </tbody>
+      </table>
+      <h3>Converting from a transcript or BED file</h3>
+      <p>Coordinates are 1-based and inclusive on the intron. For consecutive exons ending at 100 and starting at 201, enter 101–200. A BED interval for that intron is [100, 200). Add one to its start and keep its end. For BED12, first derive the gaps between adjacent exon blocks. Enter genomic coordinates in ascending order on both strands. The high coordinate is the donor on the minus strand.</p>
+      <h2 id="mouse">Which mouse assembly should I use?</h2>
+      <p>Start with <a href="{{ root }}?assembly=mm39&amp;q=Stmn2&amp;tab=transcripts">GRCm39 (mm39), GENCODE M39</a> for current models. Use <a href="{{ root }}?assembly=mm10&amp;q=Stmn2&amp;tab=transcripts">GRCm38 (mm10), GENCODE M25</a> for the original srav1m coordinates. Stmn2 has 11 transcript models in M39 and 4 in M25. Human searches use GRCh38 (hg38) and GENCODE v50.</p>
+      <p>Both mouse views use the same SRA bulk and Smart-seq reads. For example, srav1m ID 82957947 is <a href="{{ root }}?assembly=mm10&amp;mode=exact&amp;q=chr3:8545746-8554791:%2B">chr3:8545746–8554791 (+) in mm10</a> and <a href="{{ root }}?assembly=mm39&amp;mode=exact&amp;q=chr3:8610806-8619851:%2B">chr3:8610806–8619851 (+) in mm39</a>. The evidence page links back to mm10. Comparing assemblies measures changes in coordinates and reference models. It does not supply independent replication.</p>
+      <p>On the mm10 evidence page, follow the projected coordinate to open mm39 or check the reason for exclusion. For example, <a href="{{ root }}?assembly=mm10&amp;mode=exact&amp;q=chr1:39517858-39653940:.">ID 2694437</a> failed the reverse boundary check.</p>
+      <p>Reads were aligned to mm10. We projected both ends of each intron using UCSC chains. The adjacent exon and intron bases at each boundary must map uniquely, stay adjacent on one chromosome with consistent orientation and map back to the original bases. Inversions reverse the strand. Ambiguous target pairs are excluded. Historical Snaptron annotations and motifs retain their original mm10 orientation. GENCODE matching uses the selected assembly.</p>
+      <p>In release 20261215, 146,954,323 of 148,394,701 source junctions passed (99.03%). The other 1,440,378 include unsupported contigs and failed boundary checks. Missing projected support can reflect a failed mapping. Check an ID with the <a href="#snaptron">mapping API</a> or inspect the native data.</p>
+      <h2 id="overview">Reading the tracks</h2>
+      <p>Overview shows a reference exon track and aligned cohort tracks. Use the transcript selector to change the exon model. Zoom and pan within the loaded data, or enter a different region for new results. The labels show how many records remain eligible after filtering.</p>
+      <p>Solid arcs match the selected GENCODE release, dashed arcs are outside that reference, and dotted arcs have unresolved annotation. Width increases with the logarithm of detection percentage. A cross marks zero qualifying records. The view shows up to 30 pairs. Select an arc or focus it with the keyboard and press Enter. The arrow keys move among arcs and tracks. When arcs overlap, choose a coordinate from the junction list.</p>
+      <p>Drag horizontally over the plot to zoom into a region. Use <strong>Fit</strong> to restore the original window. Adjust line thickness to make rare arcs easier to see. Thick exon segments mark annotated coding sequence (CDS). Thin segments represent untranslated regions or exons without a CDS annotation.</p>
+      <h2 id="isoforms">Comparing and exporting transcript structures</h2>
+      <p><a href="{{ root }}?q=MAPT&amp;tab=transcripts">Compare MAPT isoforms</a>. The Transcripts tab starts with all reference transcripts for the gene. For intervals spanning multiple genes, choose the gene above the figure. Select the transcripts to retain, choose a sort order and use a reference transcript to highlight exons whose exact boundaries differ. A changed boundary also counts as a difference.</p>
+      <p>Choose a reference junction in the Junction list, then open its matching transcripts from Junction evidence. The highlighted transcript IDs carry that intron on the selected strand. Select <strong>Only matching</strong> to draw just those models, or <strong>Select all</strong> to restore the full gene.</p>
+      <p><strong>Proportional</strong> places features by genomic distance. <strong>Compressed introns</strong> caps each long gap that is intronic across the displayed models. Exons stay aligned across rows. Changing the selected transcripts can change the shared gaps. Use proportional mode for measurements. Transcription direction displays 5′ to 3′, reversing the genomic axis for minus-strand genes.</p>
+      <p>Drag across the preview to zoom on either scale. <strong>Undo zoom</strong> returns to the previous interval. <strong>Fit gene</strong> restores the full locus. Toggle <strong>Show CDS</strong> or set intron thickness from 0.25 to 3 points. Downloads retain the zoom, selected transcripts and styling.</p>
+      <p>Set the final width in inches and font size in points. Adjust row spacing, title, colors, exon numbers, arrows and axis. For a narrow panel, reduce the number of rows or shorten the title. The preview uses the same drawing settings as the exports. PDF and SVG retain vector shapes. PNG uses the chosen DPI. If a large PNG exceeds the pixel budget, reduce DPI or export a vector file.</p>
+      <h2 id="novel">Finding junctions outside the catalog</h2>
+      <p>Open <a href="{{ root }}?q=STMN2&amp;tab=novel">Novel candidates</a> to see observed pairs absent from the selected stranded GENCODE introns. The bars count all qualifying candidates. The arcs show the current page. Select a bar to filter the table and arcs, then select an arc or row for evidence.</p>
+      <ul>
+        <li><strong>Known sites, new pair</strong> means both boundaries occur in the reference on that strand, in other pairs.</li>
+        <li><strong>New donor</strong> or <strong>New acceptor</strong> identifies the one missing boundary. The other boundary is known.</li>
+        <li><strong>Both sites new</strong> means neither boundary matches. Junctions of unknown strand are excluded.</li>
+      </ul>
+      <p>The default includes one qualifying primary run. Raise the minimum to reduce singletons, sort by recurring studies and inspect the runs. A candidate may reflect alignment error, incomplete annotation or a change of assembly. The historical Snaptron flag can disagree with this classification. The filtered download includes all matching pages.</p>
+      <h2 id="junctions">From the junction list to supporting runs</h2>
+      <p>Use <strong>Junction list</strong> to compare counts and annotation. Choose <strong>All source junctions</strong> to include rows below the detection threshold and pairs unique to the comparison collection. Choose a row to open <strong>Junction evidence</strong>. You can also search for an exact pair directly. Each cohort shows its own eligible denominator, sample counts and historical Snaptron record. Inspect runs for a study or tissue to see the underlying accessions and read counts.</p>
+      <p>A reference pair requires a matching stranded intron in a single reference transcript. Two known sites may form a previously unrecorded pair. Snaptron's historical fields use other annotation releases and may match across strands. A junction inside a gene span can also overlap other genes. Short reads support a splice junction. Resolving an entire isoform requires evidence linking its junctions.</p>
+      <h2 id="cohorts">Finding the right studies, tissues and cell lines</h2>
+      <ol>
+        <li>Choose a primary and optional comparison cohort. Use SRA bulk for bulk experiments, SRA Smart-seq for the separately labeled records, GTEx for tissues and CCLE for cancer cell lines.</li>
+        <li>Open <a href="{{ root }}?q=STMN2&amp;tab=studies">Find samples</a> and select the track to filter. Search by words, an SRA accession, tissue or cell-line name. The study index includes titles, abstracts and example sample labels where available. A connected xcWebServer can add local BioProject descriptions, PRJ accessions and GEO series identifiers.</li>
+        <li>Try <code>SRP156452</code>. Its short title is “RNA-seq data”. The abstract describes immune stimulation and the sample labels include primary blood. The snapshot places 166 records in Smart-seq. A switch action selects that cohort and study. With the host connection, try <code>PRJNA484735</code> or <code>GSE118165</code>.</li>
+        <li>Select multiple labels and apply the selection. Values within one field are alternatives. A study selection and cell-line selection must both match. Reset filters to return to all eligible records.</li>
+      </ol>
+      <p>Metadata matches help locate experiments. Check Junction evidence for actual detection. A project may have more runs in NCBI than the local compilation. CCLE runs are also in human SRA, so those tracks can overlap. Cell-line filters use verified CCLE labels. GTEx organ searches include the detailed tissue choices. Missing tissue labels remain a separate group.</p>
+      <h2 id="support">Counting and ranking</h2>
+      <p>The default threshold is four reads in one record. Detection is the fraction of eligible records meeting the threshold. Eligibility requires a positive junction count somewhere in the source dataset. Zero eligible records gives an undefined fraction. Missing or inaccessible source data produces an error. Low read depth and low expression can reduce detection.</p>
+      <p>Reads and median support use qualifying records. Distinct sample accessions, donor identifiers and study accessions count different units. Study accessions alone cannot establish biological independence. Detection fractions describe observed support and require an event-specific denominator to estimate PSI.</p>
+      <ul>
+        <li><strong>Prevalent</strong> orders pairs by qualifying primary runs and then median support.</li>
+        <li><strong>Outside reference</strong> requires at least two supporting runs and a resolved strand with no complete reference pair.</li>
+        <li><strong>Recurring</strong> requires at least two studies with two or more supporting sample IDs each. Pairs with more such studies appear first.</li>
+        <li><strong>Balanced</strong> alternates among these lists and removes duplicates. An exact search keeps the requested pair at every threshold.</li>
+      </ul>
+      <p>For one junction, studies are ranked by sample accessions, detection fraction and median qualifying reads. Overview recommends studies by the number of selected pairs with at least two supporting sample accessions, followed by distinct sample IDs.</p>
+      <h2 id="exports">Exports and sharing</h2>
+      <p>Junction list exports all matching rows as TSV or CSV. Junction evidence offers the selected pair and its run records. The export includes the query and release. Copy the exact junction link to share coordinates and cohort filters. Figure layout choices apply in your current browser session.</p>
+      <h2 id="api">API and examples</h2>
+      <p>Use HTTP GET under <code>{{ root }}api/v1/</code>. The links below use your browser session. On xcWebServer, sign in with JunctionAtlas access. For local scripts, start <code>junctionatlas serve --port 8000</code> with your configuration. The standalone server listens on loopback without authentication.</p>
+      <pre><code>base=http://127.0.0.1:8000/api/v1
+curl -fsSG "$base/search/" --data-urlencode 'q=Stmn2' \
+  -d assembly=mm39 -d rank=uncatalogued -d min_runs=2
+curl -fsSG "$base/srav1m/snaptron" -d assembly=mm39 \
+  --data-urlencode 'regions=chr3:8610806-8619851:+' -d exact=1 \
+  --data-urlencode 'rfilter=samples_count&gt;:10' -d format=json</code></pre>
+      <p>JunctionAtlas endpoints return JSON unless you request a file. Choose <code>assembly=hg38</code>, <code>mm39</code> or <code>mm10</code>. The full assembly names work too. The combined installation defaults to human. <code>species=mouse</code> selects GRCm39. Encode a plus strand as <code>%2B</code>.</p>
+      <table>
+        <thead><tr><th>Example request</th><th>What it returns</th></tr></thead>
+        <tbody>
+          <tr><td><a href="{{ root }}api/v1/suggest/?assembly=mm39&amp;q=Stmn">suggest/?assembly=mm39&amp;q=Stmn</a></td><td>Matching gene names and stable IDs.</td></tr>
+          <tr><td><a href="{{ root }}api/v1/search/?q=STMN2&amp;rank=uncatalogued&amp;site_class=donor">search/?q=STMN2&amp;rank=uncatalogued&amp;site_class=donor</a></td><td>Junctions with a new donor. Other classes are <code>any</code>, <code>pairing</code>, <code>acceptor</code> and <code>both</code>. Sort with <code>novel_order=support</code>, <code>recurrence</code> or <code>position</code>.</td></tr>
+          <tr><td><a href="{{ root }}api/v1/detail/?q=chr8:79613938-79615701:%2B&amp;mode=exact">detail/?q=chr8:79613938-79615701:%2B&amp;mode=exact</a></td><td>Reference match, supporting groups and cohort statistics. For interval searches use <code>search/</code> with <code>mode=overlap</code> or <code>contained</code>.</td></tr>
+          <tr><td><a href="{{ root }}api/v1/runs/?mode=exact&amp;q=chr8:79613938-79615701:%2B&amp;group=ERP016243">runs/ for ERP016243</a></td><td>Individual records for an exact junction. Use <code>track=0</code> for primary or <code>1</code> for comparison. The group is optional.</td></tr>
+          <tr><td><a href="{{ root }}api/v1/browse/?field=study&amp;text=SRP156452">browse/?field=study&amp;text=SRP156452</a></td><td>Find a study, tissue or cell line by text. BioProject enrichment depends on host permissions. <a href="{{ root }}api/v1/options/?cohort=gtex&amp;field=tissue&amp;prefix=brain">options/</a> lists matching filter labels.</td></tr>
+          <tr><td><a href="{{ root }}api/v1/transcripts/?assembly=mm39&amp;q=Stmn2">transcripts/?assembly=mm39&amp;q=Stmn2</a></td><td>Reference exon and CDS intervals. <a href="{{ root }}api/v1/figure/?assembly=mm39&amp;q=Stmn2&amp;format=pdf&amp;show_cds=1&amp;line_width=1">Download a PDF</a> from <code>figure/</code> with the same query. Set <code>format=svg</code> or <code>png</code>, <code>scale=compressed</code> or <code>proportional</code>, and optional <code>start</code> and <code>end</code>.</td></tr>
+          <tr><td><a href="{{ root }}api/v1/export/?q=STMN2&amp;rank=uncatalogued&amp;format=csv">export/?q=STMN2&amp;rank=uncatalogued&amp;format=csv</a></td><td>All filtered junctions, one row per track. Use <code>kind=runs</code> with an exact junction for run evidence. Default format is TSV.</td></tr>
+        </tbody>
+      </table>
+      <p>For cohort queries, choose <code>cohort=bulk</code> or <code>smartseq</code>, with <code>gtex</code> and <code>ccle</code> also available for human. Use <code>compare=</code> to disable comparison. Filter by <code>study</code>, <code>tissue</code> or <code>cell_line</code>, adding a trailing <code>2</code> for the second cohort. Separate alternatives with <code>|</code>. Set <code>min_reads</code> and <code>min_runs</code> for support. Pages start at 1 and <code>size</code> is at most 200.</p>
+      <h2 id="snaptron">Snaptron queries and mapping status</h2>
+      <p>These routes implement a local subset of the Snaptron interface. Use <code>api/v1/&lt;dataset&gt;/snaptron</code> for junction summaries and <code>api/v1/&lt;dataset&gt;/samples</code> for sample metadata. Choose <code>srav3h</code>, <code>gtexv2</code>, <code>ccle</code>, <code>tcgav2</code>, <code>encode1159</code> or mouse <code>srav1m</code>. IDs are dataset-specific. <strong>srav1m defaults to native mm10 on these routes.</strong> Add <code>assembly=mm39</code> for projected coordinates.</p>
+      <ul>
+        <li><a href="{{ root }}api/v1/srav3h/snaptron?regions=STMN2&amp;rfilter=samples_count%3E%3A10&amp;fields=snaptron_id,chromosome,start,end,strand,samples_count&amp;limit=10&amp;format=json">STMN2 junctions with at least 10 source samples</a> · <a href="{{ root }}api/v1/srav3h/snaptron/203582707?format=json">one junction by ID</a></li>
+        <li><a href="{{ root }}api/v1/srav3h/samples?sfilter=study:SRP156452&amp;limit=5&amp;format=json">Five samples from SRP156452</a> · <a href="{{ root }}api/v1/srav3h/samples/1624724?format=json">one sample by rail ID</a></li>
+        <li><a href="{{ root }}api/v1/srav1m/snaptron/82957947?assembly=mm39&amp;format=json">Mouse junction with original positions</a> · <code>srav1m/liftover/&lt;snaptron_id&gt;/</code> returns JSON with both coordinates or the rejection reason. Try a <a href="{{ root }}api/v1/srav1m/liftover/82957947/">mapped ID</a> and a <a href="{{ root }}api/v1/srav1m/liftover/2694437/">rejected ID</a>. An unknown ID returns HTTP 404.</li>
+      </ul>
+      <p>Supply one <code>regions</code> value (gene, Ensembl ID or interval) or append a junction ID to the path. Intervals use overlap by default. Set <code>contains=1</code> for containment or <code>exact=1</code> for exact ends. A gene supplies its reference strand. Use <code>strand=%2B</code>, <code>-</code> or <code>.</code> for a specific interval strand. The dot includes unstranded records.</p>
+      <p>Repeat <code>rfilter</code> to combine numeric tests. Operators include <code>:</code> for equality, <code>!:</code> for inequality, <code>&gt;:</code> for at least, <code>&lt;:</code> for at most and strict <code>&gt;</code> or <code>&lt;</code>. For example, <code>rfilter=annotated:0</code> checks the historical flag. Use the JunctionAtlas search endpoint for current GENCODE classification.</p>
+      <p>Use exact sample filters such as <code>sfilter=study:SRP156452</code> or <code>sids=1624724</code> with up to 500 comma-separated rail IDs. Repeated filters must all match. For junctions, at least one matching record must have positive support. Summary counts and coverage still describe the full compilation. Use <code>detail/</code> for cohort-specific counts.</p>
+      <p>Choose comma-separated <code>fields</code> from the lists below. Default output is TSV. Use <code>format=json</code> for rows, field names, dataset, assembly and <code>next_offset</code>. Set <code>limit</code> from 1 to 10,000 (default 1,000) and <code>offset</code> from zero. For TSV use the <code>X-Next-Offset</code> header when present. Queries with sample filters may need a smaller interval.</p>
+      <ul>
+        <li>Numeric junction fields for selection or range filters include <code>snaptron_id, start, end, length, annotated, samples_count, coverage_sum, coverage_avg, coverage_median, source_dataset_id</code>.</li>
+        <li>Additional junction fields include <code>chromosome, strand, left_motif, right_motif, left_annotated, right_annotated</code>. GRCm39 also includes <code>mm10_start, mm10_end, mm10_strand</code>.</li>
+        <li>Sample fields include <code>rail_id, run, sample_id, donor, study, tissue, cell_line, strategy, junction_count</code>. Availability varies by compilation.</li>
+      </ul>
+      <h2 id="limits">Troubleshooting</h2>
+      <p>If an interval is too large, try containment, a narrower window or one exact pair. Transcript structures can still load independently of the observation limit for a gene. If a search yields zero eligible records, review the sequencing strategy, study and cell-line filters. For a missing reference model, check the assembly and try an unversioned Ensembl ID.</p>
+    </article>
+  </div>
+</main>
+{% endblock %}

@@ -1,0 +1,10 @@
+release = "20261215"
+species = "mouse"
+raw = "../raw/snaptron_junctions"
+catalog = "../processed/20261215/mouse.duckdb"
+gtf = "/data1/pub/genome/mouse/GRCm38/gencode.vM25.annotation.gtf"
+fai = "/data1/pub/genome/mouse/GRCm38/GRCm38.p6.genome.fa.fai"
+reference = "GENCODE M25"
+threads = 4
+memory_mb = 3072
+concurrency = 2

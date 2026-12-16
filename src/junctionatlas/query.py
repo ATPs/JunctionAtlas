@@ -10,6 +10,10 @@ class QueryError(ValueError):
     """The request is invalid or exceeds the interactive workload budget."""
 
 
+class RegionTooLarge(QueryError):
+    """The reference models remain available when the observation query is too large."""
+
+
 class Unavailable(RuntimeError):
     """The selected release cannot safely supply a result."""
 
@@ -26,12 +30,63 @@ def configuration(path):
     path = Path(path).expanduser().resolve()
     with path.open("rb") as stream:
         cfg = tomllib.load(stream)
-    for key in ("raw", "catalog", "gtf", "hgnc", "fai"):
+    for key in (
+        "raw",
+        "catalog",
+        "gtf",
+        "hgnc",
+        "fai",
+        "mouse_config",
+        "mm10_config",
+        "source_catalog",
+        "lifted",
+    ):
         if key in cfg:
             cfg[key] = str((path.parent / cfg[key]).resolve())
     if not {"catalog", "release", "raw"}.issubset(cfg):
         raise Unavailable("Configuration requires catalog, release and raw.")
+    if cfg.get("species", "human") not in ("human", "mouse"):
+        raise Unavailable("The configured species must be human or mouse.")
     return cfg
+
+
+ASSEMBLIES = {
+    "hg38": "GRCh38",
+    "grch38": "GRCh38",
+    "mm10": "GRCm38",
+    "grcm38": "GRCm38",
+    "mm39": "GRCm39",
+    "grcm39": "GRCm39",
+}
+
+
+def resolve_config(path, species=None, assembly=None):
+    """Select only admin-configured catalogs. Require consistent species and assembly."""
+    config = configuration(path)
+    if species and species not in ("mouse", "human"):
+        raise QueryError("Choose human or mouse.")
+    if assembly:
+        assembly = ASSEMBLIES.get(assembly.lower())
+        if not assembly:
+            raise QueryError("Choose GRCh38, GRCm39 or GRCm38.")
+        expected = "human" if assembly == "GRCh38" else "mouse"
+        if species and species != expected:
+            raise QueryError("Species and assembly disagree.")
+        species = expected
+    if species == "mouse" and config.get("species", "human") == "human":
+        key = "mm10_config" if assembly == "GRCm38" else "mouse_config"
+        if key in config:
+            config = configuration(config[key])
+    actual = config.get("species", "human")
+    if species and actual != species:
+        raise QueryError("This species is unavailable in this installation.")
+    if (
+        assembly
+        and config.get("assembly", "GRCm38" if actual == "mouse" else "GRCh38")
+        != assembly
+    ):
+        raise QueryError("The requested assembly is unavailable.")
+    return config
 
 
 def junction_key(row):
@@ -68,7 +123,7 @@ def bed_interval(lo, hi):
 
 COHORTS = {"bulk": "srav3h", "smartseq": "srav3h", "ccle": "srav3h", "gtex": "gtexv2"}
 MODES = ("auto", "exact", "contained", "overlap")
-RANKS = ("balanced", "prevalent", "outside", "recurring", "all")
+RANKS = ("balanced", "prevalent", "outside", "recurring", "all", "uncatalogued")
 
 
 @dataclass(frozen=True)
@@ -76,7 +131,7 @@ class Query:
     q: str
     mode: str = "auto"
     cohort: str = "bulk"
-    compare: str = "gtex"
+    compare: str = "auto"
     study: str = ""
     tissue: str = ""
     cell_line: str = ""
@@ -86,6 +141,8 @@ class Query:
     min_reads: int = 4
     min_runs: int = 1
     rank: str = "balanced"
+    site_class: str = "any"
+    novel_order: str = "support"
     page: int = 1
     size: int = 25
     pin: str = ""
@@ -102,11 +159,15 @@ class Query:
             if f.type is int and (type(val) is not int or not 1 <= val <= 4294967295):
                 raise QueryError(f"Invalid {f.name}. Use a positive integer.")
         if not self.q.strip() or len(self.q) > 160:
-            raise QueryError("Enter a gene, transcript or GRCh38 region.")
-        if self.cohort not in COHORTS or (self.compare and self.compare not in COHORTS):
-            raise QueryError("Unknown human cohort.")
+            raise QueryError("Enter a gene, transcript or genomic region.")
+        if self.cohort not in COHORTS or (
+            self.compare not in ("", "auto") and self.compare not in COHORTS
+        ):
+            raise QueryError("Unknown cohort.")
         if (
             self.rank not in RANKS
+            or self.site_class not in ("any", "pairing", "donor", "acceptor", "both")
+            or self.novel_order not in ("support", "recurrence", "position")
             or self.mode not in MODES
             or self.strand not in ("", "+", "-", ".")
         ):
@@ -149,7 +210,7 @@ class Query:
         for field, value in options.items():
             if value and ((field == "tissue") != (self.cohort == "gtex")):
                 raise QueryError(
-                    "GTEx uses tissue filters. Human SRA uses study and cell-line filters."
+                    "GTEx uses tissue filters. SRA uses study filters and human CCLE labels."
                 )
         return {
             k: list(dict.fromkeys(i.strip() for i in v.split("|") if i.strip()))

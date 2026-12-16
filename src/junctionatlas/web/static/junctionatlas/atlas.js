@@ -1,275 +1,1324 @@
 // The browser never computes discovery ranks. Every request carries the active cohort.
+import {
+  copyText,
+  debounce,
+  detectionCell,
+  downloadGroup,
+  el,
+  fmt,
+  fmtSpan,
+  motifBadge,
+  pct,
+  pctWidth,
+  populateSelect,
+  pos,
+  refBadge,
+  renderFailure,
+  renderPager,
+} from './dom.js';
+import {sampleFinder} from './finder.js';
+import {novelBrowser} from './novel.js';
 import {drawTracks} from './tracks.js';
-const $ = id => document.getElementById('ja-'+id);
-const form=$('form'), field=name=>form.elements.namedItem(name);
-const api=document.getElementById('ja').dataset.root+'api/v1/';
-const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-const fmt=n=>n==null?'—':n.toLocaleString('en-US');
-const pct=(n,d)=>!d?'unavailable':(100*n/d).toLocaleString('en-US',{maximumFractionDigits:n/d<.001?5:2})+'%';
-const pos=r=>`${fmt(r.lo)}–${fmt(r.hi)} (${esc(r.strand)})`;
-const names={bulk:'SRA bulk',smartseq:'SRA Smart-seq',ccle:'CCLE within SRA',gtex:'GTEx'};
-const choose=(o,v)=>Object.entries(o).map(([k,label])=>`<option value="${esc(k)}" ${k===v?'selected':''}>${esc(label)}</option>`).join('');
-const message=(el,txt)=>{el.textContent=txt};
-const queries=new Map();
-let state,active,view,detailPage,studyDetail;
-async function request(path,params,slot=path){
+import {transcriptStudio} from './transcripts.js';
+
+const $ = id => document.getElementById('ja-' + id);
+const form = $('form');
+const field = name => form.elements.namedItem(name);
+const rootEl = document.getElementById('ja');
+const api = rootEl.dataset.root + 'api/v1/';
+const names = {
+  bulk: 'SRA bulk',
+  smartseq: 'SRA Smart-seq',
+  ccle: 'CCLE within SRA',
+  gtex: 'GTEx',
+};
+const builds = {
+  GRCh38: {
+    label: 'Human · GRCh38 / GENCODE v50',
+    gene: 'STMN2',
+    compare: 'gtex',
+    examples: ['STMN2', 'TP53', 'MAPT', 'ENSG00000104435', 'ENST00000220876.12', 'chr8:79613938-79615701 (+)'],
+    placeholder: 'STMN2, ENSG00000104435 or chr8:79613938-79615701 (+)',
+  },
+  GRCm39: {
+    label: 'Mouse · GRCm39 / GENCODE M39',
+    gene: 'Stmn2',
+    compare: 'smartseq',
+    examples: ['Stmn2', 'Trp53', 'Mapt', 'ENSMUSG00000027500', 'ENSMUST00000029002', 'chr3:8610806-8619851 (+)'],
+    placeholder: 'Stmn2, Trp53 or mm39 coordinates (chr3:8610806-8619851 (+))',
+  },
+  GRCm38: {
+    label: 'Mouse · GRCm38 / GENCODE M25',
+    gene: 'Stmn2',
+    compare: 'smartseq',
+    examples: ['Stmn2', 'Trp53', 'Mapt', 'ENSMUSG00000027500', 'ENSMUST00000029002', 'chr3:8545746-8554791 (+)'],
+    placeholder: 'Stmn2, Trp53 or mm10 coordinates (chr3:8545746-8554791 (+))',
+  },
+};
+
+const queries = new Map();
+let state = null;
+let active = null;
+let view = null;
+let detailPage = [1, 1];
+let studyDetail = null;
+let currentTab = 'overview';
+
+async function request(path, params, slot = path) {
   queries.get(slot)?.abort();
-  const controller=new AbortController();
-  queries.set(slot,controller);
-  const res=await fetch(`${api}${path}/?${new URLSearchParams(params)}`,{signal:controller.signal});
-  if(res.redirected||!res.headers.get('content-type')?.includes('application/json'))
+  const controller = new AbortController();
+  queries.set(slot, controller);
+  params = {assembly: field('assembly').value, ...params};
+  const res = await fetch(`${api}${path}/?${new URLSearchParams(params)}`, {signal: controller.signal});
+  if (res.redirected || !res.headers.get('content-type')?.includes('application/json')) {
     throw new Error('This session may have expired. Reload the page and sign in again.');
-  const json=await res.json();
-  if(!res.ok)throw Object.assign(new Error(json.error||'Query failed.'),{choices:json.choices});
+  }
+  const json = await res.json();
+  if (!res.ok) throw Object.assign(new Error(json.error || 'Query failed.'), {choices: json.choices, code: json.code});
   return json;
 }
-function fail(el,e){
-  if(e.name==='AbortError')return;
-  el.innerHTML=`<span class="ja-error">${esc(e.message)}</span>`;
-  for(const g of e.choices||[])el.insertAdjacentHTML('beforeend',
-    ` <button type="button" data-eg="${esc(g.gene_id)}">${esc(g.symbol)} · ${esc(g.chrom)} · ${esc(g.gene_id)}</button>`);
-}
-function download(params,label){
-  return label+' '+['tsv','csv'].map(format=>`<a href="${esc(api+'export/?'+new URLSearchParams({...params,format}))}">${format.toUpperCase()}</a>`).join(' · ');
-}
-function pager(el,total,page,size,go){
-  if(total<=size){el.innerHTML='';return}
-  el.innerHTML=`<div class="ja-pager"><button ${page<=1?'disabled':''}>← Previous</button> Page ${page} of ${fmt(Math.ceil(total/size))} <button ${page*size>=total?'disabled':''}>Next →</button></div>`;
-  el.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>go(page+(i?1:-1)));
-}
-function debounce(fn){
-  let timer;return (...args)=>{clearTimeout(timer);timer=setTimeout(()=>fn(...args),180)};
-}
-field('cohort').innerHTML=choose(names,'bulk');
-field('compare').innerHTML=choose({'':'None',...names},'gtex');
-function filters(values={}){
-  $('fields').replaceChildren();
-  for(const second of [false,true]){
-    const cohort=field(second?'compare':'cohort').value;
-    if(!cohort)continue;
-    for(const k of cohort==='gtex'?['tissue']:['study','cell_line']){
-      const id=k+(second?'2':'');
-      $('fields').insertAdjacentHTML('beforeend',`<label>${second?'Comparison':'Primary'} · ${k.replace('_',' ')}
-        <input name="${id}" list="ja-dl${id}" placeholder="Any" maxlength="512" value="${esc(values[id])}">
-        <datalist id="ja-dl${id}"></datalist></label>`);
-      const update=debounce(async()=>{
-        if(!field(id))return;
-        const val=field(id).value.split('|'),prefix=val.pop();
-        try{
-          const result=await request('options',{field:k,cohort,prefix},id);
-          if($('dl'+id))$('dl'+id).innerHTML=result.map(r=>`<option value="${esc([...val,r.label].join('|'))}">${fmt(r.n)} records</option>`).join('');
-        }catch(e){if(e.name!=='AbortError')$('message').textContent=e.message}
-      });
-      field(id).onfocus=field(id).oninput=update;
-    }
+
+function setTabBadge(tabName, count) {
+  const badge = document.querySelector(`#ja [data-tab="${tabName}"] .ja-tab-badge`);
+  if (!badge) return;
+  if (count == null || count === 0) {
+    badge.hidden = true;
+    badge.textContent = '';
+  } else {
+    badge.hidden = false;
+    badge.textContent = fmt(count);
   }
 }
-field('q').oninput=debounce(async()=>{
-  const q=field('q').value.trim();
-  if(!q||q.includes(':'))return;
-  try{
-    const result=await request('suggest',{q});
-    $('suggestions').innerHTML=result.map(r=>`<option value="${esc(r.label)}">${esc(r.symbol)} · ${esc(r.chrom)} · ${esc(r.gene_id)}</option>`).join('');
-  }catch(e){fail($('message'),e)}
+
+function renderExamples(spec) {
+  const container = $('example-chips');
+  if (!container) return;
+  container.replaceChildren(
+    ...spec.examples.map(term =>
+      el(
+        'button',
+        {
+          type: 'button',
+          className: `ja-eg-chip ${term.includes(':') ? 'ja-mono' : ''}`,
+          dataset: {eg: term},
+        },
+        term,
+      ),
+    ),
+  );
+}
+
+function setAssembly(assembly) {
+  const select = field('assembly');
+  const aliases = {mm10: 'GRCm38', mm39: 'GRCm39', hg38: 'GRCh38', grch38: 'GRCh38', grcm38: 'GRCm38', grcm39: 'GRCm39'};
+  select.value = aliases[assembly?.toLowerCase()] || assembly || select.options[0].value;
+  if (!select.value) throw new Error('Assembly unavailable. Choose an installed assembly.');
+  const mouse = select.value !== 'GRCh38';
+  const spec = builds[select.value];
+  const options = mouse ? {bulk: names.bulk, smartseq: names.smartseq} : names;
+  populateSelect(field('cohort'), options, 'bulk');
+  populateSelect(field('compare'), {'': 'None', ...options}, spec.compare);
+  $('reference').textContent = spec.label;
+  $('projection').hidden = select.value !== 'GRCm39';
+  renderExamples(spec);
+  field('q').placeholder = spec.placeholder;
+  closeSuggestions();
+}
+
+// Accessible custom autocomplete combobox.
+const qInput = field('q');
+const suggestMenu = $('suggest-menu');
+let suggestItems = [];
+let suggestIndex = -1;
+
+function closeSuggestions() {
+  queries.get('suggest')?.abort();
+  suggestItems = [];
+  suggestIndex = -1;
+  if (suggestMenu) {
+    suggestMenu.hidden = true;
+    suggestMenu.replaceChildren();
+  }
+  qInput.setAttribute('aria-expanded', 'false');
+  qInput.removeAttribute('aria-activedescendant');
+}
+
+function chooseSuggestion(item) {
+  const isTranscript = /^ENS(?:MUS)?T\d+(?:\.\d+)?$/i.test(item.label);
+  qInput.value = isTranscript ? item.label : item.gene_id;
+  if (field('mode').value !== 'auto') field('mode').value = 'auto';
+  closeSuggestions();
+  form.requestSubmit();
+}
+
+function highlightSuggestion(next) {
+  if (!suggestItems.length) return;
+  suggestIndex = (next + suggestItems.length) % suggestItems.length;
+  const rows = suggestMenu.querySelectorAll('[role="option"]');
+  rows.forEach((row, idx) => {
+    const activeOpt = idx === suggestIndex;
+    row.setAttribute('aria-selected', String(activeOpt));
+    row.classList.toggle('ja-opt-active', activeOpt);
+    if (activeOpt) {
+      qInput.setAttribute('aria-activedescendant', row.id);
+      row.scrollIntoView({block: 'nearest'});
+    }
+  });
+}
+
+function renderSuggestions(items) {
+  suggestItems = items;
+  suggestIndex = -1;
+  if (!items.length || !suggestMenu) {
+    closeSuggestions();
+    return;
+  }
+  suggestMenu.replaceChildren(
+    ...items.map((r, idx) => {
+      const isAlias = r.label.toUpperCase() !== r.symbol.toUpperCase() && r.label !== r.gene_id;
+      return el(
+        'button',
+        {
+          type: 'button',
+          id: `ja-opt-${idx}`,
+          role: 'option',
+          'aria-selected': 'false',
+          className: 'ja-suggest-item',
+          onMouseDown: e => e.preventDefault(),
+          onClick: () => chooseSuggestion(r),
+        },
+        el(
+          'span',
+          {className: 'ja-suggest-main'},
+          el('strong', {className: r.label.startsWith('ENS') ? 'ja-mono' : ''}, r.label),
+          isAlias ? el('span', {className: 'ja-muted'}, ` → ${r.symbol}`) : null,
+        ),
+        el(
+          'span',
+          {className: 'ja-suggest-meta'},
+          el('span', {className: 'ja-badge ja-badge-subtle'}, r.chrom),
+          el('code', null, r.gene_id),
+        ),
+      );
+    }),
+  );
+  suggestMenu.hidden = false;
+  qInput.setAttribute('aria-expanded', 'true');
+}
+
+const fetchSuggestions = debounce(async () => {
+  const q = qInput.value.trim();
+  if (!q || q.includes(':')) {
+    closeSuggestions();
+    return;
+  }
+  try {
+    const result = await request('suggest', {q}, 'suggest');
+    if (qInput.value.trim() === q && document.activeElement === qInput) {
+      renderSuggestions(result);
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') closeSuggestions();
+  }
+}, 160);
+
+qInput.addEventListener('input', () => {
+  const val = qInput.value.trim();
+  if (val && !val.includes(':') && field('mode').value !== 'auto') {
+    field('mode').value = 'auto';
+  }
+  fetchSuggestions();
 });
-function url(values,replace=false){
-  const params=new URLSearchParams();
-  for(const [k,v] of Object.entries(values))if(v||k==='compare')params.set(k,v);
-  history[replace?'replaceState':'pushState'](null,'','?'+params);
-}
-function submit(keep=false){
-  if(!form.reportValidity())return;
-  const p=Object.fromEntries(new FormData(form));p.q=p.q.trim();
-  if(keep&&state?.query.q===p.q){
-    p.pin=active?.key||'';
-    if(state.query.transcript)p.transcript=state.query.transcript;
+
+qInput.addEventListener('keydown', e => {
+  if (suggestMenu?.hidden) return;
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    highlightSuggestion(suggestIndex + 1);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    highlightSuggestion(suggestIndex < 0 ? suggestItems.length - 1 : suggestIndex - 1);
+  } else if (e.key === 'Enter' && suggestIndex >= 0 && suggestItems[suggestIndex]) {
+    e.preventDefault();
+    chooseSuggestion(suggestItems[suggestIndex]);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSuggestions();
   }
-  if(p.q.includes(':')&&p.mode==='auto'){
-    $('message').textContent='Choose Exact junction, Contained in region or Overlapping region before searching.';
-    field('mode').focus();return;
+});
+
+qInput.addEventListener('blur', () => {
+  setTimeout(closeSuggestions, 150);
+});
+
+field('assembly').onchange = () => {
+  const assembly = field('assembly').value;
+  const prior = state?.version?.assembly;
+  const sameSpecies = prior && (prior === 'GRCh38') === (assembly === 'GRCh38');
+  const term = field('q').value.trim();
+  const reusable = sameSpecies && term && !term.includes(':') && !term.toUpperCase().startsWith('ENSMUST');
+  url({assembly, q: reusable ? term.split('.')[0] : builds[assembly].gene});
+  restore();
+};
+
+const finder = sampleFinder({
+  $,
+  names,
+  field,
+  request,
+  submit,
+  onFilterCount: count => setTabBadge('studies', count),
+});
+const studio = transcriptStudio({$, api, request});
+const novel = novelBrowser({
+  $,
+  api,
+  request,
+  names,
+  inspect: row => {
+    if (!row) return;
+    select(row, false);
+    showTab('evidence');
+    document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
+  },
+});
+
+const tabs = document.querySelectorAll('#ja [data-tab]');
+
+function url(values, replace = false) {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(values)) {
+    if (v !== '' && v != null) params.set(k, v);
+    else if (k === 'compare') params.set(k, '');
   }
-  url(p);load(p);
+  history[replace ? 'replaceState' : 'pushState'](null, '', '?' + params);
 }
-form.onsubmit=e=>{e.preventDefault();submit(e.submitter?.closest('#ja-filters')!=null)};
-for(const key of ['cohort','compare','min_runs','min_reads','rank']){
-  field(key).onchange=()=>{
-    if(key==='cohort'||key==='compare'){
-      const v=Object.fromEntries(new FormData(form));
-      for(const f of ['study','cell_line','tissue'])delete v[f+(key==='compare'?'2':'')];
-      filters(v);
+
+function showTab(tab, remember = true, lookup = null) {
+  if (![...tabs].some(b => b.dataset.tab === tab && !b.disabled)) tab = 'overview';
+  currentTab = tab;
+  for (const button of tabs) {
+    if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  document.querySelectorAll('#ja [data-panel]').forEach(panel => {
+    panel.hidden = panel.dataset.panel !== tab;
+  });
+  $('observation-controls').hidden = tab === 'transcripts';
+  for (const key of ['min_runs', 'rank', 'min_reads']) {
+    field(key).closest('label').hidden =
+      tab === 'studies' || (tab === 'novel' && key === 'rank') || (tab === 'evidence' && key !== 'min_reads');
+  }
+  const studiesBtn = document.querySelector('[data-go="studies"]');
+  if (studiesBtn) studiesBtn.hidden = tab === 'studies';
+  if (remember && state) url({...state.query, tab, pin: active?.key || ''});
+  if (tab === 'transcripts') studio(state, active);
+  if (tab === 'studies') finder.start(lookup);
+  if (tab === 'overview') draw();
+  if (tab === 'novel') novel(state, active);
+  if (tab === 'evidence' && active) loadEvidence();
+}
+
+rootEl.addEventListener('click', event => {
+  const link = event.target.closest('[data-tab],[data-go]');
+  if (link && state) {
+    const dest = link.dataset.tab || link.dataset.go;
+    showTab(dest);
+  }
+});
+
+function promptCoordinateMode(queryText) {
+  const modes = [
+    ['exact', 'Exact junction'],
+    ['contained', 'Contained in region'],
+    ['overlap', 'Overlapping region'],
+  ];
+  $('message').replaceChildren(
+    el(
+      'div',
+      {className: 'ja-alert ja-alert-info'},
+      el('span', null, 'Coordinates detected. Choose how to match '),
+      el('code', null, queryText),
+      el('span', null, ':'),
+      el(
+        'div',
+        {className: 'ja-choice-pills'},
+        ...modes.map(([modeVal, modeLabel]) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'ja-chip-btn ja-chip-accent',
+              onClick: () => {
+                field('mode').value = modeVal;
+                submit(false, modeVal === 'exact' ? 'evidence' : 'overview');
+              },
+            },
+            modeLabel,
+          ),
+        ),
+      ),
+    ),
+  );
+  field('mode').focus();
+}
+
+function submit(keep = false, tab = currentTab) {
+  if (!form.reportValidity()) return;
+  closeSuggestions();
+  const p = Object.fromEntries(new FormData(form));
+  p.q = p.q.trim();
+  if (!p.q.includes(':') && p.mode !== 'auto') {
+    p.mode = 'auto';
+    field('mode').value = 'auto';
+  }
+  if (keep && state?.query.q === p.q) {
+    p.pin = active?.key || '';
+    if (state.query.transcript) p.transcript = state.query.transcript;
+    if (state.query.size) p.size = state.query.size;
+  }
+  if (p.q.includes(':') && p.mode === 'auto') {
+    promptCoordinateMode(p.q);
+    return;
+  }
+  p.tab = tab;
+  url(p);
+  load(p);
+}
+
+form.onsubmit = event => {
+  event.preventDefault();
+  const qVal = field('q').value.trim();
+  const nextMode = !qVal.includes(':') ? 'auto' : field('mode').value;
+  submit(false, nextMode === 'exact' ? 'evidence' : 'overview');
+};
+
+for (const key of ['cohort', 'compare', 'min_runs', 'min_reads', 'rank']) {
+  field(key).onchange = () => {
+    if (key === 'cohort' || key === 'compare') {
+      const values = Object.fromEntries(new FormData(form));
+      for (const f of ['study', 'cell_line', 'tissue']) delete values[f + (key === 'compare' ? '2' : '')];
+      finder.restore(values);
     }
-    submit(key!=='rank');
+    submit(key !== 'rank');
   };
 }
-$('reset').onclick=()=>{filters();submit(true)};
-document.getElementById('ja').addEventListener('click',e=>{
-  const b=e.target.closest('[data-eg]');
-  if(!b)return;
-  field('q').value=b.dataset.eg;
-  field('mode').value=b.dataset.eg.includes(':')?'exact':'auto';submit();
+
+$('reset').onclick = () => {
+  finder.restore();
+  submit(true);
+};
+
+rootEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-eg]');
+  if (!b) return;
+  field('q').value = b.dataset.eg;
+  field('mode').value = b.dataset.eg.includes(':') ? 'exact' : 'auto';
+  form.requestSubmit();
 });
-function restore(){
-  const p=Object.fromEntries(new URLSearchParams(location.search));
+
+function restore() {
+  const rawParams = new URLSearchParams(location.search);
+  const p = Object.fromEntries(rawParams);
   form.reset();
-  for(const [k,v] of Object.entries(p)){
-    const el=field(k);
-    if(el&&el.tagName)el.value=v;
+  try {
+    setAssembly(p.assembly || (p.species === 'mouse' ? 'GRCm39' : undefined));
+  } catch (error) {
+    $('results').hidden = true;
+    renderFailure($('message'), error);
+    return;
   }
-  filters(p);
-  if(Object.keys(p).some(k=>/^(study|tissue|cell_line)2?$/.test(k)&&p[k]))$('filters').open=true;
-  if(!p.q){
-    p.q=field('q').value='STMN2';
-    p.pin='chr8:79613938-79615701:+';
+  p.assembly = field('assembly').value;
+  if (p.species === 'mouse' && p.assembly === 'GRCh38') {
+    $('results').hidden = true;
+    renderFailure($('message'), new Error('Select a mouse assembly.'));
+    return;
+  }
+  for (const [k, v] of Object.entries(p)) {
+    const elField = field(k);
+    if (elField && elField.tagName && k !== 'assembly') elField.value = v;
+  }
+  if (!rawParams.has('compare') || p.compare === 'auto') {
+    const defaultCompare = builds[p.assembly].compare;
+    p.compare = field('cohort').value === defaultCompare ? 'bulk' : defaultCompare;
+    field('compare').value = p.compare;
+  }
+  if ($('page-size') && p.size) {
+    $('page-size').value = String(p.size);
+  }
+  finder.restore(p);
+  if (!p.q) {
+    p.q = field('q').value = builds[p.assembly].gene;
+    if (p.assembly === 'GRCh38') p.pin = 'chr8:79613938-79615701:+';
   }
   load(p);
 }
-window.addEventListener('popstate',restore);
-function navigate(changes){
-  const p={...state.query,...changes};
-  url(p);restore();
+
+window.addEventListener('popstate', restore);
+
+function navigate(changes) {
+  const p = {...state.query, tab: currentTab, ...changes};
+  url(p);
+  restore();
 }
-async function load(p){
-  for(const ctrl of queries.values())ctrl.abort();
-  $('message').textContent='Reading junctions and cohort evidence…';
-  $('results').hidden=true;
-  $('runs').hidden=true;
-  try{
-    const result=await request('search',p);
-    state=result;view=null;
-    $('message').textContent='';
-    $('results').hidden=false;
-    const l=state.location,q=state.query,m=state.models;
-    const title=l.symbol||l.chrom+':'+fmt(l.lo)+'–'+fmt(l.hi);
-    $('heading').textContent=title;
-    $('meta').textContent=[l.gene_id,l.chrom+':'+fmt(l.lo)+'–'+fmt(l.hi)+' '+l.strand,
-      state.version.reference,'Release '+state.version.release,'≥'+fmt(q.min_reads)+' reads'].filter(Boolean).join('   ·   ');
-    $('tx').innerHTML=choose(Object.fromEntries(m.transcripts.map(t=>[t.transcript_id,
-      (m.genes.find(g=>g.gene_id===t.gene_id)?.symbol||'')+' · '+t.transcript_id+' · '+t.exon_count+' exons'])),m.selected);
-    $('tx').disabled=!m.transcripts.length;
-    $('tx').onchange=()=>navigate({transcript:$('tx').value,pin:active?.key||''});
-    $('download').innerHTML=download(q,'All matching rows');
-    const c=state.counts;
-    $('count').textContent=`${fmt(state.total)} matching · ${fmt(c.prevalent)} meet support · ${fmt(c.outside)} outside reference · ${fmt(c.recurring)} recurring`;
-    $('limit').textContent=`${state.shown.length} arcs selected from ${fmt(state.unfiltered)} source pairs. Width scales with log detection %. Crosses mark no qualifying runs. `+
-      state.cohorts.map(g=>`${names[g.cohort]} · ${fmt(g.eligible)} eligible · ${fmt(g.excluded)} excluded`).join(' / ');
-    $('recs').hidden=!state.recommendations.length||q.mode==='exact';
-    if(!$('recs').hidden){
-      $('recs').innerHTML='<h2>Studies for the initial ranked selection</h2><p>Ordered by junctions with at least two supporting sample IDs, then distinct supporting sample IDs. Click an intron to inspect its evidence.</p>'+
-      state.recommendations.map(r=>`<div class="ja-card">${studyLink(r)} · ${esc(r.title)}<p>${r.multiple} pairs with ≥2 sample IDs · ${fmt(r.runs)} of ${fmt(r.eligible)} runs across the selection</p>${state.shown.filter(d=>r.ids.includes(d.tracks[0].id)).map(d=>`<button data-k="${esc(d.key)}">${pos(d)}</button>`).join('')}</div>`).join('');
-    }
-    $('runs').hidden=true;
-    table();
-    pager($('pages'),state.total,q.page,q.size,page=>navigate({page,pin:state.rows.length?active?.key||'':''}));
-    const pin=state.shown.find(d=>d.key===q.pin);
-    select(pin||state.rows[0]||state.shown[0],false);
-  }catch(e){fail($('message'),e)}
+
+function studyLink(r) {
+  return el(
+    'a',
+    {
+      className: 'ja-mono ja-ext-link',
+      href: `https://www.ncbi.nlm.nih.gov/sra/?term=${encodeURIComponent(r.label)}`,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    },
+    `${r.label} ↗`,
+  );
 }
-function table(){
-  $('rows').innerHTML=`<table><thead><tr><th>Intron</th><th>Reference</th>${state.cohorts.map(g=>'<th>'+names[g.cohort]+'</th>').join('')}<th>Reads</th></tr></thead><tbody>${state.rows.map(d=>`<tr data-k="${esc(d.key)}"><td><button class="ja-link">${pos(d)}</button></td><td class="${d.reference==='pair'?'':'ja-alt'}">${d.reference}</td>${d.tracks.map((r,i)=>`<td title="${pct(r.runs,state.cohorts[i].eligible)}">${state.cohorts[i].eligible?fmt(r.runs):'—'}</td>`).join('')}<td>${fmt(d.tracks[0].reads)}</td></tr>`).join('')}</tbody></table><p>Cohort columns count qualifying runs. Reads are summed over qualifying primary runs.</p>`;
-}
-for(const key of ['rows','recs'])$(key).onclick=e=>{
-  const k=e.target.closest('[data-k]')?.dataset.k;
-  if(k){
-    select([...state.rows,...state.shown].find(d=>d.key===k));
-    if(innerWidth<=1100||key==='recs')$('evidence').scrollIntoView({block:'start'});
+
+function renderLocusHeader(data) {
+  const l = data.location;
+  const c = data.counts;
+  const title = l.symbol || `${l.chrom}:${fmt(l.lo)}–${fmt(l.hi)}${l.strand ? ` (${l.strand})` : ''}`;
+  $('heading').textContent = title;
+
+  const spanText = `${l.chrom}:${fmt(l.lo)}–${fmt(l.hi)}${l.strand ? ` (${l.strand})` : ''}`;
+  const metaItems = [
+    l.gene_id ? el('code', {className: 'ja-meta-chip'}, l.gene_id) : null,
+    l.symbol
+      ? el(
+          'button',
+          {
+            type: 'button',
+            className: 'ja-meta-chip ja-copy-chip ja-mono',
+            title: 'Copy genomic coordinates',
+            onClick: e => copyText(`${l.chrom}:${l.lo}-${l.hi}${l.strand ? `:${l.strand}` : ''}`, e.currentTarget, 'Copied locus'),
+          },
+          `${spanText} · ${fmtSpan(l.lo, l.hi)}`,
+        )
+      : el('span', {className: 'ja-meta-chip'}, fmtSpan(l.lo, l.hi)),
+    el('span', {className: 'ja-meta-chip'}, data.version.reference),
+    el('span', {className: 'ja-meta-chip'}, `Release ${data.version.release}`),
+  ].filter(Boolean);
+  $('meta').replaceChildren(...metaItems);
+
+  const kpis = $('kpis');
+  if (kpis) {
+    kpis.replaceChildren(
+      el(
+        'button',
+        {type: 'button', className: 'ja-kpi', onClick: () => showTab('junctions')},
+        el('span', {className: 'ja-kpi-label'}, 'Matching junctions'),
+        el('strong', {className: 'ja-kpi-value'}, fmt(data.total)),
+        el('span', {className: 'ja-kpi-sub'}, `of ${fmt(data.unfiltered)} observed`),
+      ),
+      el(
+        'div',
+        {className: 'ja-kpi ja-kpi-static'},
+        el('span', {className: 'ja-kpi-label'}, 'Meet support'),
+        el('strong', {className: 'ja-kpi-value'}, fmt(c.prevalent)),
+        el('span', {className: 'ja-kpi-sub'}, `≥${fmt(data.query.min_reads)} reads · ≥${fmt(data.query.min_runs)} runs`),
+      ),
+      el(
+        'button',
+        {type: 'button', className: 'ja-kpi ja-kpi-novel', onClick: () => showTab('novel')},
+        el('span', {className: 'ja-kpi-label'}, 'Outside reference'),
+        el('strong', {className: 'ja-kpi-value'}, fmt(c.uncatalogued)),
+        el('span', {className: 'ja-kpi-sub'}, 'Explore candidates →'),
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'ja-kpi',
+          onClick: () => {
+            field('rank').value = 'recurring';
+            submit(false, 'junctions');
+          },
+        },
+        el('span', {className: 'ja-kpi-label'}, 'Recurring'),
+        el('strong', {className: 'ja-kpi-value'}, fmt(c.recurring)),
+        el('span', {className: 'ja-kpi-sub'}, '≥2 studies × ≥2 samples'),
+      ),
+    );
   }
-};
+}
+
+function geneStudies(data) {
+  const recs = $('recs');
+  recs.hidden = !data.recommendations.length || data.query.mode === 'exact';
+  if (recs.hidden) {
+    recs.replaceChildren();
+    return;
+  }
+  const cards = data.recommendations.slice(0, 3).map(r => {
+    const driver = data.shown.find(d => r.ids.includes(d.tracks[0].id));
+    return el(
+      'article',
+      {className: 'ja-rec-card'},
+      el(
+        'div',
+        {className: 'ja-rec-top'},
+        studyLink(r),
+        el('span', {className: 'ja-badge ja-badge-subtle'}, `${r.multiple} recurrent`),
+      ),
+      el('h3', null, r.title || 'Study title unavailable'),
+      el('p', {className: 'ja-muted'}, `${fmt(r.runs)} / ${fmt(r.eligible)} runs · ${fmt(r.samples)} sample IDs`),
+      driver
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'ja-link ja-mono',
+              dataset: {k: driver.key},
+            },
+            `Inspect ${pos(driver)} →`,
+          )
+        : null,
+    );
+  });
+  recs.replaceChildren(
+    el(
+      'div',
+      {className: 'ja-section-head'},
+      el('h2', null, 'Top studies supporting the selected arcs'),
+      el('p', {className: 'ja-muted'}, 'Ranked by junctions with ≥2 supporting sample IDs, then distinct sample IDs.'),
+    ),
+    el('div', {className: 'ja-recommendations'}, ...cards),
+  );
+}
+
+async function load(p) {
+  for (const ctrl of queries.values()) ctrl.abort();
+  const hasVisibleResults = !$('results').hidden;
+  if (hasVisibleResults) {
+    $('results').dataset.loading = 'true';
+  }
+  $('message').replaceChildren(
+    el('div', {className: 'ja-alert ja-alert-loading'}, el('span', {className: 'ja-loading-inline'}, 'Reading splice junctions and cohort evidence…')),
+  );
+  $('runs').hidden = true;
+  try {
+    const result = await request('search', p);
+    state = result;
+    view = null;
+    $('message').replaceChildren();
+    $('results').hidden = false;
+    delete $('results').dataset.loading;
+
+    const q = state.query;
+    const m = state.models;
+    renderLocusHeader(state);
+
+    for (const tab of tabs) tab.disabled = tab.dataset.tab === 'transcripts' && !m.genes.length;
+    setTabBadge('transcripts', m.transcripts.length);
+    setTabBadge('junctions', state.total);
+    setTabBadge('novel', state.counts.uncatalogued);
+
+    populateSelect(
+      $('tx'),
+      m.transcripts.map(t => [
+        t.transcript_id,
+        `${m.genes.find(g => g.gene_id === t.gene_id)?.symbol || ''} · ${t.transcript_id} · ${t.exon_count} exons`,
+      ]),
+      m.selected,
+    );
+    $('tx').disabled = !m.transcripts.length;
+    $('show-cds').disabled = !Array.isArray(m.cds);
+    $('show-cds').parentElement.title = Array.isArray(m.cds) ? `${m.cds.length} coding segments` : 'No CDS index available';
+    $('tx').onchange = () => navigate({transcript: $('tx').value, pin: active?.key || ''});
+
+    $('download').replaceChildren(downloadGroup(api, q, 'Export matching'));
+    if ($('page-size')) $('page-size').value = String(q.size || 25);
+    if ($('row-filter')) $('row-filter').value = '';
+
+    const c = state.counts;
+    $('count').textContent = `${fmt(state.total)} matching · ${fmt(c.prevalent)} meet support · ${fmt(c.outside)} outside reference · ${fmt(c.recurring)} recurring`;
+    $('limit').textContent = `${state.shown.length} arcs shown from ${fmt(state.unfiltered)} source pairs · Width scales with log detection % · Crosses mark zero qualifying runs · ` +
+      state.cohorts.map(g => `${names[g.cohort]}: ${fmt(g.eligible)} eligible (${fmt(g.excluded)} excluded)`).join(' / ');
+
+    geneStudies(state);
+    table();
+    renderPager($('pages'), state.total, q.page, q.size, page => navigate({page, pin: ''}));
+    const pinned = state.shown.find(d => d.key === q.pin) || state.rows.find(d => d.key === q.pin);
+    select(pinned || state.rows[0] || state.shown[0], false);
+    showTab(p.tab || (q.mode === 'exact' ? 'evidence' : 'overview'), false);
+  } catch (e) {
+    delete $('results').dataset.loading;
+    if (e.name === 'AbortError') return;
+    $('results').hidden = true;
+    renderFailure($('message'), e);
+    if (p.q && !p.q.includes(':') && e.code === 'region_too_large') {
+      try {
+        const gene = await request('transcripts', {q: p.q});
+        state = {query: p, models: {genes: [gene], transcripts: []}, location: gene};
+        active = null;
+        for (const tab of tabs) tab.disabled = tab.dataset.tab !== 'transcripts';
+        $('heading').textContent = gene.symbol;
+        $('meta').replaceChildren(
+          el('code', {className: 'ja-meta-chip'}, gene.gene_id),
+          el('span', {className: 'ja-meta-chip'}, gene.reference),
+        );
+        if ($('kpis')) $('kpis').replaceChildren();
+        $('results').hidden = false;
+        showTab('transcripts', false);
+      } catch (error) {
+        if (error.name !== 'AbortError') renderFailure($('message'), error);
+      }
+    }
+  }
+}
+
+function table() {
+  const filterTerm = ($('row-filter')?.value || '').trim().toLowerCase();
+  const visibleRows = filterTerm
+    ? state.rows.filter(d =>
+        `${d.key} ${pos(d)} ${d.reference}`.toLowerCase().includes(filterTerm),
+      )
+    : state.rows;
+
+  const isGtex = state.query.cohort === 'gtex';
+  const thead = el(
+    'thead',
+    null,
+    el(
+      'tr',
+      null,
+      el('th', null, `Intron · ${state.location.chrom}`),
+      el('th', null, 'Length'),
+      el('th', null, 'Reference'),
+      ...state.cohorts.map(g => el('th', null, `${names[g.cohort]} detection`)),
+      el('th', null, 'Reads'),
+      el('th', null, 'Median'),
+      el('th', null, 'Samples'),
+      el('th', null, isGtex ? 'Donors' : 'Studies'),
+    ),
+  );
+
+  const tbody = el('tbody');
+  for (const d of visibleRows) {
+    tbody.append(
+      el(
+        'tr',
+        {
+          className: d.key === active?.key ? 'ja-active' : '',
+          dataset: {k: d.key},
+        },
+        el('td', null, el('button', {type: 'button', className: 'ja-link ja-mono'}, pos(d))),
+        el('td', {className: 'ja-muted'}, fmtSpan(d.lo, d.hi)),
+        el('td', null, refBadge(d.reference)),
+        ...d.tracks.map((r, i) => el('td', null, detectionCell(r.runs, state.cohorts[i].eligible))),
+        el('td', null, fmt(d.tracks[0].reads)),
+        el('td', null, fmt(d.tracks[0].median)),
+        el('td', null, fmt(d.tracks[0].samples)),
+        el('td', null, isGtex ? fmt(d.tracks[0].donors) : fmt(d.tracks[0].studies)),
+      ),
+    );
+  }
+
+  if (!visibleRows.length) {
+    $('rows').replaceChildren(
+      el(
+        'div',
+        {className: 'ja-empty-card'},
+        filterTerm
+          ? `No junctions on this page match “${filterTerm}”.`
+          : 'No qualifying junctions in this view. Lower the support threshold or choose All source junctions.',
+      ),
+    );
+    return;
+  }
+
+  $('rows').replaceChildren(
+    el('table', {className: 'ja-table'}, thead, tbody),
+    el('p', {className: 'ja-table-note'}, 'Read totals, medians and distinct IDs summarize qualifying primary records. Select any intron to open its evidence.'),
+  );
+}
+
+if ($('row-filter')) {
+  $('row-filter').oninput = debounce(() => {
+    if (state) table();
+  }, 120);
+}
+if ($('page-size')) {
+  $('page-size').onchange = () => {
+    if (state) navigate({size: $('page-size').value, page: 1});
+  };
+}
+
+for (const key of ['rows', 'recs']) {
+  $(key).onclick = e => {
+    const k = e.target.closest('[data-k]')?.dataset.k;
+    if (k) {
+      select([...state.rows, ...state.shown].find(d => d.key === k), false);
+      showTab('evidence');
+      document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
+    }
+  };
+}
+
 const browser = $('browser');
 let drawnWidth = 0;
-function draw(){
-  drawnWidth = browser.clientWidth;
-  try{view=drawTracks(browser,state,active,view,names,select,$('caption'))}
-  catch(e){browser.textContent='Could not draw the tracks. Select junctions from the table.'}
+
+function updateWeightReadout() {
+  const readout = $('weight-val');
+  if (readout) readout.textContent = `${Number($('weight').value).toFixed(2).replace(/\.00$/, '.0')}×`;
 }
+
+function draw() {
+  if (!state?.cohorts) return;
+  drawnWidth = browser.clientWidth;
+  try {
+    const chooseArc = row => select(row, true, false);
+    view = drawTracks(browser, state, active, view, names, chooseArc, $('caption'), {
+      showCDS: $('show-cds').checked,
+      weight: Number($('weight').value),
+      onZoom: range => {
+        view = range;
+        draw();
+      },
+      onInspect: row => {
+        select(row, false);
+        showTab('evidence');
+        document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
+      },
+    });
+    const lo = Math.round(view.lo);
+    const hi = Math.round(view.hi);
+    $('window').textContent = `${state.location.chrom}:${fmt(lo)}–${fmt(hi)} (${fmtSpan(lo, hi)})`;
+  } catch {
+    browser.textContent = 'Could not draw the tracks. Select junctions from the table.';
+  }
+}
+
 new ResizeObserver(() => {
-  if (state && !$('results').hidden && browser.clientWidth !== drawnWidth) {
+  if (state && currentTab === 'overview' && !$('results').hidden && browser.clientWidth !== drawnWidth) {
     draw();
   }
 }).observe(browser);
-$('zoom').onclick=e=>{
-  if(!view||e.target.tagName!=='BUTTON')return;
-  const {pan,zoom}=e.target.dataset, span=view.hi-view.lo,mid=(view.lo+view.hi)/2;
-  if(pan){view.lo+=span*.3*pan;view.hi+=span*.3*pan}
-  else if(+zoom===0)view=null;
-  else if(span*zoom>15&&span*zoom<1e7)view={lo:mid-span*zoom/2,hi:mid+span*zoom/2};
+
+$('weight').oninput = () => {
+  updateWeightReadout();
   draw();
 };
-function exact(){
-  return {...state.query,q:active.key,mode:'exact',strand:'',page:1,size:10,pin:'',transcript:''};
-}
-function select(row,remember=true){
-  active=row;
-  if(remember)url({...state.query,pin:row?.key||''},true);
-  $('rows').querySelectorAll('[data-k]').forEach(tr=>tr.classList.toggle('ja-active',tr.dataset.k===row?.key));
-  $('runs').hidden=true;queries.get('runs')?.abort();queries.get('detail')?.abort();
-  draw();
-  if(!row){
-    $('evidence').textContent=!state.cohorts[0].eligible?'No eligible primary records. Check the selected study, tissue or sequencing strategy.':state.rows.length?'Select a junction to inspect its evidence.':'No junction meets these filters. Try lowering the minimum or showing all source junctions.';
-    $('caption').textContent='No selection';return;
+updateWeightReadout();
+$('show-cds').onchange = draw;
+$('zoom').onclick = e => {
+  const btn = e.target.closest('button');
+  if (!view || !btn) return;
+  const {pan, zoom} = btn.dataset;
+  const span = view.hi - view.lo;
+  const mid = (view.lo + view.hi) / 2;
+  if (pan) {
+    view.lo += span * 0.3 * Number(pan);
+    view.hi += span * 0.3 * Number(pan);
+  } else if (Number(zoom) === 0) {
+    view = null;
+  } else if (span * Number(zoom) > 15 && span * Number(zoom) < 1e7) {
+    view = {lo: mid - (span * Number(zoom)) / 2, hi: mid + (span * Number(zoom)) / 2};
   }
-  $('caption').textContent='Selected · '+row.key+' · '+fmt(row.tracks[0].runs)+' qualifying primary runs';
-  detailPage=[1,1];loadEvidence();
-}
-function studyLink(r){
-  return `<a href="https://www.ncbi.nlm.nih.gov/sra/?term=${encodeURIComponent(r.label)}" target="_blank" rel="noopener noreferrer">${esc(r.label)} ↗</a>`;
+  draw();
+};
+
+function exact() {
+  return {...state.query, q: active.key, mode: 'exact', strand: '', page: 1, size: 10, pin: '', transcript: ''};
 }
 
-async function loadEvidence(){
-  const panel=$('evidence');
-  panel.innerHTML='<h2>Junction evidence</h2><p>Loading observed support…</p>';
-  try{
-    const d=await request('detail',{...exact(),page:detailPage[0],compare_page:detailPage[1]});
-    studyDetail=d;
-    const row=d.junction;
+function select(row, remember = true, redraw = remember) {
+  active = row;
+  if (remember) url({...state.query, tab: currentTab, pin: row?.key || ''}, true);
+  $('rows').querySelectorAll('[data-k]').forEach(tr => tr.classList.toggle('ja-active', tr.dataset.k === row?.key));
+  $('runs').hidden = true;
+  queries.get('runs')?.abort();
+  queries.get('detail')?.abort();
+  if (redraw) draw();
+  $('brief').replaceChildren();
+  delete $('caption').dataset.locked;
+  if (!row) {
+    const emptyMsg = !state.cohorts[0].eligible
+      ? 'No eligible primary records. Check the selected sample filters.'
+      : state.rows.length
+        ? 'Select an arc on the plot or an intron in the junction list.'
+        : 'No qualifying junctions. Lower the minimum support or choose All source junctions.';
+    $('evidence').replaceChildren(el('div', {className: 'ja-empty-card'}, emptyMsg));
+    $('caption').textContent = emptyMsg;
+    return;
+  }
+  $('caption').replaceChildren(
+    el(
+      'div',
+      {className: 'ja-caption-row'},
+      el('span', {className: 'ja-muted'}, 'Selected:'),
+      el('strong', {className: 'ja-mono'}, row.key),
+      refBadge(row.reference),
+      el('span', {className: 'ja-muted'}, fmtSpan(row.lo, row.hi)),
+    ),
+  );
+  $('brief').replaceChildren(
+    el(
+      'div',
+      {className: 'ja-brief-id'},
+      el(
+        'div',
+        {className: 'ja-brief-title'},
+        el('strong', {className: 'ja-mono'}, `${row.chrom}:${pos(row)}`),
+        refBadge(row.reference),
+      ),
+      el(
+        'p',
+        {className: 'ja-muted'},
+        `${fmtSpan(row.lo, row.hi)} intron · ≥${fmt(state.query.min_reads)} reads per run`,
+      ),
+    ),
+    el(
+      'div',
+      {className: 'ja-brief-tracks'},
+      ...row.tracks.map((r, i) => {
+        const group = state.cohorts[i];
+        return el(
+          'div',
+          {className: 'ja-brief-metric'},
+          el(
+            'div',
+            {className: 'ja-brief-metric-top'},
+            el('span', {className: 'ja-muted'}, names[group.cohort]),
+            el('strong', null, pct(r.runs, group.eligible)),
+          ),
+          el(
+            'div',
+            {className: 'ja-mini-bar', 'aria-hidden': 'true'},
+            el('span', {style: {width: pctWidth(r.runs, group.eligible)}}),
+          ),
+          el('small', null, `${fmt(r.runs)} / ${fmt(group.eligible)} · ${fmt(r.reads)} reads`),
+        );
+      }),
+    ),
+    el(
+      'div',
+      {className: 'ja-brief-actions'},
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'ja-btn-ghost',
+          onClick: e => copyText(row.key, e.currentTarget, 'Copied'),
+        },
+        'Copy coord',
+      ),
+      el('button', {type: 'button', className: 'ja-primary', dataset: {go: 'evidence'}}, 'Inspect evidence →'),
+    ),
+  );
+  detailPage = [1, 1];
+}
 
-    const ref=row.reference==='pair'?'Reference pair':row.reference==='unknown'?'Unresolved strand':'Outside reference';
-    const bool=x=>x==null?'unknown':x?'known':'unmatched';
-    panel.innerHTML=`<div class="ja-tag">${ref} · ≥${state.query.min_reads} reads per run</div>
-      <h2>${esc(row.chrom)}:${pos(row)}</h2>
-      <p>Donor ${bool(row.donor_known)} · Acceptor ${bool(row.acceptor_known)}${row.genes.length?' · '+esc(row.genes.join(', ')):''}</p>`+
-      row.tracks.map((r,i)=>{
-        const g=d.cohorts[i],gt=g.cohort==='gtex',list=d.groups[i];
-        const button=`<button data-inspect="${i}">View supporting runs</button>`;
-        const body=gt?list.map((x,j)=>`<button class="ja-tissue" data-inspect="${i}" data-group="${j}">
-          <span>${esc(x.label||'Unknown tissue')}</span><span><i style="width:${x.runs*100/x.eligible}%"></i></span><span>${fmt(x.runs)} / ${fmt(x.eligible)} · ${pct(x.runs,x.eligible)}</span></button>`).join(''):
-          list.map((x,j)=>`<div class="ja-card">${studyLink(x)} · ${fmt(x.runs)} / ${fmt(x.eligible)} runs · ${pct(x.runs,x.eligible)}
-          <p>${esc(x.title||'Study title unavailable')}</p><button data-inspect="${i}" data-group="${j}">Inspect runs</button>
-          ${fmt(x.samples)} sample IDs · median ${fmt(x.med)} reads</div>`).join('');
-        return `<h3>${names[g.cohort]} · ≥${state.query.min_reads} reads</h3>
-          <div class="ja-total">${g.eligible?fmt(r.runs)+' / '+fmt(g.eligible)+(gt?' records':' runs'):'No eligible records'}<small>${pct(r.runs,g.eligible)}</small></div>
-          <p>${fmt(r.reads)} qualifying reads · Median ${fmt(r.median)} · ${fmt(g.excluded)} excluded</p>
-          <div class="ja-stats"><span><b>${fmt(r.samples)}</b>Sample IDs</span>${gt?`<span><b>${fmt(r.donors)}</b>Donors with IDs</span>`:
-            `<span><b>${fmt(r.studies)}</b>Study IDs</span><span><b>${fmt(r.repeated)}</b>Studies with ≥2 sample IDs</span>`}</div>
-          <p>${r.id==null?'No matching source row':`Snaptron ID ${r.id} · ${r.snaptron_annotated?'Annotated':'Unannotated'} · ${esc(r.left_motif)} / ${esc(r.right_motif)}`}</p>
-          ${r.runs?button:''}
-          ${body?`<details ${i&&detailPage[i]===1?'':'open'}><summary>${gt?'Tissue distribution':'Studies ranked by supporting sample IDs'} (${fmt(list[0].total)})</summary>${body}<div id="ja-group${i}"></div></details>`:''}`;
-      }).join('');
-    d.groups.forEach((list,i)=>{
-      if(list.length&&d.cohorts[i].cohort!=='gtex')
-        pager($('group'+i),list[0].total,detailPage[i],10,n=>{detailPage[i]=n;loadEvidence()});
+async function showProjection(element, id) {
+  const params = exact();
+  try {
+    const result = await request(`srav1m/liftover/${id}`, {}, 'projection');
+    if (!result.mm39) {
+      element.replaceChildren(
+        el('span', {className: 'ja-badge ja-badge-warn'}, `Excluded from mm39 · ${result.reason.replaceAll('_', ' ')}`),
+      );
+      return;
+    }
+    const m = result.mm39;
+    const q = `${m.chromosome}:${m.start}-${m.end}:${m.strand}`;
+    element.replaceChildren(
+      el(
+        'a',
+        {
+          className: 'ja-pill-link ja-mono',
+          href: `?${new URLSearchParams({...params, assembly: 'GRCm39', q, tab: 'evidence'})}`,
+        },
+        `Projected mm39 · ${q} ↗`,
+      ),
+    );
+  } catch (error) {
+    renderFailure(element, error);
+  }
+}
+
+function buildTissueList(list, trackIndex) {
+  const wrapper = el('div', {className: 'ja-tissue-panel'});
+  const nonzeroCount = list.filter(x => x.runs > 0).length;
+  let queryText = '';
+  let hideZero = nonzeroCount > 0 && nonzeroCount < list.length;
+
+  const listBox = el('div', {className: 'ja-tissue-list'});
+  const filterInput = el('input', {
+    type: 'search',
+    className: 'ja-inline-search',
+    placeholder: 'Filter tissues…',
+    'aria-label': 'Filter GTEx tissues',
+  });
+  const hideCheck = el('input', {type: 'checkbox', checked: hideZero});
+
+  function renderItems() {
+    const term = queryText.trim().toLowerCase();
+    const visible = list
+      .map((x, idx) => ({x, idx}))
+      .filter(({x}) => {
+        if (hideZero && !x.runs) return false;
+        if (term && !(x.label || 'Unknown tissue').toLowerCase().includes(term)) return false;
+        return true;
+      });
+
+    if (!visible.length) {
+      listBox.replaceChildren(el('p', {className: 'ja-muted'}, 'No matching tissues.'));
+      return;
+    }
+
+    listBox.replaceChildren(
+      ...visible.map(({x, idx}) =>
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `ja-tissue ${x.runs ? '' : 'ja-tissue-zero'}`,
+            dataset: {inspect: String(trackIndex), group: String(idx)},
+          },
+          el('span', {className: 'ja-tissue-name'}, x.label || 'Unknown tissue'),
+          el(
+            'span',
+            {className: 'ja-tissue-bar', 'aria-hidden': 'true'},
+            el('i', {style: {width: pctWidth(x.runs, x.eligible)}}),
+          ),
+          el('span', {className: 'ja-tissue-val'}, `${fmt(x.runs)} / ${fmt(x.eligible)} · ${pct(x.runs, x.eligible)}`),
+        ),
+      ),
+    );
+  }
+
+  filterInput.oninput = () => {
+    queryText = filterInput.value;
+    renderItems();
+  };
+  hideCheck.onchange = () => {
+    hideZero = hideCheck.checked;
+    renderItems();
+  };
+
+  wrapper.append(
+    el(
+      'div',
+      {className: 'ja-tissue-toolbar'},
+      filterInput,
+      el('label', {className: 'ja-check'}, hideCheck, `Active only (${nonzeroCount}/${list.length})`),
+    ),
+    listBox,
+  );
+  renderItems();
+  return wrapper;
+}
+
+async function loadEvidence() {
+  const panel = $('evidence');
+  panel.replaceChildren(
+    el('h2', null, 'Junction evidence'),
+    el('p', {className: 'ja-loading-inline'}, 'Loading observed support across cohorts…'),
+  );
+  try {
+    const d = await request('detail', {...exact(), page: detailPage[0], compare_page: detailPage[1]});
+    studyDetail = d;
+    const row = d.junction;
+
+    const boolLabel = x => (x == null ? 'unknown' : x ? 'known' : 'unmatched');
+    const donor = row.strand === '+' ? row.lo : row.hi;
+    const acceptor = row.strand === '+' ? row.hi : row.lo;
+
+    const mm10Track = row.tracks.find(t => t.mm10_start != null);
+    const idTrack = row.tracks.find(t => t.id != null);
+    let liftoverNode = null;
+    if (mm10Track) {
+      const coordinate = `${row.chrom}:${mm10Track.mm10_start}-${mm10Track.mm10_end}`;
+      const strand = ['+', '-'].includes(mm10Track.mm10_strand) ? `:${mm10Track.mm10_strand}` : ':.';
+      const originalParams = {...exact(), assembly: 'GRCm38', q: coordinate + strand, tab: 'evidence'};
+      liftoverNode = el(
+        'a',
+        {className: 'ja-pill-link ja-mono', href: `?${new URLSearchParams(originalParams)}`},
+        `Source mm10 · ${coordinate + strand} ↗`,
+      );
+    } else if (idTrack && state.version.assembly === 'GRCm38' && field('assembly').querySelector('[value="GRCm39"]')) {
+      liftoverNode = el('span', {id: 'ja-mapped-coordinate', role: 'status', className: 'ja-muted'}, 'Checking mm39 coordinates…');
+    }
+
+    const transcripts = d.matching_transcripts || [];
+    const geneButtons = [...new Map(transcripts.map(t => [t.gene_id, t.symbol])).entries()].map(([id, symbol]) =>
+      el(
+        'button',
+        {type: 'button', className: 'ja-pill-btn', dataset: {eg: id}},
+        el('strong', null, symbol),
+        ' · ',
+        el('code', null, id),
+        ' ↗',
+      ),
+    );
+    const isoformsBtn = transcripts.length
+      ? el(
+          'button',
+          {type: 'button', className: 'ja-pill-btn ja-pill-accent', dataset: {go: 'transcripts'}},
+          `${fmt(transcripts.length)} matching reference transcripts →`,
+        )
+      : null;
+
+    const exactHref = `?${new URLSearchParams({...exact(), tab: 'evidence'})}`;
+    const shareUrl = new URL(exactHref, window.location.href).href;
+
+    const siteChips = row.strand === '.'
+      ? [el('span', {className: 'ja-badge ja-badge-muted'}, 'Unresolved strand')]
+      : [
+          el(
+            'span',
+            {className: `ja-site-chip ${row.donor_known ? 'ja-site-known' : 'ja-site-new'}`},
+            `Donor ${fmt(donor)} · ${boolLabel(row.donor_known)}`,
+          ),
+          el(
+            'span',
+            {className: `ja-site-chip ${row.acceptor_known ? 'ja-site-known' : 'ja-site-new'}`},
+            `Acceptor ${fmt(acceptor)} · ${boolLabel(row.acceptor_known)}`,
+          ),
+        ];
+
+    const hero = el(
+      'div',
+      {className: 'ja-evidence-hero'},
+      el(
+        'div',
+        {className: 'ja-evidence-title-row'},
+        refBadge(row.reference),
+        el('span', {className: 'ja-badge ja-badge-subtle'}, `${fmtSpan(row.lo, row.hi)} intron`),
+        el('span', {className: 'ja-badge ja-badge-subtle'}, `≥${fmt(state.query.min_reads)} reads / run`),
+      ),
+      el('h2', {className: 'ja-mono ja-evidence-coord'}, `${row.chrom}:${pos(row)}`),
+      el('div', {className: 'ja-site-chips'}, ...siteChips),
+      el(
+        'div',
+        {className: 'ja-evidence-actions'},
+        el('div', {className: 'ja-action-group'}, ...geneButtons, isoformsBtn, liftoverNode),
+        el(
+          'div',
+          {className: 'ja-action-group'},
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'ja-btn-ghost',
+              onClick: e => copyText(row.key, e.currentTarget, 'Copied coord'),
+            },
+            'Copy coord',
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'ja-btn-ghost',
+              onClick: e => copyText(shareUrl, e.currentTarget, 'Link copied'),
+            },
+            'Copy link',
+          ),
+          el('a', {className: 'ja-pill-link', href: exactHref}, 'Permalink'),
+          downloadGroup(api, exact(), 'Export'),
+        ),
+      ),
+    );
+
+    const cohortCards = row.tracks.map((r, i) => {
+      const g = d.cohorts[i];
+      const gt = g.cohort === 'gtex';
+      const list = d.groups[i] || [];
+      const card = el('article', {className: 'ja-cohort-evidence'});
+
+      card.append(
+        el(
+          'div',
+          {className: 'ja-cohort-head'},
+          el('h3', null, names[g.cohort]),
+          el('span', {className: 'ja-badge ja-badge-subtle'}, i === 0 ? 'Primary' : 'Comparison'),
+        ),
+        el(
+          'div',
+          {className: 'ja-total'},
+          g.eligible ? `${fmt(r.runs)} / ${fmt(g.eligible)} ${gt ? 'records' : 'runs'}` : 'No eligible records',
+          el('span', {className: 'ja-total-pct'}, pct(r.runs, g.eligible)),
+        ),
+        el(
+          'div',
+          {className: 'ja-progress-wide', 'aria-hidden': 'true'},
+          el('span', {style: {width: pctWidth(r.runs, g.eligible)}}),
+        ),
+        el(
+          'div',
+          {className: 'ja-stats'},
+          el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(r.reads)), el('span', null, 'Qualifying reads')),
+          el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(r.median)), el('span', null, 'Median reads')),
+          el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(r.samples)), el('span', null, 'Sample IDs')),
+          ...(gt
+            ? [el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(r.donors)), el('span', null, 'Donors'))]
+            : [
+                el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(r.studies)), el('span', null, 'Studies')),
+                el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(r.repeated)), el('span', null, 'Studies ≥2 samples')),
+              ]),
+        ),
+      );
+
+      const sourceInfo = el('div', {className: 'ja-source-strip'});
+      if (r.id == null) {
+        sourceInfo.append(el('span', {className: 'ja-muted'}, 'No matching source row'));
+      } else {
+        sourceInfo.append(
+          el('code', null, `${state.version.assembly === 'GRCm39' ? 'mm10 ' : ''}Snaptron #${r.id}`),
+          el('span', {className: `ja-badge ${r.snaptron_annotated ? 'ja-badge-subtle' : 'ja-badge-warn'}`}, r.snaptron_annotated ? 'Annotated' : 'Unannotated'),
+          motifBadge(r.left_motif, r.right_motif, r.mm10_strand ?? row.strand),
+        );
+      }
+      sourceInfo.append(el('span', {className: 'ja-muted'}, `${fmt(g.excluded)} excluded`));
+      card.append(sourceInfo);
+
+      if (r.runs) {
+        card.append(
+          el('button', {type: 'button', className: 'ja-primary ja-btn-sm', dataset: {inspect: String(i)}}, 'View all supporting runs'),
+        );
+      }
+
+      if (list.length) {
+        card.append(
+          el('h4', null, `${gt ? 'Tissue distribution' : 'Studies ranked by supporting sample IDs'} (${fmt(list[0].total)})`),
+        );
+        if (gt) {
+          card.append(buildTissueList(list, i));
+        } else {
+          const cardsWrap = el('div', {className: 'ja-study-list'});
+          list.forEach((x, j) => {
+            cardsWrap.append(
+              el(
+                'div',
+                {className: 'ja-card'},
+                el(
+                  'div',
+                  {className: 'ja-card-top'},
+                  studyLink(x),
+                  el('span', {className: 'ja-card-ratio'}, `${fmt(x.runs)} / ${fmt(x.eligible)} runs · `, el('strong', null, pct(x.runs, x.eligible))),
+                ),
+                el('p', {className: 'ja-card-title'}, x.title || 'Study title unavailable'),
+                el(
+                  'div',
+                  {className: 'ja-card-foot'},
+                  el('span', {className: 'ja-muted'}, `${fmt(x.samples)} sample IDs · median ${fmt(x.med)} reads`),
+                  el(
+                    'div',
+                    {className: 'ja-card-actions'},
+                    el('button', {type: 'button', className: 'ja-link', dataset: {look: x.label, track: String(i)}}, 'Study details'),
+                    el('button', {type: 'button', className: 'ja-btn-soft', dataset: {inspect: String(i), group: String(j)}}, 'Inspect runs'),
+                  ),
+                ),
+              ),
+            );
+          });
+          card.append(cardsWrap, el('div', {id: `ja-group${i}`}));
+        }
+      }
+      return card;
     });
-    panel.onclick=e=>{
-      const b=e.target.closest('[data-inspect]');if(!b)return;
-      const i=+b.dataset.inspect;
-      const g=b.dataset.group==null?undefined:studyDetail.groups[i][+b.dataset.group].label||'';
-      showRuns(i,g,1);
+
+    panel.replaceChildren(hero, el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
+
+    const projection = panel.querySelector('#ja-mapped-coordinate');
+    if (projection && idTrack) showProjection(projection, idTrack.id);
+
+    d.groups.forEach((list, i) => {
+      if (list.length && d.cohorts[i].cohort !== 'gtex') {
+        renderPager($(`group${i}`), list[0].total, detailPage[i], 10, n => {
+          detailPage[i] = n;
+          loadEvidence();
+        });
+      }
+    });
+
+    panel.onclick = e => {
+      const lookup = e.target.closest('[data-look]');
+      if (lookup) {
+        showTab('studies', true, {text: lookup.dataset.look, track: Number(lookup.dataset.track)});
+        document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
+        return;
+      }
+      const b = e.target.closest('[data-inspect]');
+      if (!b) return;
+      const i = Number(b.dataset.inspect);
+      const g = b.dataset.group == null ? undefined : (studyDetail.groups[i][Number(b.dataset.group)].label || '');
+      showRuns(i, g, 1);
     };
-  }catch(e){fail(panel,e)}
+  } catch (e) {
+    renderFailure(panel, e);
+  }
 }
-async function showRuns(i,group,page){
-  const el=$('runs');
-  el.hidden=false;
-  el.innerHTML='<p>Retrieving contributing runs…</p>';
-  el.scrollIntoView({block:'start'});
-  const p={...exact(),page,size:25,track:i};
-  if(group!==undefined)p.group=group;
-  try{
-    const d=await request('runs',p);
-    el.innerHTML=`<div class="ja-bar"><h2>${esc(active.key)} · ${names[d.cohorts[i].cohort]} · ${esc(group??'All groups')}</h2><div>${download({...p,kind:'runs'},'All supporting runs')}</div></div>
-    <p>${fmt(d.rows[0]?.total||0)} runs meet ≥${p.min_reads} reads. IDs and counts come from ${d.cohorts[i].dataset}.</p>
-    <div class="ja-scroll"><table><thead><tr><th>Run</th><th>Sample ID</th><th>Donor</th><th>Study</th><th>Tissue / cell line</th><th>Rail ID</th><th>Reads</th></tr></thead>
-    <tbody>${d.rows.map(x=>`<tr>${[x.run,x.sample_id,x.donor,x.study,x.tissue||x.cell_line,x.rail_id,fmt(x.reads)].map(v=>`<td>${esc(v??'—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div id="ja-more"></div>`;
-    pager($('more'),d.rows[0]?.total||0,page,p.size,n=>showRuns(i,group,n));
-  }catch(e){fail(el,e)}
+
+async function showRuns(i, group, page) {
+  const container = $('runs');
+  container.hidden = false;
+  container.replaceChildren(el('p', {className: 'ja-loading-inline'}, 'Retrieving contributing runs…'));
+  container.scrollIntoView({block: 'start', behavior: 'smooth'});
+  const p = {...exact(), page, size: 25, track: i};
+  if (group !== undefined) p.group = group;
+  const groupTitle = group === undefined ? 'All groups' : (group || 'Unlabeled tissue / group');
+  try {
+    const d = await request('runs', p);
+    const total = d.rows[0]?.total || 0;
+    const thead = el(
+      'thead',
+      null,
+      el(
+        'tr',
+        null,
+        el('th', null, 'Run'),
+        el('th', null, 'Sample ID'),
+        el('th', null, 'Donor'),
+        el('th', null, 'Study'),
+        el('th', null, 'Tissue / cell line'),
+        el('th', null, 'Rail ID'),
+        el('th', null, 'Reads'),
+      ),
+    );
+    const tbody = el(
+      'tbody',
+      null,
+      ...d.rows.map(x =>
+        el(
+          'tr',
+          null,
+          el('td', {className: 'ja-mono'}, x.run ?? '—'),
+          el('td', {className: 'ja-mono'}, x.sample_id ?? '—'),
+          el('td', {className: 'ja-mono'}, x.donor ?? '—'),
+          el('td', {className: 'ja-mono'}, x.study ?? '—'),
+          el('td', null, x.tissue || x.cell_line || '—'),
+          el('td', {className: 'ja-mono'}, x.rail_id ?? '—'),
+          el('td', null, el('strong', null, fmt(x.reads))),
+        ),
+      ),
+    );
+
+    container.replaceChildren(
+      el(
+        'div',
+        {className: 'ja-bar'},
+        el(
+          'div',
+          null,
+          el('h2', null, `${names[d.cohorts[i].cohort]} · ${groupTitle}`),
+          el('p', {className: 'ja-muted'}, `${fmt(total)} runs meet ≥${fmt(p.min_reads)} reads · Source dataset: ${d.cohorts[i].dataset} · `, el('code', null, active.key)),
+        ),
+        el(
+          'div',
+          {className: 'ja-action-group'},
+          downloadGroup(api, {...p, kind: 'runs'}, 'Export runs'),
+          el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => { container.hidden = true; }}, 'Close'),
+        ),
+      ),
+      el('div', {className: 'ja-scroll'}, el('table', {className: 'ja-table'}, thead, tbody)),
+      el('div', {id: 'ja-more'}),
+    );
+    renderPager($('more'), total, page, p.size, n => showRuns(i, group, n));
+  } catch (e) {
+    renderFailure(container, e);
+  }
 }
+
 restore();

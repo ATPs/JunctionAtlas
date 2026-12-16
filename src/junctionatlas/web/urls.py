@@ -1,9 +1,20 @@
-from django.urls import path
+from django.urls import path, re_path
 from . import views
 
 app_name = "junctionatlas"
 urlpatterns = [
     path("", views.index, name="index"),
+    path("help/", views.help_page, name="help"),
+    path("api/v1/browse/", views.browse, name="browse"),
+    path("api/v1/transcripts/", views.transcripts, name="transcripts"),
+    path("api/v1/figure/", views.figure, name="figure"),
+    path("api/v1/srav1m/liftover/<int:identifier>/", views.mapping, name="mapping"),
+    re_path(
+        r"^api/v1/(?P<dataset>srav3h|srav1m|gtexv2|ccle|tcgav2|encode1159)/"
+        r"(?P<resource>snaptron|samples)(?:/(?P<identifier>[0-9]{1,10}))?/?$",
+        views.compilation,
+        name="compilation",
+    ),
     path("api/v1/suggest/", views.suggest, name="suggest"),
     path("api/v1/options/", views.options, name="options"),
     path("api/v1/search/", views.search, name="search"),

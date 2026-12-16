@@ -1,0 +1,278 @@
+import {
+  detectionCell,
+  downloadGroup,
+  el,
+  fmt,
+  fmtSpan,
+  motifBadge,
+  pct,
+  pos,
+  renderFailure,
+  renderPager,
+} from './dom.js';
+import {drawTracks} from './tracks.js';
+
+const CLASSES = {
+  any: 'All candidates',
+  pairing: 'Known sites, new pair',
+  donor: 'New donor',
+  acceptor: 'New acceptor',
+  both: 'Both sites new',
+};
+
+const COLORS = {
+  pairing: '#256396',
+  donor: '#b54a18',
+  acceptor: '#6e4ca3',
+  both: '#0b7a6f',
+};
+
+export function novelBrowser({$, api, request, names, inspect}) {
+  const chart = $('novel-arcs');
+  const status = $('novel-summary');
+  const order = $('novel-order');
+  const caption = $('novel-caption');
+  const weight = $('novel-weight');
+  const weightVal = $('novel-weight-val');
+  let current = null;
+  let data = null;
+  let view = null;
+  let width = 0;
+  let category = 'any';
+  let page = 1;
+  let activeKey = null;
+  let loadedSig = null;
+
+  function updateWeightReadout() {
+    if (weightVal) weightVal.textContent = `${Number(weight.value).toFixed(2).replace(/\.00$/, '.0')}×`;
+  }
+
+  function draw() {
+    if (!data || !chart.clientWidth) return;
+    width = chart.clientWidth;
+    const activeRow = data.rows.find(r => r.key === activeKey) || null;
+    const options = {
+      colors: COLORS,
+      weight: Number(weight.value),
+      onZoom: range => {
+        view = range;
+        draw();
+      },
+      onInspect: inspect,
+    };
+    delete caption.dataset.locked;
+    view = drawTracks(chart, {...data, shown: data.rows}, activeRow, view, names, inspect, caption, options);
+    caption.replaceChildren(
+      el(
+        'div',
+        {className: 'ja-caption-row'},
+        el('span', null, 'Arcs show the current page · Drag to zoom or click an arc to inspect · '),
+        el('strong', {className: 'ja-mono'}, `${data.location.chrom}:${fmt(Math.round(view.lo))}–${fmt(Math.round(view.hi))}`),
+        el('span', {className: 'ja-muted'}, ` (${fmtSpan(view.lo, view.hi)})`),
+      ),
+    );
+  }
+
+  function renderClasses() {
+    const counts = data.counts;
+    const total = counts.uncatalogued || 0;
+    const controls = $('classes');
+    controls.replaceChildren();
+    for (const [key, label] of Object.entries(CLASSES)) {
+      const n = key === 'any' ? total : (counts.classes?.[key] || 0);
+      const share = total ? `${Math.round((100 * n) / total)}%` : '0%';
+      const button = el(
+        'button',
+        {
+          type: 'button',
+          className: 'ja-class-card',
+          style: {'--category': COLORS[key] || '#3a5768'},
+          'aria-pressed': String(key === category),
+          onClick: () => {
+            if (category === key) return;
+            category = key;
+            view = null;
+            load(1);
+          },
+        },
+        el(
+          'div',
+          {className: 'ja-class-top'},
+          el('strong', null, fmt(n)),
+          el('span', {className: 'ja-class-share'}, share),
+        ),
+        el('span', {className: 'ja-class-label'}, label),
+        el(
+          'span',
+          {className: 'ja-class-track', 'aria-hidden': 'true'},
+          el('span', {style: {width: `${total ? (100 * n) / total : 0}%`}}),
+        ),
+      );
+      controls.append(button);
+    }
+  }
+
+  function renderTable() {
+    const container = $('novel-table');
+    const isGtex = data.query.cohort === 'gtex';
+    const breadthHeader = isGtex ? 'Donors' : 'Recurrent / all studies';
+    const thead = el(
+      'thead',
+      null,
+      el(
+        'tr',
+        null,
+        el('th', null, `Intron · ${data.location.chrom}`),
+        el('th', null, 'Length'),
+        el('th', null, 'Splice sites'),
+        el('th', null, data.version.assembly === 'GRCm39' ? 'mm10 motifs' : 'Motifs'),
+        ...data.cohorts.map(c => el('th', null, `${names[c.cohort]} detection`)),
+        el('th', null, 'Primary reads'),
+        el('th', null, breadthHeader),
+        el('th', null, 'Snaptron'),
+      ),
+    );
+    const tbody = el('tbody');
+    data.rows.forEach(row => {
+      const primary = row.tracks[0];
+      const breadth = isGtex ? fmt(primary.donors) : `${fmt(primary.repeated)} / ${fmt(primary.studies)}`;
+      const color = COLORS[row.site_class] || '#3a5768';
+      const tr = el(
+        'tr',
+        {
+          className: row.key === activeKey ? 'ja-active' : '',
+          dataset: {k: row.key},
+          onClick: () => {
+            activeKey = row.key;
+            inspect(row);
+          },
+        },
+        el(
+          'td',
+          null,
+          el('button', {type: 'button', className: 'ja-link ja-mono'}, pos(row)),
+        ),
+        el('td', {className: 'ja-muted'}, fmtSpan(row.lo, row.hi)),
+        el(
+          'td',
+          null,
+          el(
+            'span',
+            {className: 'ja-site-pill', style: {'--pill-color': color}},
+            CLASSES[row.site_class] || row.site_class,
+          ),
+        ),
+        el('td', null, motifBadge(primary.left_motif, primary.right_motif, primary.mm10_strand ?? row.strand)),
+        ...row.tracks.map((r, idx) => el('td', null, detectionCell(r.runs, data.cohorts[idx].eligible))),
+        el('td', null, fmt(primary.reads)),
+        el('td', null, breadth),
+        el(
+          'td',
+          null,
+          el(
+            'span',
+            {className: `ja-badge ${primary.snaptron_annotated ? 'ja-badge-subtle' : 'ja-badge-warn'}`},
+            primary.snaptron_annotated ? 'Annotated' : 'Unannotated',
+          ),
+        ),
+      );
+      tbody.append(tr);
+    });
+    container.replaceChildren(el('table', {className: 'ja-table'}, thead, tbody));
+  }
+
+  function signature(nextPage) {
+    return JSON.stringify({
+      q: current?.query,
+      category,
+      order: order.value,
+      page: nextPage,
+    });
+  }
+
+  async function load(nextPage, force = false) {
+    const sig = signature(nextPage);
+    if (!force && sig === loadedSig && data) {
+      renderTable();
+      if (chart.clientWidth) draw();
+      return;
+    }
+    const params = {
+      ...current.query,
+      rank: 'uncatalogued',
+      site_class: category,
+      novel_order: order.value,
+      page: nextPage,
+      size: 15,
+      pin: '',
+    };
+    data = null;
+    loadedSig = null;
+    status.replaceChildren(el('span', {className: 'ja-loading-inline'}, 'Checking splice boundaries against the selected reference…'));
+    for (const id of ['novel-arcs', 'novel-caption', 'novel-table', 'novel-pages', 'novel-download']) {
+      $(id).replaceChildren();
+    }
+    try {
+      data = await request('search', params, 'novel');
+      page = nextPage;
+      loadedSig = sig;
+      renderClasses();
+      const records = data.total;
+      const scope = names[data.cohorts[0].cohort];
+      status.replaceChildren(
+        el(
+          'span',
+          null,
+          el('strong', null, `${fmt(records)} matching`),
+          ` · ${fmt(data.counts.uncatalogued)} outside ${data.version.reference} among ${fmt(data.counts.prevalent)} pairs meeting support in ${scope}. `,
+          el('span', {className: 'ja-muted'}, '“New” refers to this stranded reference; unknown strands are excluded.'),
+        ),
+      );
+      if (!records) {
+        caption.replaceChildren(
+          el('div', {className: 'ja-empty-card'}, 'No novel candidates in this selection. Choose another splice-site class or lower the minimum support threshold.'),
+        );
+        return;
+      }
+      $('novel-download').replaceChildren(downloadGroup(api, params, 'Export candidates'));
+      draw();
+      renderTable();
+      renderPager($('novel-pages'), data.total, page, params.size, n => load(n));
+    } catch (error) {
+      renderFailure(status, error);
+    }
+  }
+
+  new ResizeObserver(() => {
+    if (chart.clientWidth && width !== chart.clientWidth && data) draw();
+  }).observe(chart);
+
+  $('novel-fit').onclick = () => {
+    view = null;
+    draw();
+  };
+  weight.oninput = () => {
+    updateWeightReadout();
+    draw();
+  };
+  order.onchange = () => load(1);
+  updateWeightReadout();
+
+  return (state, selectedRow) => {
+    activeKey = selectedRow?.key || null;
+    const changed = current !== state;
+    if (changed) {
+      view = null;
+      page = 1;
+      if (current?.query.q !== state.query.q || current?.query.assembly !== state.query.assembly) {
+        category = 'any';
+      }
+      current = state;
+      loadedSig = null;
+    }
+    const option = order.querySelector('[value="recurrence"]');
+    option.disabled = state.query.cohort === 'gtex';
+    if (option.disabled && order.value === 'recurrence') order.value = 'support';
+    load(page);
+  };
+}

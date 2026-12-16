@@ -5,8 +5,15 @@ import unittest
 import test_build
 
 from junctionatlas import JunctionAtlas, Query, QueryError
+from junctionatlas.discovery import search_options
 from junctionatlas.query import parse_region, bed_interval
 from junctionatlas.ranking import rank
+from junctionatlas.snaptron import query as compilation
+
+
+class Parameters(dict):
+    def getlist(self, name):
+        return self.get(name, [])
 
 
 class QueryTests(unittest.TestCase):
@@ -43,6 +50,34 @@ class QueryTests(unittest.TestCase):
         self.assertFalse(hit["acceptor_known"])
         self.assertEqual(hit["tracks"][0]["fraction"], 0)
 
+    def test_isoform_and_junction_use_the_same_stranded_intron(self):
+        model = self.atlas.transcripts("old1")
+        self.assertEqual(model["transcripts"][0]["exons"], [[10, 20], [40, 50]])
+        plus = self.atlas.junction("chr1:21-39:+")
+        minus = self.atlas.junction("chr1:21-39:-")
+        self.assertEqual(plus["matching_transcripts"], [])
+        self.assertEqual(
+            minus["matching_transcripts"][0]["transcript_id"], "ENST000001.2"
+        )
+
+    def test_metadata_search_with_optional_project_descriptions(self):
+        entries = self.atlas.filter_catalog(Query("ABC"), "study")
+        self.assertEqual(search_options(entries, "RNA study", {})["total"], 1)
+        self.assertEqual(search_options(entries, "immune", {})["total"], 0)
+        metadata = {
+            "SRP2": [
+                {
+                    "accession": "PRJNA123",
+                    "description": "Immune profiling",
+                    "geo": "GSE456",
+                }
+            ]
+        }
+        for term in ("GSE456", "PRJNA123", "immune RNA"):
+            result = search_options(entries, term, metadata)
+            self.assertEqual(result["items"][0]["label"], "SRP2")
+        self.assertEqual(search_options(entries, "immune", {})["total"], 0)
+
     def test_denominators_unknown_and_sparse_zero(self):
         self.assertEqual(
             self.atlas.junction("chr1:21-39:-", min_reads=5)["junction"]["tracks"][0][
@@ -77,6 +112,10 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(r[0]["reads"], "4")
         self.assertEqual(r[0]["release"], "test")
 
+    def test_default_comparison_for_gtex_primary_uses_bulk(self):
+        data = self.atlas.gene("ABC", cohort="gtex")
+        self.assertEqual([c["cohort"] for c in data["cohorts"]], ["gtex", "bulk"])
+
     def test_rank_categories_and_ties(self):
         def item(lo, repeated, ref="one site"):
             return dict(
@@ -93,15 +132,137 @@ class QueryTests(unittest.TestCase):
             Query("ABC", rank="recurring"),
         )
         self.assertEqual([x["lo"] for x in ordered], [2, 5])
-        self.assertEqual(counts, dict(prevalent=4, outside=3, recurring=2))
+        self.assertEqual(
+            counts, dict(prevalent=4, outside=3, recurring=2, uncatalogued=3)
+        )
         ordered, _ = rank([item(5, 2), item(2, 2)], Query("ABC", rank="recurring"))
         self.assertEqual([x["lo"] for x in ordered], [2, 5])
+
+    def test_candidates_include_singletons_but_require_stranded_missing_pairs(self):
+        rows = [
+            dict(
+                lo=i,
+                hi=90,
+                strand="+",
+                reference=reference,
+                donor_known=donor,
+                acceptor_known=acceptor,
+                tracks=[dict(runs=1, median=4, repeated=0, samples=1)],
+            )
+            for i, (reference, donor, acceptor) in enumerate(
+                [
+                    ("pair", True, True),
+                    ("recombined", True, True),
+                    ("one site", False, True),
+                    ("one site", True, False),
+                    ("neither", False, False),
+                    ("unknown", None, None),
+                ],
+                1,
+            )
+        ]
+        selected, counts = rank(
+            rows, Query("ABC", rank="uncatalogued", site_class="acceptor")
+        )
+        self.assertEqual(
+            counts["classes"], dict(pairing=1, donor=1, acceptor=1, both=1)
+        )
+        self.assertEqual(counts["outside"], 0)
+        self.assertEqual(counts["uncatalogued"], 4)
+        self.assertEqual([r["lo"] for r in selected], [4])
+        self.assertFalse(rank(rows, Query("ABC", rank="uncatalogued", min_runs=2))[0])
+
+    def test_snaptron_filters_fields_and_identifiers(self):
+        params = Parameters(
+            regions="chr1:21-39",
+            exact="1",
+            fields="snaptron_id,coverage_sum",
+            rfilter=["coverage_avg>:4", "annotated:1"],
+            sfilter=["study:SRP2"],
+            sids="1",
+        )
+
+        def query(**changes):
+            return compilation(
+                self.atlas, "srav3h", "snaptron", Parameters(params, **changes), 9
+            )
+
+        self.assertEqual(query()["rows"], [{"snaptron_id": 9, "coverage_sum": 4}])
+        self.assertFalse(query(sids="2")["rows"])
+        self.assertFalse(query(rfilter=["coverage_avg>4"])["rows"])
+        self.assertFalse(query(strand="+")["rows"])
+        sample = compilation(
+            self.atlas, "srav3h", "samples", Parameters(fields="run,study"), 1
+        )
+        self.assertEqual(sample["rows"], [{"run": "SRR2", "study": "SRP2"}])
+        for invalid in (
+            dict(fields="run"),
+            dict(fields="start,start"),
+            dict(contains="1"),
+            dict(rfilter=["bad:2"]),
+            dict(sids="1;x"),
+            dict(limit="10001"),
+        ):
+            with self.assertRaises(QueryError):
+                query(**invalid)
+        with self.assertRaises(QueryError):
+            compilation(self.atlas, "srav1m", "snaptron", Parameters(), 9)
 
 
 @unittest.skipUnless(
     os.environ.get("JA_SNAPSHOT_TEST_CONFIG"), "requires the 20261215 release"
 )
 class SnapshotTests(unittest.TestCase):
+    def test_mouse_projection_and_source_support(self):
+        config = os.environ["JA_SNAPSHOT_TEST_CONFIG"]
+        projected = JunctionAtlas.from_config(config, species="mouse")
+        native = JunctionAtlas.from_config(config, assembly="mm10")
+        self.assertEqual(projected.assembly, "GRCm39")
+        self.assertEqual(native.assembly, "GRCm38")
+        with self.assertRaises(QueryError):
+            JunctionAtlas.from_config(config, species="human", assembly="mm39")
+        with self.assertRaises(QueryError):
+            projected.gene("Stmn2", cohort="gtex")
+        self.assertEqual(len(native.transcripts("Stmn2")["transcripts"]), 4)
+        self.assertEqual(
+            len(projected.transcripts("ENSMUSG00000027500")["transcripts"]), 11
+        )
+        status = projected.mapping(82957947)
+        self.assertEqual(status["status"], "mapped")
+        for engine, build, lo, hi in (
+            (native, "mm10", 8545746, 8554791),
+            (projected, "mm39", 8610806, 8619851),
+        ):
+            self.assertEqual(
+                status[build], dict(chromosome="chr3", start=lo, end=hi, strand="+")
+            )
+            primary = engine.junction(f"chr3:{lo}-{hi}:+", compare="")["junction"][
+                "tracks"
+            ][0]
+            self.assertEqual((primary["id"], primary["runs"]), (82957947, 87453))
+        failure = projected.mapping(2694437)
+        self.assertEqual(failure["reason"], "incoherent_reverse")
+        self.assertIsNone(failure["mm39"])
+        self.assertIsNone(projected.mapping(4294967295))
+        result = compilation(
+            native, "srav1m", "snaptron", Parameters(strand="."), 2694437
+        )
+        self.assertEqual(result["rows"][0]["strand"], "?")
+
+    def test_novel_export_matches_selected_mouse_class(self):
+        mouse = JunctionAtlas.from_config(
+            os.environ["JA_SNAPSHOT_TEST_CONFIG"], assembly="mm39"
+        )
+        q = Query("Stmn2", rank="uncatalogued", site_class="donor", compare="")
+        rows = list(csv.DictReader(StringIO("".join(mouse.export(q))), delimiter="\t"))
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual(row["site_class"], "donor")
+            self.assertEqual(
+                (row["donor_known"], row["acceptor_known"]), ("False", "True")
+            )
+            self.assertTrue(row["mm10_start"])
+
     def test_stmn2_bulk(self):
         a = JunctionAtlas.from_config(os.environ["JA_SNAPSHOT_TEST_CONFIG"])
         self.assertEqual(a.suggest("SCG10")[0]["symbol"], "STMN2")

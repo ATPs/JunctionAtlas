@@ -2,9 +2,10 @@
 
 from functools import lru_cache, wraps
 import logging
+import csv
 
 from django.conf import settings
-from django.http import JsonResponse, StreamingHttpResponse
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.module_loading import import_string
@@ -12,52 +13,85 @@ from django.views.decorators.http import require_GET
 from django.views.decorators.cache import never_cache
 
 from .. import JunctionAtlas, Query, QueryError, Unavailable
-from ..query import Ambiguous
+from ..query import Ambiguous, RegionTooLarge, configuration
 
 log = logging.getLogger(__name__)
 
 
-@lru_cache(maxsize=2)
-def _atlas(path, factory):
+@lru_cache(maxsize=4)
+def _atlas(path, factory, species, assembly):
     return JunctionAtlas.from_config(
-        path, connection_factory=import_string(factory) if factory else None
+        path,
+        species=species,
+        assembly=assembly,
+        connection_factory=import_string(factory) if factory else None,
     )
 
 
-def atlas():
+def atlas(params):
     return _atlas(
         getattr(settings, "JUNCTIONATLAS_CONFIG", None),
         getattr(settings, "JUNCTIONATLAS_CONNECTION_FACTORY", None),
+        params.get("species"),
+        params.get("assembly"),
+    )
+
+
+def _page(request, template):
+    namespace = request.resolver_match.namespace
+    try:
+        config = configuration(getattr(settings, "JUNCTIONATLAS_CONFIG", None))
+    except (Unavailable, OSError, ValueError):
+        # Keep Help and the search form accessible during configuration changes.
+        config = {}
+    if config.get("species") == "mouse":
+        assemblies = [config.get("assembly", "GRCm38")]
+    else:
+        assemblies = ["GRCh38"]
+        if config.get("mouse_config"):
+            assemblies.append("GRCm39")
+        if config.get("mm10_config"):
+            assemblies.append("GRCm38")
+    return render(
+        request,
+        template,
+        {
+            "shell": getattr(
+                settings, "JUNCTIONATLAS_BASE_TEMPLATE", "junctionatlas/base.html"
+            ),
+            "assemblies": assemblies,
+            "root": reverse(f"{namespace}:index"),
+            "help_url": reverse(f"{namespace}:help"),
+        },
     )
 
 
 @require_GET
 def index(request):
-    namespace = request.resolver_match.namespace
-    return render(
-        request,
-        "junctionatlas/index.html",
-        {
-            "shell": getattr(
-                settings, "JUNCTIONATLAS_BASE_TEMPLATE", "junctionatlas/base.html"
-            ),
-            "root": reverse(f"{namespace}:index"),
-        },
-    )
+    return _page(request, "junctionatlas/index.html")
+
+
+@require_GET
+def help_page(request):
+    return _page(request, "junctionatlas/help.html")
 
 
 def endpoint(fn):
     @require_GET
     @never_cache
     @wraps(fn)
-    def handle(request):
+    def handle(request, *args, **kwargs):
         try:
-            payload = fn(request.GET)
-            if isinstance(payload, StreamingHttpResponse):
+            payload = fn(request, *args, **kwargs)
+            if isinstance(payload, (HttpResponse, StreamingHttpResponse)):
                 return payload
             return JsonResponse(payload, safe=False)
         except Ambiguous as exc:
             return JsonResponse(dict(error=str(exc), choices=exc.choices), status=409)
+        except RegionTooLarge as exc:
+            return JsonResponse(
+                dict(error=str(exc), code="region_too_large"), status=400
+            )
         except QueryError as exc:
             return JsonResponse(dict(error=str(exc)), status=400)
         except Unavailable as exc:
@@ -82,23 +116,29 @@ def track(params):
 
 
 @endpoint
-def search(params):
-    return atlas().search(Query.from_params(params))
+def search(request):
+    params = request.GET
+    return atlas(params).search(Query.from_params(params))
 
 
 @endpoint
-def suggest(params):
-    return atlas().suggest(params.get("q", ""))
+def suggest(request):
+    params = request.GET
+    return atlas(params).suggest(params.get("q", ""))
 
 
 @endpoint
-def options(params):
+def options(request):
+    params = request.GET
     query = Query("options", cohort=params.get("cohort", "bulk"), compare="")
-    return atlas().options(query, params.get("field", ""), params.get("prefix", ""))
+    return atlas(params).options(
+        query, params.get("field", ""), params.get("prefix", "")
+    )
 
 
 @endpoint
-def detail(params):
+def detail(request):
+    params = request.GET
     query = Query.from_params(params)
     try:
         page = int(params.get("compare_page", 1))
@@ -106,12 +146,15 @@ def detail(params):
         raise QueryError("Invalid comparison page.") from None
     if not 1 <= page <= 1000000:
         raise QueryError("Invalid comparison page.")
-    return atlas().detail(query, compare_page=page)
+    return atlas(params).detail(query, compare_page=page)
 
 
 @endpoint
-def runs(params):
-    return atlas().runs(Query.from_params(params), track(params), params.get("group"))
+def runs(request):
+    params = request.GET
+    return atlas(params).runs(
+        Query.from_params(params), track(params), params.get("group")
+    )
 
 
 def _chunks(header, stream):
@@ -123,10 +166,11 @@ def _chunks(header, stream):
 
 
 @endpoint
-def export(params):
+def export(request):
+    params = request.GET
     fmt = params.get("format", "tsv")
     kind = params.get("kind", "junctions")
-    stream = atlas().export(
+    stream = atlas(params).export(
         Query.from_params(params), kind, fmt, track(params), params.get("group")
     )
     # Validate and begin the query before committing a successful HTTP status.
@@ -139,4 +183,104 @@ def export(params):
     response["Content-Disposition"] = (
         f'attachment; filename="junctionatlas-{kind}.{fmt}"'
     )
+    return response
+
+
+@endpoint
+def browse(request):
+    from ..discovery import search_options
+
+    params = request.GET
+    field = params.get("field", "study")
+    entries = atlas(params).filter_catalog(
+        Query("options", cohort=params.get("cohort", "bulk"), compare=""), field
+    )
+    projects = {}
+    provider = getattr(settings, "JUNCTIONATLAS_STUDY_PROVIDER", None)
+    if field == "study" and provider:
+        try:
+            projects = import_string(provider)(request, [r["label"] for r in entries])
+        except Exception:
+            log.exception("BioProject enrichment unavailable")
+    try:
+        page = int(params.get("page", 1))
+    except ValueError:
+        raise QueryError("Invalid search page.") from None
+    data = search_options(entries, params.get("text", "").strip(), projects, page)
+    data["enriched"] = bool(projects)
+    return data
+
+
+@endpoint
+def transcripts(request):
+    return atlas(request.GET).transcripts(request.GET.get("q", ""))
+
+
+@endpoint
+def figure(request):
+    from ..figures import render_figure, render_preview
+
+    params = request.GET
+    fmt = params.get("format", "svg")
+    model = atlas(params).transcripts(params.get("q", ""))
+    items = model["transcripts"]
+    if "rows" in params:
+        try:
+            order = [int(v) for v in params["rows"].split(",")]
+        except ValueError:
+            raise QueryError("Select one or more transcript rows.") from None
+        if len(set(order)) != len(order) or not all(0 <= i < len(items) for i in order):
+            raise QueryError("Invalid or repeated transcript selection.")
+        model["transcripts"] = [items[i] for i in order]
+    if params.get("preview") == "1":
+        image, mapping = render_preview(model, params)
+        return {"svg": image.decode("utf-8"), "mapping": mapping}
+    image = render_figure(model, params, fmt)
+    mime = {"svg": "image/svg+xml", "png": "image/png", "pdf": "application/pdf"}[fmt]
+    response = HttpResponse(image, content_type=mime)
+    response["Content-Disposition"] = (
+        f'attachment; filename="{model["gene_id"]}-transcripts.{fmt}"'
+    )
+    response["Content-Security-Policy"] = (
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    )
+    return response
+
+
+@endpoint
+def mapping(request, identifier):
+    result = atlas({"assembly": "GRCm39"}).mapping(identifier)
+    if result is None:
+        return JsonResponse({"error": "Unknown srav1m ID."}, status=404)
+    return result
+
+
+@endpoint
+def compilation(request, dataset, resource, identifier=None):
+    from ..snaptron import query
+
+    params = request.GET.copy()
+    if "assembly" not in params:
+        params["assembly"] = "mm10" if dataset == "srav1m" else "GRCh38"
+    fmt = params.get("format", "tsv")
+    if fmt not in ("tsv", "json"):
+        raise QueryError("Choose tsv or json.")
+    page = query(
+        atlas(params),
+        dataset,
+        resource,
+        params,
+        int(identifier) if identifier else None,
+    )
+    if fmt == "json":
+        return page
+    response = HttpResponse(content_type="text/tab-separated-values; charset=utf-8")
+    writer = csv.DictWriter(
+        response, fieldnames=page["fields"], delimiter="\t", lineterminator="\n"
+    )
+    writer.writeheader()
+    writer.writerows(page["rows"])
+    response["X-JunctionAtlas-Assembly"] = page["assembly"]
+    if page["next_offset"] is not None:
+        response["X-Next-Offset"] = str(page["next_offset"])
     return response

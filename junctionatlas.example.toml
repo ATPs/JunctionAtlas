@@ -10,3 +10,7 @@ threads = 4
 memory_mb = 3072
 concurrency = 2
 max_observations = 12000000
+
+# Optional mouse catalogs. Paths resolve relative to this configuration.
+# mouse_config = "mouse39.toml"
+# mm10_config = "mouse.toml"

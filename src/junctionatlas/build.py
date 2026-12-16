@@ -73,6 +73,7 @@ JUNCTION_FIELDS = (
 # Source columns in sample-table order after the dataset and rail_id.
 SAMPLE_FIELDS = {
     "gtexv2": ("run_acc", "SAMPID", "SUBJID", None, "SMTSD", None, None),
+    "srav1m": ("external_id", "sample_acc", None, "study", None, None, "seq_type"),
     "srav3h": ("external_id", "sample_acc", None, "study", None, None, "seq_type"),
     "ccle": ("run_acc", "sample_acc", None, "study_acc", None, "sample_name", None),
     "tcgav2": (
@@ -96,6 +97,7 @@ SAMPLE_FIELDS = {
 }
 STUDY_TITLES = {
     "srav3h": "study_title",
+    "srav1m": "study_title",
     "ccle": "study_title",
     "tcgav2": "gdc_cases.project.name",
 }
@@ -293,7 +295,7 @@ def _copy_samples(connection, base: Path, dataset: str, staging: Path) -> str:
                 strategy = "bulk"
             if dataset == "gtexv2":
                 study = "GTEx"
-            if dataset == "srav3h" and strategy:
+            if dataset in ("srav3h", "srav1m") and strategy:
                 strategy = strategy.casefold().replace("-", "").replace("_", "")
                 if strategy not in {"bulk", "smartseq"}:
                     strategy = None
@@ -479,15 +481,25 @@ def build(config: dict) -> Path:
     """Validate source data and atomically publish the configured DuckDB catalog."""
     raw = Path(config["raw"]).resolve(strict=True)
     gtf = Path(config["gtf"]).resolve(strict=True)
-    hgnc = Path(config["hgnc"]).resolve(strict=True)
+    mouse = config.get("species") == "mouse"
+    hgnc = None if mouse else Path(config["hgnc"]).resolve(strict=True)
+    assembly = "GRCm38" if mouse else "GRCh38"
+    with _input_text(gtf) as stream:
+        description = stream.readline()
+        if description.startswith("##description:") and assembly not in description:
+            raise ValueError(f"GTF description does not match {assembly}")
     configured = Path(config["catalog"])
     catalog = configured.parent.resolve() / configured.name
     if catalog.is_relative_to(raw) or catalog in {gtf, hgnc}:
         raise ValueError("catalog output must be outside the raw and annotation inputs")
     catalog.parent.mkdir(parents=True, exist_ok=True)
     datasets = (
-        *REQUIRED_DATASETS,
-        *(ds for ds in OPTIONAL_DATASETS if (raw / ds).exists()),
+        ("srav1m",)
+        if mouse
+        else (
+            *REQUIRED_DATASETS,
+            *(ds for ds in OPTIONAL_DATASETS if (raw / ds).exists()),
+        )
     )
 
     with tempfile.TemporaryDirectory(
@@ -533,20 +545,27 @@ def build(config: dict) -> Path:
                     ],
                 )
             _link_studies(connection)
-            LOGGER.info("Indexing GENCODE transcripts and HGNC aliases")
+            LOGGER.info("Indexing %s gene models", assembly)
             _copy_gtf(connection, gtf, staging)
-            _copy_aliases(connection, hgnc, staging)
+            if hgnc:
+                _copy_aliases(connection, hgnc, staging)
+            else:
+                connection.execute(
+                    "INSERT INTO aliases SELECT upper(symbol),gene_id FROM genes"
+                )
             for dataset, paths in observation_paths.items():
                 LOGGER.info("Checking all %s observation rail ID mappings", dataset)
                 _validate_mappings(connection, dataset, paths)
             with gtf.open("rb") as stream:
                 gtf_hash = hashlib.file_digest(stream, "sha256").hexdigest()
-            with hgnc.open("rb") as stream:
-                hgnc_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+            hgnc_hash = ""
+            if hgnc:
+                with hgnc.open("rb") as stream:
+                    hgnc_hash = hashlib.file_digest(stream, "sha256").hexdigest()
             info = {
                 "schema_version": SCHEMA_VERSION,
                 "release": str(config["release"]),
-                "assembly": "GRCh38",
+                "assembly": assembly,
                 "reference": str(config.get("reference", gtf.name)),
                 "gtf_sha256": gtf_hash,
                 "hgnc_sha256": hgnc_hash,

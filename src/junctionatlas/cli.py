@@ -40,6 +40,13 @@ def _add_query_options(parser, metavar):
     )
     parser.add_argument("--min-runs", type=int, help="Minimum supporting runs")
     parser.add_argument("--rank", choices=RANKS)
+    parser.add_argument(
+        "--assembly", choices=("GRCh38", "GRCm39", "GRCm38", "hg38", "mm10", "mm39")
+    )
+    parser.add_argument(
+        "--site-class", choices=("any", "pairing", "donor", "acceptor", "both")
+    )
+    parser.add_argument("--novel-order", choices=("support", "recurrence", "position"))
     parser.add_argument("--page", type=int)
     parser.add_argument("--size", type=int, help="Page size, up to 200")
     parser.add_argument("--strand", choices=("+", "-", "."))
@@ -67,10 +74,18 @@ def _parser():
     commands.add_parser(
         "build", parents=[config_option], help="Build the configured release catalog"
     )
+    commands.add_parser(
+        "index-cds", parents=[config_option], help="Index GENCODE coding intervals"
+    )
+    commands.add_parser(
+        "index-studies",
+        parents=[config_option],
+        help="Index study abstracts, tissues and cell lines",
+    )
 
     query_commands = (
         ("gene", "GENE", "Search by gene symbol or stable gene or transcript ID"),
-        ("region", "REGION", "Search a GRCh38 region"),
+        ("region", "REGION", "Search a genomic region"),
         ("junction", "JUNCTION", "Show details for one exact splice junction"),
         ("studies", "JUNCTION", "Show study support for one exact splice junction"),
         ("export", "QUERY", "Write delimited junction or run rows to standard output"),
@@ -129,25 +144,50 @@ def _serve(config, port):
 
 
 def _run(args, config):
+    if args.command == "index-cds":
+        from .cds import build_cds
+
+        try:
+            return build_cds(configuration(config))
+        except ValueError as exc:
+            raise Unavailable(str(exc)) from exc
+    if args.command == "index-studies":
+        from .discovery import build_index
+
+        try:
+            return build_index(configuration(config))
+        except ValueError as exc:
+            raise Unavailable(str(exc)) from exc
     if args.command == "build":
         import duckdb
 
         from .build import build
 
         build_config = configuration(config)
-        if not {"gtf", "hgnc"}.issubset(build_config):
+        if "gtf" not in build_config or (
+            build_config.get("species") != "mouse" and "hgnc" not in build_config
+        ):
             raise Unavailable(
-                "Catalog build requires gtf and hgnc in the configuration."
+                "Set gtf for both species and hgnc for human catalog builds."
             )
         logging.basicConfig(level=logging.INFO)
         try:
+            if build_config.get("assembly") == "GRCm39":
+                from .assembly import build_reference
+
+                return build_reference(build_config)
             return build(build_config)
         except (ValueError, duckdb.Error) as exc:
             raise Unavailable(str(exc)) from exc
     if args.command == "serve":
         return _serve(config, args.port)
 
-    atlas = JunctionAtlas.from_config(config)
+    selected = getattr(args, "assembly", None)
+    atlas = (
+        JunctionAtlas.from_config(config, assembly=selected)
+        if selected
+        else JunctionAtlas.from_config(config)
+    )
     if args.command == "doctor":
         return atlas.doctor()
 

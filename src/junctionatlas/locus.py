@@ -15,7 +15,7 @@ def suggestions(c, prefix):
     prefix = prefix.strip().upper()
     if not 1 <= len(prefix) <= 100:
         return []
-    if prefix.startswith("ENST"):
+    if prefix.startswith(("ENST", "ENSMUST")):
         return rows(
             c,
             """SELECT DISTINCT transcript_id AS label,g.gene_id,g.symbol,g.chrom
@@ -51,7 +51,7 @@ def region(c, q):
         raise QueryError("Exact junction search requires coordinates.")
     key = term.upper()
     transcript = ""
-    if re.fullmatch(r"ENST\d+(?:\.\d+)?", key):
+    if re.fullmatch(r"ENS(?:MUS)?T\d+(?:\.\d+)?", key):
         hits = rows(
             c,
             """SELECT DISTINCT g.*, e.transcript_id FROM exons e JOIN genes g USING(gene_id)
@@ -60,7 +60,7 @@ def region(c, q):
         )
         if hits:
             transcript = hits[0]["transcript_id"]
-    elif re.fullmatch(r"ENSG\d+(?:\.\d+)?", key):
+    elif re.fullmatch(r"ENS(?:MUS)?G\d+(?:\.\d+)?", key):
         hits = rows(
             c,
             "SELECT * FROM genes WHERE gene_id=? OR split_part(gene_id,'.',1)=?",
@@ -76,7 +76,7 @@ def region(c, q):
             )
     if not hits:
         raise QueryError(
-            "No match in this reference. Try an approved HGNC symbol or a GRCh38 region."
+            "No match in this reference. Try a gene symbol or a region for the selected species."
         )
     if len(hits) > 1:
         raise Ambiguous(hits)

@@ -1,0 +1,13 @@
+release = "20261215"
+species = "mouse"
+assembly = "GRCm39"
+raw = "../raw/snaptron_junctions"
+catalog = "../processed/20261215/mouse39.duckdb"
+source_catalog = "../processed/20261215/mouse.duckdb"
+lifted = "../processed/20261215/mm39_junctions"
+gtf = "/data1/pub/genome/mouse/gencode/M39/gencode.vM39.annotation.gtf.gz"
+fai = "/data1/pub/genome/mouse/GRCm39/GRCm39.primary_assembly.genome.fa.fai"
+reference = "GENCODE M39"
+threads = 4
+memory_mb = 3072
+concurrency = 2
