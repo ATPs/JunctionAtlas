@@ -2270,3 +2270,198 @@
     display: none;
   }
 }
+
+/* ---- Wide-screen workflow refinements ---- */
+
+/* Sticky result tabs with a compact locus label once the banner scrolls away. */
+.ja .ja-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--canvas);
+  transition: box-shadow 0.15s ease;
+}
+
+.ja .ja-tabs.ja-stuck {
+  box-shadow: 0 6px 14px -10px rgba(15, 36, 46, 0.45);
+}
+
+.ja .ja-tabs .ja-tab-locus {
+  margin-left: auto;
+  align-self: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sub);
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.ja .ja-tabs.ja-stuck .ja-tab-locus {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ja .ja-tabs .ja-tab-locus:hover {
+  background: #e8eff1;
+  color: var(--ink-strong);
+}
+
+.ja-style-sidebar {
+  top: calc(var(--ja-tabs-h, 0px) + 14px);
+}
+
+/* Observation controls: fixed-width fields on one row instead of stretched selects. */
+.ja-controls-surface {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 18px;
+}
+
+.ja-controls-surface > .ja-controls {
+  display: contents;
+}
+
+.ja-controls-surface .ja-controls label {
+  flex: 0 1 210px;
+}
+
+.ja-controls-surface .ja-controls label:has([type="number"]) {
+  flex: 0 1 118px;
+}
+
+.ja-controls-surface .ja-controls .ja-grow {
+  flex: 0 1 260px;
+}
+
+.ja-controls-surface > .ja-selection {
+  flex: 1 1 280px;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+  min-height: 38px;
+}
+
+#ja-fields {
+  display: none;
+}
+
+.ja-slider-label > span {
+  align-items: baseline;
+}
+
+.ja kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #ffffff;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink);
+}
+
+/* Arc hover: emphasize one junction across every lane, fade the rest. */
+.ja svg.ja-hovering g[role="button"] .ja-line {
+  opacity: 0.18;
+  transition: opacity 0.12s ease;
+}
+
+.ja svg.ja-hovering g[role="button"].ja-hot .ja-line {
+  opacity: 1;
+  stroke: var(--green);
+}
+
+.ja-arc-tip {
+  position: fixed;
+  z-index: 60;
+  min-width: 240px;
+  max-width: 360px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--ink-strong);
+  color: #e9f2f4;
+  box-shadow: var(--shadow-md);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+  pointer-events: none;
+}
+
+.ja-arc-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ja-arc-tip-head strong {
+  color: #ffffff;
+}
+
+.ja-arc-tip-sub,
+.ja-arc-tip-hint {
+  color: #a8bcc4;
+  font-size: 11.5px;
+}
+
+.ja-arc-tip-hint {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ja-arc-tip-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 12px;
+  margin-top: 6px;
+}
+
+.ja-arc-tip-row strong {
+  color: #8de2d5;
+}
+
+.ja-arc-tip-row small {
+  grid-column: 1 / -1;
+  color: #c4d4da;
+}
+
+/* Find samples: keep cards scannable; click an abstract to read it all. */
+.ja-choice-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.ja-choice-desc.ja-expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+}
+
+/* Wide screens: tables fit, so let headers stick below the tab bar while scrolling. */
+@media (min-width: 1400px) {
+  #ja-rows.ja-scroll,
+  #ja-novel-table.ja-scroll {
+    overflow-x: clip;
+  }
+  #ja-rows table.ja-table,
+  #ja-novel-table table.ja-table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  #ja-rows table.ja-table th,
+  #ja-novel-table table.ja-table th {
+    top: var(--ja-tabs-h, 0px);
+  }
+}

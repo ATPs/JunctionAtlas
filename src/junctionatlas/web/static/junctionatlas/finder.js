@@ -218,7 +218,9 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
     }
 
     if (row.description) {
-      card.append(el('p', {className: 'ja-choice-desc'}, row.description));
+      const desc = el('p', {className: 'ja-choice-desc', title: 'Click to expand or collapse'}, row.description);
+      desc.onclick = () => desc.classList.toggle('ja-expanded');
+      card.append(desc);
     }
 
     if (row.examples?.length) {

@@ -2,6 +2,16 @@
 import {el, fmt, fmtSpan, pct, refBadge} from './dom.js';
 import {regionSelection} from './zoom.js';
 
+// Round genomic tick positions (1, 2 or 5 × 10^n bp) spaced to fit the plot width.
+export function niceTicks(lo, hi, target) {
+  const raw = (hi - lo) / Math.max(2, target);
+  const mag = 10 ** Math.floor(Math.log10(Math.max(1, raw)));
+  const step = Math.max(1, [1, 2, 5, 10].map(m => m * mag).find(s => s >= raw) ?? 10 * mag);
+  const ticks = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) ticks.push(t);
+  return ticks;
+}
+
 export function drawTracks(elContainer, data, selected, view, names, choose, caption, options = {}) {
   const weight = options.weight ?? 1;
   const NS = 'http://www.w3.org/2000/svg';
@@ -15,7 +25,7 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
 
   const l = data.location;
   const sets = data.cohorts;
-  const laneH = 112;
+  const laneH = 136;
   const headerH = 92;
   const H = headerH + sets.length * laneH;
   const svgWidth = Math.max(820, elContainer.clientWidth || 820);
@@ -60,10 +70,11 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
 
   // Coordinate ruler and centered tick labels.
   label(8, 18, `${l.chrom} · bp`, {class: 'ja-svg-kicker'});
-  for (let i = 0; i < 6; i++) {
-    const z = start + 36 + ((width - 72) * i) / 5;
-    const coord = Math.round(view.lo + ((z - start) * (view.hi - view.lo)) / width);
+  for (const coord of niceTicks(view.lo, view.hi, Math.floor(width / 150))) {
+    const z = x(coord);
+    if (z < start + 30 || z > start + width - 30) continue;
     label(z, 18, fmt(coord), {'text-anchor': 'middle', class: 'ja-svg-tick'});
+    path(`M${z} 22v4`, '#9eb0b7', svg);
     path(`M${z} 26V${H - 8}`, '#e1eaeb', svg, {'stroke-dasharray': '3 4'});
   }
 
@@ -113,6 +124,49 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
 
   const selectionBand = node('rect', {y: 82, height: H - 88, fill: '#0b7268', opacity: 0.08, 'pointer-events': 'none'}, group);
   const targets = [];
+
+  // Floating tooltip next to the pointer; fixed positioning escapes the scroll frame.
+  const tip = el('div', {className: 'ja-arc-tip', role: 'tooltip', hidden: true});
+  function showTip(row, clientX, clientY) {
+    tip.replaceChildren(
+      el(
+        'div',
+        {className: 'ja-arc-tip-head'},
+        el('strong', {className: 'ja-mono'}, row.key),
+        refBadge(row.reference),
+      ),
+      el('div', {className: 'ja-arc-tip-sub'}, `${fmtSpan(row.lo, row.hi)} intron`),
+      ...sets.map((cohort, j) => {
+        const r = row.tracks[j] || {};
+        return el(
+          'div',
+          {className: 'ja-arc-tip-row'},
+          el('span', null, names[cohort.cohort]),
+          el('strong', null, pct(r.runs, cohort.eligible)),
+          el('small', null, `${fmt(r.runs)} / ${fmt(cohort.eligible)} · ${fmt(r.reads)} reads`),
+        );
+      }),
+      el('div', {className: 'ja-arc-tip-hint'}, 'Click to select · double-click for evidence'),
+    );
+    tip.hidden = false;
+    const box = tip.getBoundingClientRect();
+    const left = Math.min(window.innerWidth - box.width - 8, Math.max(8, clientX + 14));
+    const top = clientY - box.height - 14 < 8 ? clientY + 18 : clientY - box.height - 14;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+  function setHot(key) {
+    svg.classList.toggle('ja-hovering', key != null);
+    for (const t of targets) t.g.classList.toggle('ja-hot', key != null && t.row.key === key);
+  }
+  function clearHover() {
+    tip.hidden = true;
+    setHot(null);
+  }
+  svg.addEventListener('mouseleave', clearHover);
+  svg.addEventListener('pointerdown', () => {
+    tip.hidden = true;
+  });
 
   function updateSelection(row) {
     selected = row;
@@ -219,7 +273,7 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
       const mid = (a + b) / 2;
       const r = row.tracks[i];
       const spanPx = Math.max(0, b - a);
-      const h = Math.min(78, 16 + Math.sqrt(spanPx) * 2.1);
+      const h = Math.min(laneH - 34, 14 + (laneH - 50) * Math.sqrt(Math.min(1, spanPx / width)));
       const known = row.reference === 'pair';
       const unknown = row.reference === 'unknown';
       const color = options.colors?.[row.site_class] || (unknown ? '#767e87' : known ? '#2c5368' : '#bd4a20');
@@ -234,7 +288,6 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
         'aria-label': title,
         'stroke-linecap': 'round',
       }, group);
-      node('title', {}, g, title);
       const hit = path(d, 'transparent', g, {'stroke-width': 13});
       const highlight = node('g', {'pointer-events': 'none'}, g);
       path(d, '#8ee0d0', highlight, {'stroke-width': thick + 5.5, opacity: 0.9});
@@ -248,7 +301,19 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
         node('circle', {cx: b, cy: y, r: 3, fill: '#0b7268'}, highlight);
       }
       targets.push({g, hit, highlight, row, i});
-      g.onfocus = g.onmouseenter = () => renderCaptionHover(cohort, row, r);
+      g.onmouseenter = e => {
+        renderCaptionHover(cohort, row, r);
+        setHot(row.key);
+        showTip(row, e.clientX, e.clientY);
+      };
+      g.onmousemove = e => showTip(row, e.clientX, e.clientY);
+      g.onfocus = () => {
+        renderCaptionHover(cohort, row, r);
+        setHot(row.key);
+        const box = g.getBoundingClientRect();
+        showTip(row, box.left + box.width / 2, box.top);
+      };
+      g.onblur = clearHover;
       g.onclick = e => {
         const ctm = svg.getScreenCTM();
         if (!ctm) {
@@ -313,6 +378,6 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
       options.onZoom,
     );
   }
-  elContainer.replaceChildren(svg);
+  elContainer.replaceChildren(svg, tip);
   return view;
 }

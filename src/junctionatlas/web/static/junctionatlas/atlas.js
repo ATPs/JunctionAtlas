@@ -327,6 +327,24 @@ rootEl.addEventListener('click', event => {
   }
 });
 
+// The tab bar stays pinned while scrolling; expose its height for sticky table headers.
+const tabBar = document.querySelector('#ja .ja-tabs');
+new ResizeObserver(() => rootEl.style.setProperty('--ja-tabs-h', `${tabBar.offsetHeight}px`)).observe(tabBar);
+new IntersectionObserver(([entry]) => tabBar.classList.toggle('ja-stuck', !entry.isIntersecting)).observe(
+  document.querySelector('#ja .ja-locus-banner'),
+);
+const tabLocus = $('tab-locus');
+if (tabLocus) tabLocus.onclick = () => rootEl.scrollIntoView({block: 'start', behavior: 'smooth'});
+
+// "/" focuses the search box unless the user is typing in a field.
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  event.preventDefault();
+  qInput.focus();
+  qInput.select();
+});
+
 function promptCoordinateMode(queryText) {
   const modes = [
     ['exact', 'Exact junction'],
@@ -500,6 +518,7 @@ function renderLocusHeader(data) {
     el('span', {className: 'ja-meta-chip'}, `Release ${data.version.release}`),
   ].filter(Boolean);
   $('meta').replaceChildren(...metaItems);
+  if (tabLocus) tabLocus.textContent = l.symbol ? `${l.symbol} · ${spanText}` : spanText;
 
   const kpis = $('kpis');
   if (kpis) {
@@ -654,6 +673,7 @@ async function load(p) {
         active = null;
         for (const tab of tabs) tab.disabled = tab.dataset.tab !== 'transcripts';
         $('heading').textContent = gene.symbol;
+        if (tabLocus) tabLocus.textContent = gene.symbol;
         $('meta').replaceChildren(
           el('code', {className: 'ja-meta-chip'}, gene.gene_id),
           el('span', {className: 'ja-meta-chip'}, gene.reference),
