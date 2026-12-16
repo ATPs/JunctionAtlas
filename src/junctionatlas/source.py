@@ -6,6 +6,14 @@ import json
 from .query import COHORTS, QueryError, RegionTooLarge, Unavailable, junction_key
 from .locus import rows
 
+# Splice-site usage is reported for a run only when the denominator is at least this deep.
+MIN_COVERAGE = 10
+# The other end of an intron is searched within this distance of the acceptor side.
+SITE_WINDOW = 2_000_000
+GENE_MAX_JUNCTIONS = 50_000
+GENE_MAX_OBSERVATIONS = 40_000_000
+READ_PARTITIONS = ("1", "2", "3", "gt3")
+
 
 def projection_manifest(cfg, dataset, stamp):
     if not cfg.get("lifted"):
@@ -277,6 +285,139 @@ def aggregate(c, i):
     return {junction_key(r): r for r in stats}
 
 
+def has_table(c, name):
+    return (
+        c.execute(
+            "SELECT 1 FROM duckdb_tables() WHERE temporary AND table_name=? LIMIT 1",
+            [name],
+        ).fetchone()
+        is not None
+    )
+
+
+def usage(c, cfg, q, row, gene, i):
+    """Create temp table u{i}: one row per eligible run of cohort i with exact-site read totals.
+
+    Totals sum all four read partitions and ignore min_reads. The donor and acceptor
+    sets contain every same-strand junction sharing that splice site, J included; the
+    gene set contains every same-strand junction inside the gene span. Returns None
+    (no table) for an unknown strand, else a dict with the gene availability.
+    """
+    strand = row["strand"]
+    if strand not in ("+", "-"):
+        return None
+    ds = dataset_for(cfg, q)
+    suffix = ds
+    if not has_table(c, f"ut_{suffix}"):
+        _site_totals(c, cfg, ds, suffix, row, gene)
+    gene_ok, gene_junctions = c.execute(
+        f"SELECT gene_ok, gene_junctions FROM ui_{suffix}"
+    ).fetchone()
+    donor, acceptor = ("left", "right") if strand == "+" else ("right", "left")
+    floor = MIN_COVERAGE
+    c.execute(
+        f"""CREATE OR REPLACE TEMP TABLE u{i} AS
+        WITH base AS (
+          SELECT s.rail_id, coalesce(t.j,0)::BIGINT AS j,
+                 coalesce(t.left_total,0)::BIGINT AS left_total,
+                 coalesce(t.right_total,0)::BIGINT AS right_total,
+                 CASE WHEN {bool(gene_ok)} THEN coalesce(t.gene_total,0) END::BIGINT AS gene_total
+          FROM s{i} s LEFT JOIN ut_{suffix} t USING(rail_id) WHERE s.junction_count>0),
+        totals AS (
+          SELECT *, {donor}_total AS donor_total, {acceptor}_total AS acceptor_total FROM base)
+        SELECT *,
+          CASE WHEN donor_total>={floor} THEN j::DOUBLE/donor_total END AS donor_psi,
+          CASE WHEN acceptor_total>={floor} THEN j::DOUBLE/acceptor_total END AS acceptor_psi,
+          CASE WHEN gene_total>={floor} THEN j::DOUBLE/gene_total END AS gene_share
+        FROM totals"""
+    )
+    note = None
+    if gene is None:
+        note = "No gene on this strand contains the junction, so the gene share is unavailable."
+    elif not gene_ok:
+        note = "Gene share unavailable: gene too large."
+    return dict(gene_ok=bool(gene_ok), gene_junctions=gene_junctions, note=note)
+
+
+def _site_totals(c, cfg, ds, suffix, row, gene):
+    """Cache per-run read totals for one dataset. Cohorts of that dataset share them."""
+    paths = files(c, cfg, ds, row["chrom"])
+    junction = paths["junction"]
+    chrom, lo, hi, strand = row["chrom"], row["lo"], row["hi"], row["strand"]
+    gene_ok = False
+    gene_junctions = 0
+    if gene is not None:
+        gene_junctions, observations = c.execute(
+            """SELECT count(*), coalesce(sum(samples_count),0) FROM read_parquet(?)
+               WHERE chromosome=? AND strand=? AND start BETWEEN ? AND ? AND "end"<=?""",
+            [junction, chrom, strand, gene["lo"], gene["hi"], gene["hi"]],
+        ).fetchone()
+        gene_ok = (
+            gene_junctions <= GENE_MAX_JUNCTIONS
+            and observations <= GENE_MAX_OBSERVATIONS
+        )
+    window = min(lo, hi - SITE_WINDOW)
+    sql = """SELECT snaptron_id AS id, true AS l, false AS r, false AS g
+             FROM read_parquet(?) WHERE chromosome=? AND strand=? AND start=?
+             UNION ALL
+             SELECT snaptron_id, false, true, false FROM read_parquet(?)
+             WHERE chromosome=? AND strand=? AND "end"=? AND start BETWEEN ? AND ?"""
+    args = [junction, chrom, strand, lo, junction, chrom, strand, hi, window, hi]
+    if gene_ok:
+        sql += """ UNION ALL
+             SELECT snaptron_id, false, false, true FROM read_parquet(?)
+             WHERE chromosome=? AND strand=? AND start BETWEEN ? AND ? AND "end"<=?"""
+        args += [junction, chrom, strand, gene["lo"], gene["hi"], gene["hi"]]
+    c.execute(
+        f"""CREATE TEMP TABLE uj_{suffix} AS
+        SELECT id, bool_or(l) AS in_left, bool_or(r) AS in_right, bool_or(g) AS in_gene,
+               bool_or(l) AND bool_or(r) AS is_j FROM ({sql}) GROUP BY id""",
+        args,
+    )
+    n, first, last = c.execute(
+        f"SELECT count(*), min(id), max(id) FROM uj_{suffix}"
+    ).fetchone()
+    if n:
+        c.execute(
+            f"""CREATE TEMP TABLE ut_{suffix} AS
+            SELECT x.rail_id,
+              sum(x.reads) FILTER (WHERE a.is_j)::BIGINT AS j,
+              sum(x.reads) FILTER (WHERE a.in_left)::BIGINT AS left_total,
+              sum(x.reads) FILTER (WHERE a.in_right)::BIGINT AS right_total,
+              sum(x.reads) FILTER (WHERE a.in_gene)::BIGINT AS gene_total
+            FROM read_parquet(?,union_by_name=true) x JOIN uj_{suffix} a ON a.id=x.snaptron_id
+            WHERE x.snaptron_id BETWEEN ? AND ? GROUP BY x.rail_id""",
+            [[paths[k] for k in READ_PARTITIONS], first, last],
+        )
+    else:
+        c.execute(
+            f"""CREATE TEMP TABLE ut_{suffix}(rail_id UINTEGER, j BIGINT,
+                left_total BIGINT, right_total BIGINT, gene_total BIGINT)"""
+        )
+    c.execute(
+        f"CREATE TEMP TABLE ui_{suffix} AS SELECT ?::BOOLEAN AS gene_ok, ?::BIGINT AS gene_junctions",
+        [gene_ok, gene_junctions],
+    )
+
+
+def usage_summary(c, i):
+    """Median per-run ratio, pooled ratio and covered runs for u{i}."""
+    out = {}
+    for name, total, ratio in (
+        ("donor", "donor_total", "donor_psi"),
+        ("acceptor", "acceptor_total", "acceptor_psi"),
+        ("gene_share", "gene_total", "gene_share"),
+    ):
+        median, pooled, covered = c.execute(
+            f"""SELECT median({ratio}),
+                sum(j) FILTER (WHERE {total}>={MIN_COVERAGE})::DOUBLE
+                  / nullif(sum({total}) FILTER (WHERE {total}>={MIN_COVERAGE}),0),
+                count(*) FILTER (WHERE {total}>={MIN_COVERAGE}) FROM u{i}"""
+        ).fetchone()
+        out[name] = dict(median=median, pooled=pooled, covered=covered)
+    return out
+
+
 def groups(c, i, cohort, ids, limit=30, offset=0, union=False):
     tissue = cohort["dataset"] == "gtexv2"
     field = "tissue" if tissue else "study"
@@ -288,6 +429,21 @@ def groups(c, i, cohort, ids, limit=30, offset=0, union=False):
             if union
             else "samples DESC,runs/eligible DESC,med DESC"
         )
+    )
+    with_usage = has_table(c, f"u{i}")
+    usage_cte = (
+        f""",
+       uagg AS (SELECT s.{field} AS label,median(u.donor_psi) AS donor_psi,
+            median(u.acceptor_psi) AS acceptor_psi,median(u.gene_share) AS gene_share
+            FROM u{i} u JOIN s{i} s USING(rail_id) GROUP BY 1)"""
+        if with_usage
+        else ""
+    )
+    usage_cols = ",ua.donor_psi,ua.acceptor_psi,ua.gene_share" if with_usage else ""
+    usage_join = (
+        "LEFT JOIN uagg ua ON ua.label IS NOT DISTINCT FROM d.label"
+        if with_usage
+        else ""
     )
     # Keep every eligible tissue in the display, including zero support.
     return rows(
@@ -301,13 +457,13 @@ def groups(c, i, cohort, ids, limit=30, offset=0, union=False):
             FROM hits GROUP BY 1),
        replicates AS (SELECT label,count(*) AS multiple FROM
           (SELECT {field} AS label,id FROM hits GROUP BY 1,id HAVING count(DISTINCT sample_id)>=2)
-           GROUP BY label)
+           GROUP BY label){usage_cte}
        SELECT d.label,d.eligible,coalesce(a.runs,0) AS runs,coalesce(a.samples,0) AS samples,
          coalesce(a.donors,0) AS donors,a.med,coalesce(a.reads,0) AS reads,
-         coalesce(m.multiple,0) AS multiple,a.ids,st.title,count(*) OVER() AS total
+         coalesce(m.multiple,0) AS multiple,a.ids,st.title{usage_cols},count(*) OVER() AS total
        FROM denom d LEFT JOIN agg a ON a.label IS NOT DISTINCT FROM d.label
        LEFT JOIN replicates m ON m.label IS NOT DISTINCT FROM d.label
-       LEFT JOIN studies st ON st.dataset=? AND st.study=d.label
+       LEFT JOIN studies st ON st.dataset=? AND st.study=d.label {usage_join}
        WHERE (? OR (a.runs>0 AND d.label IS NOT NULL))
        ORDER BY {order},d.label LIMIT ? OFFSET ?""",
         [ids, cohort["dataset"], tissue, limit, offset],

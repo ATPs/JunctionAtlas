@@ -9,6 +9,8 @@ import {
   pos,
   renderFailure,
   renderPager,
+  sortableHead,
+  topStudyCell,
 } from './dom.js';
 import {drawTracks} from './tracks.js';
 
@@ -42,6 +44,19 @@ export function novelBrowser({$, api, request, names, inspect}) {
   let page = 1;
   let activeKey = null;
   let loadedSig = null;
+  let sort = '';
+  const filterBox = $('novel-filters');
+  const FILTERS = ['motif', 'snaptron', 'compare_detected', 'min_studies', 'min_length', 'max_length'];
+  const filterField = name => filterBox.querySelector(`[name="${name}"]`);
+
+  function filterValues() {
+    const out = {};
+    for (const name of FILTERS) {
+      const v = filterField(name).value.trim();
+      if (v && !(name === 'min_studies' && v === '1') && v !== 'any') out[name] = v;
+    }
+    return out;
+  }
 
   function updateWeightReadout() {
     if (weightVal) weightVal.textContent = `${Number(weight.value).toFixed(2).replace(/\.00$/, '.0')}×`;
@@ -75,7 +90,7 @@ export function novelBrowser({$, api, request, names, inspect}) {
 
   function renderClasses() {
     const counts = data.counts;
-    const total = counts.uncatalogued || 0;
+    const total = counts.novel_filtered ?? counts.uncatalogued ?? 0;
     const controls = $('classes');
     controls.replaceChildren();
     for (const [key, label] of Object.entries(CLASSES)) {
@@ -116,24 +131,34 @@ export function novelBrowser({$, api, request, names, inspect}) {
     const container = $('novel-table');
     const isGtex = data.query.cohort === 'gtex';
     const breadthHeader = isGtex ? 'Donors' : 'Recurrent / all studies';
-    const thead = el(
-      'thead',
-      null,
-      el(
-        'tr',
-        null,
-        el('th', null, `Intron · ${data.location.chrom}`),
-        el('th', null, 'Length'),
-        el('th', null, 'Splice sites'),
-        el('th', null, data.version.assembly === 'GRCm39' ? 'mm10 motifs' : 'Motifs'),
-        ...data.cohorts.map(c => el('th', null, `${names[c.cohort]} detection`)),
-        el('th', null, 'Primary reads'),
-        el('th', null, breadthHeader),
-        el('th', null, 'Snaptron'),
-      ),
+    const thead = sortableHead(
+      [
+        {label: `Intron · ${data.location.chrom}`, sort: 'position', first: 'asc'},
+        {label: 'Length', sort: 'length'},
+        {label: 'Splice sites', sort: 'site_class', first: 'asc'},
+        {label: data.version.assembly === 'GRCm39' ? 'mm10 motifs' : 'Motifs'},
+        ...data.cohorts.map((c, i) => ({label: `${names[c.cohort]} detection`, sort: i ? 'runs2' : 'runs'})),
+        {label: 'Primary reads', sort: 'reads'},
+        isGtex ? {label: breadthHeader, sort: 'donors'} : {label: breadthHeader, sort: 'repeated'},
+        {label: isGtex ? 'Top tissue' : 'Top study', title: 'Group with the most qualifying primary runs: runs detected / runs in that group'},
+        {label: 'Snaptron'},
+      ],
+      sort,
+      next => {
+        sort = next;
+        load(1);
+      },
     );
     const tbody = el('tbody');
-    data.rows.forEach(row => {
+    const term = filterField('text').value.trim().toLowerCase();
+    const rows = term
+      ? data.rows.filter(r => `${r.key} ${pos(r)} ${CLASSES[r.site_class] || ''} ${r.top_study?.label || ''} ${r.top_study?.title || ''}`.toLowerCase().includes(term))
+      : data.rows;
+    if (!rows.length) {
+      container.replaceChildren(el('div', {className: 'ja-empty-card'}, `No candidates on this page match “${term}”.`));
+      return;
+    }
+    rows.forEach(row => {
       const primary = row.tracks[0];
       const breadth = isGtex ? fmt(primary.donors) : `${fmt(primary.repeated)} / ${fmt(primary.studies)}`;
       const color = COLORS[row.site_class] || '#3a5768';
@@ -166,6 +191,7 @@ export function novelBrowser({$, api, request, names, inspect}) {
         ...row.tracks.map((r, idx) => el('td', null, detectionCell(r.runs, data.cohorts[idx].eligible))),
         el('td', null, fmt(primary.reads)),
         el('td', null, breadth),
+        topStudyCell(row.top_study),
         el(
           'td',
           null,
@@ -187,6 +213,8 @@ export function novelBrowser({$, api, request, names, inspect}) {
       category,
       order: order.value,
       page: nextPage,
+      sort,
+      filters: filterValues(),
     });
   }
 
@@ -205,7 +233,10 @@ export function novelBrowser({$, api, request, names, inspect}) {
       page: nextPage,
       size: 15,
       pin: '',
+      sort,
+      ...filterValues(),
     };
+    $('novel-reset').hidden = !Object.keys(filterValues()).length;
     data = null;
     loadedSig = null;
     status.replaceChildren(el('span', {className: 'ja-loading-inline'}, 'Checking splice boundaries against the selected reference…'));
@@ -224,6 +255,9 @@ export function novelBrowser({$, api, request, names, inspect}) {
           'span',
           null,
           el('strong', null, `${fmt(records)} matching`),
+          data.counts.novel_filtered != null && data.counts.novel_filtered !== data.counts.uncatalogued
+            ? ` · ${fmt(data.counts.novel_filtered)} of ${fmt(data.counts.uncatalogued)} pass filters`
+            : '',
           ` · ${fmt(data.counts.uncatalogued)} outside ${data.version.reference} among ${fmt(data.counts.prevalent)} pairs meeting support in ${scope}. `,
           el('span', {className: 'ja-muted'}, '“New” refers to this stranded reference; unknown strands are excluded.'),
         ),
@@ -255,7 +289,20 @@ export function novelBrowser({$, api, request, names, inspect}) {
     updateWeightReadout();
     draw();
   };
-  order.onchange = () => load(1);
+  order.onchange = () => {
+    sort = '';
+    load(1);
+  };
+  filterBox.addEventListener('change', e => {
+    if (e.target.name !== 'text') load(1);
+  });
+  filterField('text').addEventListener('input', () => {
+    if (data) renderTable();
+  });
+  $('novel-reset').onclick = () => {
+    for (const name of FILTERS) filterField(name).value = name === 'min_studies' ? '1' : name.endsWith('length') ? '' : 'any';
+    load(1);
+  };
   updateWeightReadout();
 
   return (state, selectedRow) => {
@@ -270,6 +317,7 @@ export function novelBrowser({$, api, request, names, inspect}) {
       current = state;
       loadedSig = null;
     }
+    filterField('compare_detected').disabled = !state.query.compare;
     const option = order.querySelector('[value="recurrence"]');
     option.disabled = state.query.cohort === 'gtex';
     if (option.disabled && order.value === 'recurrence') order.value = 'support';

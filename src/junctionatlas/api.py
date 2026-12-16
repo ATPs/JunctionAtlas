@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from threading import BoundedSemaphore
 
-from . import locus, source
+from . import locus, samples, source
 from .query import (
     Query,
     QueryError,
@@ -16,8 +16,22 @@ from .query import (
     Unavailable,
     resolve_config,
     junction_key,
+    parse_sort,
 )
-from .ranking import rank, RULE
+from .ranking import rank, sort_rows, RULE
+
+# Per-run table orders: each name maps to a fixed output column, never to request text.
+RUN_SORTS = {
+    "reads": "reads",
+    "donor_psi": "donor_psi",
+    "acceptor_psi": "acceptor_psi",
+    "gene_share": "gene_share",
+    "study": "study",
+    "tissue": "tissue",
+    "run": "run",
+    "title": "title",
+}
+MOTIF_FIELDS = ("left_motif", "right_motif", "snaptron_annotated")
 
 EMPTY = dict(
     id=None,
@@ -169,10 +183,15 @@ class JunctionAtlas:
     def junction(self, coordinates, **filters):
         return self.detail(Query(coordinates, mode="exact", **filters))
 
-    def _prepare(self, c, info, q):
+    def _resolve(self, q):
+        """Replace the automatic comparison cohort by a concrete one."""
         if q.compare == "auto":
             default = "gtex" if self.species == "human" else "smartseq"
             q = replace(q, compare="bulk" if q.cohort == default else default)
+        return q
+
+    def _prepare(self, c, info, q):
+        q = self._resolve(q)
         loc = locus.region(c, q)
         if self.sizes and (
             loc["chrom"] not in self.sizes or loc["hi"] > self.sizes[loc["chrom"]]
@@ -192,11 +211,22 @@ class JunctionAtlas:
         records = {}
         for data in tracks:
             for key, r in data.items():
-                records[key] = {k: r[k] for k in ["chrom", "lo", "hi", "strand"]}
+                record = records.setdefault(
+                    key,
+                    {k: r[k] for k in ["chrom", "lo", "hi", "strand"]}
+                    | dict.fromkeys(MOTIF_FIELDS),
+                )
+                # The primary cohort decides; a comparison fills only what is missing.
+                for k in MOTIF_FIELDS:
+                    if record[k] is None:
+                        record[k] = r.get(k)
+                        if k.endswith("_motif") and record[k]:
+                            # Snaptron stores mixed case. The rows show one spelling.
+                            record[k] = record[k].upper()
         if q.mode == "exact" and not records:
             if not loc["strand"]:
                 loc["strand"] = "."
-            records[junction_key(loc)] = loc.copy()
+            records[junction_key(loc)] = loc.copy() | dict.fromkeys(MOTIF_FIELDS)
         for key, row in records.items():
             row["key"] = key
             row["tracks"] = []
@@ -229,7 +259,8 @@ class JunctionAtlas:
         result.update(
             counts=counts, total=len(ordered), unfiltered=len(records), shown=shown
         )
-        return result, ordered
+        # The table order is a presentation choice. The arc selection above is final.
+        return result, sort_rows(ordered, q.sort)
 
     def search(self, q):
         with self._connection() as (c, info):
@@ -247,6 +278,7 @@ class JunctionAtlas:
                     m["cds"] = coding.get(m["selected"], [])
             offset = (q.page - 1) * q.size
             result["rows"] = ordered[offset : offset + q.size]
+            self._top_studies(c, result)
             result["recommendations"] = []
             if q.rank != "uncatalogued" and q.cohort != "gtex" and result["shown"]:
                 ids = [
@@ -260,29 +292,112 @@ class JunctionAtlas:
                     )
             return result
 
+    def _top_studies(self, c, result):
+        """Attach the best supported study (tissue for GTEx) of the primary cohort to each row."""
+        page = result["rows"]
+        ids = [r["tracks"][0]["id"] for r in page if r["tracks"][0]["runs"]]
+        top = {}
+        if ids:
+            gt = result["cohorts"][0]["dataset"] == "gtexv2"
+            field = "tissue" if gt else "study"
+            title = "NULL::VARCHAR" if gt else "st.title"
+            for r in locus.rows(
+                c,
+                f"""WITH per AS (
+                  SELECT id,{field} AS label,count(*) AS runs FROM hit0
+                  WHERE id IN (SELECT unnest(?::UINTEGER[])) AND {field} IS NOT NULL GROUP BY 1,2),
+                denom AS (
+                  SELECT {field} AS label,count(*) AS eligible FROM s0
+                  WHERE junction_count>0 GROUP BY 1)
+                SELECT id,label,title,runs,eligible FROM (
+                  SELECT p.id,p.label,{title} AS title,p.runs,d.eligible,
+                    row_number() OVER (PARTITION BY p.id
+                      ORDER BY p.runs DESC,p.runs/d.eligible DESC,p.label) AS rn
+                  FROM per p JOIN denom d USING(label)
+                  LEFT JOIN studies st ON st.dataset=? AND st.study=p.label) WHERE rn=1""",
+                [ids, result["cohorts"][0]["dataset"]],
+            ):
+                top[r["id"]] = {k: r[k] for k in ("label", "title", "runs", "eligible")}
+        for row in page:
+            row["top_study"] = top.get(row["tracks"][0]["id"])
+
+    def _matching(self, c, row):
+        return locus.rows(
+            c,
+            """
+            SELECT DISTINCT i.gene_id,g.symbol,i.transcript_id
+            FROM introns i JOIN genes g USING(gene_id)
+            WHERE i.chrom=? AND i.lo=? AND i.hi=? AND i.strand=?
+            ORDER BY g.symbol,i.transcript_id
+        """,
+            [row["chrom"], row["lo"], row["hi"], row["strand"]],
+        )
+
+    @staticmethod
+    def _usage_gene(c, row, matching):
+        """The gene of the first matching reference transcript, else the tightest containing gene."""
+        if row["strand"] not in ("+", "-"):
+            return None
+        if matching:
+            found = locus.rows(
+                c,
+                "SELECT gene_id,symbol,lo,hi FROM genes WHERE gene_id=?",
+                [matching[0]["gene_id"]],
+            )
+        else:
+            found = locus.rows(
+                c,
+                """SELECT gene_id,symbol,lo,hi FROM genes
+                WHERE chrom=? AND strand=? AND lo<=? AND hi>=?
+                ORDER BY (hi-lo)::BIGINT,gene_id LIMIT 1""",
+                [row["chrom"], row["strand"], row["lo"], row["hi"]],
+            )
+        return found[0] if found else None
+
+    def _usage(self, c, item, row, gene, i):
+        """Create u{i} and return its JSON summary, or None for an unknown strand."""
+        state = source.usage(c, self.config, item, row, gene, i)
+        if state is None:
+            return None
+        summary = dict(
+            gene=None
+            if gene is None
+            else dict(gene_id=gene["gene_id"], symbol=gene["symbol"]),
+            min_coverage=source.MIN_COVERAGE,
+            **source.usage_summary(c, i),
+        )
+        if state["note"]:
+            summary["note"] = state["note"]
+        return summary
+
+    def _run_usage(self, c, q, row, track):
+        """Create u{track} for the run table; False when the strand is unknown."""
+        gene = self._usage_gene(c, row, self._matching(c, row))
+        items = [q, q.second()] if q.compare else [q]
+        return source.usage(c, self.config, items[track], row, gene, track) is not None
+
     def detail(self, q, compare_page=1):
         if q.mode != "exact":
             raise QueryError("Details require an exact junction.")
+        q = self._resolve(q)
         with self._connection() as (c, info):
             result, records = self._prepare(c, info, q)
             if len(records) > 1:
                 raise QueryError("Multiple strands observed. Select a strand.")
             row = next(iter(records.values()))
-            matching = locus.rows(
-                c,
-                """
-                SELECT DISTINCT i.gene_id,g.symbol,i.transcript_id
-                FROM introns i JOIN genes g USING(gene_id)
-                WHERE i.chrom=? AND i.lo=? AND i.hi=? AND i.strand=?
-                ORDER BY g.symbol,i.transcript_id
-            """,
-                [row["chrom"], row["lo"], row["hi"], row["strand"]],
-            )
+            matching = self._matching(c, row)
             result.update(
-                junction=row, groups=[], studies=[], matching_transcripts=matching
+                junction=row,
+                groups=[],
+                studies=[],
+                matching_transcripts=matching,
+                usage=[],
             )
+            gene = self._usage_gene(c, row, matching)
+            items = [q, q.second()] if q.compare else [q]
             for i, group in enumerate(result["cohorts"]):
                 gt = group["dataset"] == "gtexv2"
+                result["usage"].append(self._usage(c, items[i], row, gene, i))
                 observed = row["tracks"][i]["id"]
                 groups = source.groups(
                     c,
@@ -297,34 +412,118 @@ class JunctionAtlas:
                     result["studies"] = groups
             return result
 
-    def runs(self, q, track=0, group=None):
+    def runs(self, q, track=0, group=None, sort=""):
+        parse_sort(sort, RUN_SORTS)
+        q = self._resolve(q)
         if q.mode != "exact" or track not in (0, 1) or (track == 1 and not q.compare):
             raise QueryError("Select a junction and cohort first.")
         with self._connection() as (c, info):
             result, records = self._prepare(c, info, q)
             if len(records) != 1:
                 raise QueryError("Select one strand.")
-            sql, args = self._run_sql(result, track, group)
-            page = locus.rows(
-                c, sql + " LIMIT ? OFFSET ?", [*args, q.size, (q.page - 1) * q.size]
-            )
-            return dict(**result, rows=page)
+            row = next(iter(records.values()))
+            has_usage = self._run_usage(c, q, row, track)
+            with samples.attached(c, self.config) as indexed:
+                sql, args = self._run_sql(
+                    result, track, group, sort, has_usage, indexed
+                )
+                page = locus.rows(
+                    c, sql + " LIMIT ? OFFSET ?", [*args, q.size, (q.page - 1) * q.size]
+                )
+            for r in page:
+                found = r.pop("cl_found")
+                facts = {k: r.pop(f"cl_{k}") for k in samples.CELL_LINE_FIELDS}
+                r["cell_line_info"] = facts if found else None
+            return dict(**result, rows=page, sample_index=indexed)
 
     @staticmethod
-    def _run_sql(result, i, group):
-        field = "tissue" if result["cohorts"][i]["dataset"] == "gtexv2" else "study"
-        sql = f"""SELECT id AS snaptron_id,rail_id,run,sample_id,study,tissue,cell_line,donor,reads,
-            count(*) OVER() AS total FROM hit{i}"""
-        if group is not None:
-            sql += f" WHERE {field} IS NOT DISTINCT FROM ?"
-        return sql + " ORDER BY reads DESC, rail_id", (
-            [group or None] if group is not None else []
-        )
+    def _run_sql(result, i, group, sort="", usage=False, indexed=False, flat=False):
+        """Qualifying runs with optional splice-site usage and sample metadata.
 
-    def export(self, q, kind="junctions", fmt="tsv", track=0, group=None):
-        """Stream rectangular rows; each row carries machine-readable query provenance."""
+        ``flat`` keeps only scalar columns for delimited export.
+        """
+        name, desc = parse_sort(sort, RUN_SORTS)
+        dataset = result["cohorts"][i]["dataset"]
+        field = "tissue" if dataset == "gtexv2" else "study"
+        columns = [
+            "h.id AS snaptron_id",
+            "h.rail_id",
+            "h.run",
+            "h.sample_id",
+            "h.study",
+            "h.tissue",
+            "h.cell_line",
+            "h.donor",
+            "h.reads",
+        ]
+        joins = []
+        args = []
+        for column, kind in (
+            ("donor_psi", "DOUBLE"),
+            ("acceptor_psi", "DOUBLE"),
+            ("gene_share", "DOUBLE"),
+            ("donor_total", "BIGINT"),
+            ("acceptor_total", "BIGINT"),
+            ("gene_total", "BIGINT"),
+        ):
+            columns.append(
+                f"u.{column} AS {column}" if usage else f"NULL::{kind} AS {column}"
+            )
+        if usage:
+            joins.append(f"LEFT JOIN u{i} u ON u.rail_id=h.rail_id")
+        wanted = (
+            ("title", "attributes") if flat else ("title", "attributes", "sex", "age")
+        )
+        for column in wanted:
+            columns.append(
+                f"si.{column} AS {column}" if indexed else f"NULL::VARCHAR AS {column}"
+            )
+        if indexed:
+            joins.append(
+                f"LEFT JOIN {samples.ALIAS}.sample_info si "
+                "ON si.dataset=? AND si.rail_id=h.rail_id"
+            )
+            args.append(dataset)
+        if not flat:
+            for column in samples.CELL_LINE_FIELDS:
+                columns.append(
+                    f"cl.{column} AS cl_{column}"
+                    if indexed
+                    else f"NULL::VARCHAR AS cl_{column}"
+                )
+            columns.append(
+                "cl.cell_line IS NOT NULL AS cl_found"
+                if indexed
+                else "false AS cl_found"
+            )
+            if indexed:
+                joins.append(
+                    f"LEFT JOIN {samples.ALIAS}.cell_lines cl ON cl.cell_line=h.cell_line"
+                )
+        inner = f"SELECT {','.join(columns)},count(*) OVER() AS total FROM hit{i} h {' '.join(joins)}"
+        if group is not None:
+            inner += f" WHERE h.{field} IS NOT DISTINCT FROM ?"
+            args.append(group or None)
+        # Sort on the subquery's fixed output names, so no request text reaches the SQL.
+        sql = f"SELECT * FROM ({inner})"
+        direction = "DESC" if desc else "ASC"
+        if not name:
+            order = "reads DESC, rail_id"
+        elif name == "reads":
+            order = f"reads {direction}, rail_id"
+        else:
+            order = f"{RUN_SORTS[name]} {direction} NULLS LAST, reads DESC, rail_id"
+        return sql + " ORDER BY " + order, args
+
+    def export(self, q, kind="junctions", fmt="tsv", track=0, group=None, sort=""):
+        """Stream rectangular rows; each row carries machine-readable query provenance.
+
+        ``sort`` orders run exports (see RUN_SORTS). Junction exports follow q.sort.
+        """
         if fmt not in ("csv", "tsv") or kind not in ("runs", "junctions"):
             raise QueryError("Unknown export format or content.")
+        if kind == "runs":
+            parse_sort(sort, RUN_SORTS)
         if track not in (0, 1) or (track == 1 and not q.compare):
             raise QueryError("Invalid cohort index.")
         buf = StringIO()
@@ -349,6 +548,7 @@ class JunctionAtlas:
             buf.truncate(0)
             return text
 
+        q = self._resolve(q)
         with self._connection() as (c, info):
             result, ordered = self._landscape(c, info, q)
             meta = [
@@ -376,36 +576,40 @@ class JunctionAtlas:
                         f"SELECT count(*) FROM s{track} WHERE junction_count>0 AND {field} IS NOT DISTINCT FROM ?",
                         [group or None],
                     ).fetchone()[0]
-                sql, args = self._run_sql(result, track, group)
-                cursor = c.execute(sql, args)
-                yield line(
-                    [
-                        "key",
-                        "dataset",
-                        "cohort",
-                        "eligible",
-                        "cohort_eligible",
-                        "filter_group",
-                        *[d[0] for d in cursor.description],
-                        *header,
-                    ]
-                )
-                while batch := cursor.fetchmany(1000):
-                    yield "".join(
-                        line(
-                            [
-                                ordered[0]["key"],
-                                cohort["dataset"],
-                                cohort["cohort"],
-                                eligible,
-                                cohort["eligible"],
-                                group,
-                                *r,
-                                *meta,
-                            ]
-                        )
-                        for r in batch
+                has_usage = self._run_usage(c, q, ordered[0], track)
+                with samples.attached(c, self.config) as indexed:
+                    sql, args = self._run_sql(
+                        result, track, group, sort, has_usage, indexed, flat=True
                     )
+                    cursor = c.execute(sql, args)
+                    yield line(
+                        [
+                            "key",
+                            "dataset",
+                            "cohort",
+                            "eligible",
+                            "cohort_eligible",
+                            "filter_group",
+                            *[d[0] for d in cursor.description],
+                            *header,
+                        ]
+                    )
+                    while batch := cursor.fetchmany(1000):
+                        yield "".join(
+                            line(
+                                [
+                                    ordered[0]["key"],
+                                    cohort["dataset"],
+                                    cohort["cohort"],
+                                    eligible,
+                                    cohort["eligible"],
+                                    group,
+                                    *r,
+                                    *meta,
+                                ]
+                            )
+                            for r in batch
+                        )
             else:
                 measures = [
                     "id",

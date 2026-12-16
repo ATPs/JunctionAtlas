@@ -37,6 +37,7 @@
           <tr><td>Overlapping region</td><td><a href="{{ root }}?q=chr8%3A79613930-79613950&amp;mode=overlap">chr8:79613930-79613950</a></td><td>Any part of the intron intersects the interval, including a junction spanning it.</td></tr>
         </tbody>
       </table>
+      <p>Coordinates without a strand or mode ask which match to use. The example chips mark each search kind: <strong>junction</strong> for an exact pair and <strong>region</strong> for an interval. If an exact pair is absent from every selected source, Junction evidence says so and offers the junctions overlapping that intron, a padded region or the whole host gene.</p>
       <h3>Converting from a transcript or BED file</h3>
       <p>Coordinates are 1-based and inclusive on the intron. For consecutive exons ending at 100 and starting at 201, enter 101–200. A BED interval for that intron is [100, 200). Add one to its start and keep its end. For BED12, first derive the gaps between adjacent exon blocks. Enter genomic coordinates in ascending order on both strands. The high coordinate is the donor on the minus strand.</p>
       <h2 id="mouse">Which mouse assembly should I use?</h2>
@@ -62,9 +63,13 @@
         <li><strong>New donor</strong> or <strong>New acceptor</strong> identifies the one missing boundary. The other boundary is known.</li>
         <li><strong>Both sites new</strong> means neither boundary matches. Junctions of unknown strand are excluded.</li>
       </ul>
+      <p>Use the filter bar to keep GT–AG or other motifs, the historical Snaptron flag, presence or absence in the comparison cohort, a minimum number of primary studies and an intron length range. Bars and counts then describe the filtered candidates. <strong>Search this page</strong> narrows the visible rows only. <strong>Top study</strong> names the study (or GTEx tissue) with the most qualifying runs and shows detected runs out of that study's eligible runs.</p>
       <p>The default includes one qualifying primary run. Raise the minimum to reduce singletons, sort by recurring studies and inspect the runs. A candidate may reflect alignment error, incomplete annotation or a change of assembly. The historical Snaptron flag can disagree with this classification. The filtered download includes all matching pages.</p>
       <h2 id="junctions">From the junction list to supporting runs</h2>
       <p>Use <strong>Junction list</strong> to compare counts and annotation. Choose <strong>All source junctions</strong> to include rows below the detection threshold and pairs unique to the comparison collection. Choose a row to open <strong>Junction evidence</strong>. You can also search for an exact pair directly. Each cohort shows its own eligible denominator, sample counts and historical Snaptron record. Inspect runs for a study or tissue to see the underlying accessions and read counts.</p>
+      <p>Click a column heading to sort. The first click sorts by the most useful direction, the second reverses it and the third restores the ranking. Junction list and Novel candidates sort every matching row on the server before paging. GTEx tissues sort in the browser. Supporting runs sort on the server.</p>
+      <p><strong>Where this junction sits</strong> draws the pair over the reference transcripts of its gene. Rows marked ● carry the exact intron. Teal exons end or start at one of its boundaries. A red end marks a splice site absent from the reference. Switch to <strong>Whole gene</strong> for the position in the locus.</p>
+      <p>Supporting runs list the sample title and curated attributes from the source metadata, sex and age where recorded, and per-record splice-site usage. GTEx records add the Hardy scale, RIN and collection center. CCLE runs show the cell line, disease, primary site and stage. Descriptions require the optional <code>index-samples</code> index.</p>
       <p>A reference pair requires a matching stranded intron in a single reference transcript. Two known sites may form a previously unrecorded pair. Snaptron's historical fields use other annotation releases and may match across strands. A junction inside a gene span can also overlap other genes. Short reads support a splice junction. Resolving an entire isoform requires evidence linking its junctions.</p>
       <h2 id="cohorts">Finding the right studies, tissues and cell lines</h2>
       <ol>
@@ -76,13 +81,21 @@
       <p>Metadata matches help locate experiments. Check Junction evidence for actual detection. A project may have more runs in NCBI than the local compilation. CCLE runs are also in human SRA, so those tracks can overlap. Cell-line filters use verified CCLE labels. GTEx organ searches include the detailed tissue choices. Missing tissue labels remain a separate group.</p>
       <h2 id="support">Counting and ranking</h2>
       <p>The default threshold is four reads in one record. Detection is the fraction of eligible records meeting the threshold. Eligibility requires a positive junction count somewhere in the source dataset. Zero eligible records gives an undefined fraction. Missing or inaccessible source data produces an error. Low read depth and low expression can reduce detection.</p>
-      <p>Reads and median support use qualifying records. Distinct sample accessions, donor identifiers and study accessions count different units. Study accessions alone cannot establish biological independence. Detection fractions describe observed support and require an event-specific denominator to estimate PSI.</p>
+      <p>Reads and median support use qualifying records. Distinct sample accessions, donor identifiers and study accessions count different units. Study accessions alone cannot establish biological independence. Detection fractions describe observed support and require an event-specific denominator; see <a href="#usage">splice-site usage</a>.</p>
       <ul>
         <li><strong>Prevalent</strong> orders pairs by qualifying primary runs and then median support.</li>
         <li><strong>Outside reference</strong> requires at least two supporting runs and a resolved strand with no complete reference pair.</li>
         <li><strong>Recurring</strong> requires at least two studies with two or more supporting sample IDs each. Pairs with more such studies appear first.</li>
         <li><strong>Balanced</strong> alternates among these lists and removes duplicates. An exact search keeps the requested pair at every threshold.</li>
       </ul>
+      <h3 id="usage">Splice-site usage</h3>
+      <p>Detection counts records. Usage measures how much of the local splicing a junction takes, using every read regardless of the support threshold.</p>
+      <ul>
+        <li><strong>Donor usage (PSI5)</strong>: junction reads ÷ all reads from junctions sharing its donor on the same strand.</li>
+        <li><strong>Acceptor usage (PSI3)</strong>: junction reads ÷ all reads from junctions sharing its acceptor.</li>
+        <li><strong>Share of gene junction reads</strong>: junction reads ÷ all same-strand junction reads inside the host gene.</li>
+      </ul>
+      <p>Each ratio is computed per eligible record with at least 10 reads in its denominator, including records where the junction has zero reads. Cards show the median over these covered records and the pooled ratio (summed numerators ÷ summed denominators). Study cards and GTEx tissues show group medians. These are descriptive usage estimates. They ignore intron retention and unspliced reads and do not test differential splicing.</p>
       <p>For one junction, studies are ranked by sample accessions, detection fraction and median qualifying reads. Overview recommends studies by the number of selected pairs with at least two supporting sample accessions, followed by distinct sample IDs.</p>
       <h2 id="exports">Exports and sharing</h2>
       <p>Junction list exports all matching rows as TSV or CSV. Junction evidence offers the selected pair and its run records. The export includes the query and release. Copy the exact junction link to share coordinates and cohort filters. Figure layout choices apply in your current browser session.</p>

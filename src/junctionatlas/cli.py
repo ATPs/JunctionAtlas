@@ -12,8 +12,11 @@ from . import JunctionAtlas
 from .query import (
     Ambiguous,
     COHORTS,
+    DETECTED,
     MODES,
+    MOTIFS,
     RANKS,
+    SNAPTRON_FLAGS,
     Query,
     QueryError,
     Unavailable,
@@ -52,6 +55,29 @@ def _add_query_options(parser, metavar):
     parser.add_argument("--strand", choices=("+", "-", "."))
     parser.add_argument("--transcript", help="Stable transcript ID for the gene view")
     parser.add_argument("--pin", help="Prioritize an exact junction in the results")
+    parser.add_argument(
+        "--sort",
+        help="Order the table by position, length, reference, site_class, runs, runs2, "
+        "reads, median, samples, studies, donors or repeated; prefix - for descending",
+    )
+    parser.add_argument(
+        "--motif",
+        choices=MOTIFS,
+        help="Novel candidates: canonical GT-AG or not",
+    )
+    parser.add_argument(
+        "--snaptron",
+        choices=SNAPTRON_FLAGS,
+        help="Novel candidates: Snaptron's historical annotation flag",
+    )
+    parser.add_argument(
+        "--compare-detected",
+        choices=DETECTED,
+        help="Novel candidates: detected in the comparison cohort",
+    )
+    parser.add_argument("--min-studies", type=int, help="Novel candidates: studies")
+    parser.add_argument("--min-length", type=int, help="Novel candidates: intron bases")
+    parser.add_argument("--max-length", type=int, help="Novel candidates: intron bases")
 
 
 def _parser():
@@ -81,6 +107,11 @@ def _parser():
         "index-studies",
         parents=[config_option],
         help="Index study abstracts, tissues and cell lines",
+    )
+    commands.add_parser(
+        "index-samples",
+        parents=[config_option],
+        help="Index run titles, attributes, sex, age and cell-line facts",
     )
 
     query_commands = (
@@ -156,6 +187,13 @@ def _run(args, config):
 
         try:
             return build_index(configuration(config))
+        except ValueError as exc:
+            raise Unavailable(str(exc)) from exc
+    if args.command == "index-samples":
+        from .samples import build_samples
+
+        try:
+            return build_samples(configuration(config))
         except ValueError as exc:
             raise Unavailable(str(exc)) from exc
     if args.command == "build":

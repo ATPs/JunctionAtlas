@@ -173,6 +173,35 @@
             </label>
             <button type="button" id="ja-novel-fit" class="ja-btn-ghost">Fit region</button>
           </div>
+          <div id="ja-novel-filters" class="ja-toolbar ja-novel-filters" role="group" aria-label="Filter novel candidates">
+            <span class="ja-filter-title">Filter</span>
+            <label>Motif
+              <select name="motif">
+                <option value="any">Any motif</option>
+                <option value="canonical">GT–AG only</option>
+                <option value="noncanonical">Non GT–AG</option>
+              </select>
+            </label>
+            <label>Snaptron flag
+              <select name="snaptron">
+                <option value="any">Any</option>
+                <option value="annotated">Annotated</option>
+                <option value="unannotated">Unannotated</option>
+              </select>
+            </label>
+            <label>Comparison cohort
+              <select name="compare_detected">
+                <option value="any">Any</option>
+                <option value="yes">Also detected</option>
+                <option value="no">Not detected</option>
+              </select>
+            </label>
+            <label>Studies ≥<input name="min_studies" type="number" min="1" value="1"></label>
+            <label>Length ≥ (bp)<input name="min_length" type="number" min="1" placeholder="any"></label>
+            <label>Length ≤ (bp)<input name="max_length" type="number" min="1" placeholder="any"></label>
+            <input type="search" name="text" class="ja-inline-search" placeholder="Search this page…" aria-label="Search candidates on this page">
+            <button type="button" id="ja-novel-reset" class="ja-link" hidden>Reset filters</button>
+          </div>
           <div id="ja-novel-arcs" class="ja-scroll ja-plot-frame"></div>
           <div id="ja-novel-caption" class="ja-caption-bar"></div>
           <div class="ja-scroll" id="ja-novel-table"></div>

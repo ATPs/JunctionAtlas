@@ -124,6 +124,44 @@ def bed_interval(lo, hi):
 COHORTS = {"bulk": "srav3h", "smartseq": "srav3h", "ccle": "srav3h", "gtex": "gtexv2"}
 MODES = ("auto", "exact", "contained", "overlap")
 RANKS = ("balanced", "prevalent", "outside", "recurring", "all", "uncatalogued")
+SORTS = (
+    "position",
+    "length",
+    "reference",
+    "site_class",
+    "runs",
+    "runs2",
+    "reads",
+    "median",
+    "samples",
+    "studies",
+    "donors",
+    "repeated",
+)
+MOTIFS = ("any", "canonical", "noncanonical")
+SNAPTRON_FLAGS = ("any", "annotated", "unannotated")
+DETECTED = ("any", "yes", "no")
+MAX_LENGTH = 4294967295
+# A blank form field means "use the default" for these filters.
+BLANK_IS_DEFAULT = {
+    "motif",
+    "snaptron",
+    "compare_detected",
+    "min_studies",
+    "min_length",
+    "max_length",
+}
+
+
+def parse_sort(value, allowed):
+    """Return (name, descending) for "", "name" or "-name"; reject anything else."""
+    if not value:
+        return "", False
+    desc = value.startswith("-")
+    name = value[1:] if desc else value
+    if name not in allowed:
+        raise QueryError("Invalid sort. Use one of: " + ", ".join(allowed) + ".")
+    return name, desc
 
 
 @dataclass(frozen=True)
@@ -148,6 +186,13 @@ class Query:
     pin: str = ""
     transcript: str = ""
     strand: str = ""
+    sort: str = ""
+    motif: str = "any"
+    snaptron: str = "any"
+    compare_detected: str = "any"
+    min_studies: int = 1
+    min_length: int = 1
+    max_length: int = MAX_LENGTH
 
     def __post_init__(self):
         for f in fields(self):
@@ -172,6 +217,15 @@ class Query:
             or self.strand not in ("", "+", "-", ".")
         ):
             raise QueryError("Invalid rank, mode or strand.")
+        if (
+            self.motif not in MOTIFS
+            or self.snaptron not in SNAPTRON_FLAGS
+            or self.compare_detected not in DETECTED
+        ):
+            raise QueryError("Invalid novel candidate filter.")
+        parse_sort(self.sort, SORTS)
+        if self.min_length > self.max_length:
+            raise QueryError("The minimum length exceeds the maximum length.")
         if self.size > 200 or self.page > 1000000:
             raise QueryError("Page size is limited to 200.")
         if self.pin:
@@ -183,6 +237,8 @@ class Query:
         for f in fields(cls):
             if f.name in values:
                 v = values[f.name]
+                if f.name in BLANK_IS_DEFAULT and isinstance(v, str) and not v.strip():
+                    continue
                 if f.type is int:
                     try:
                         v = int(v)

@@ -285,3 +285,95 @@ export function renderFailure(container, error, onChoose) {
   }
   container.replaceChildren(box);
 }
+
+// Fraction (0–1) as a percentage; null means the denominator lacked coverage.
+export function fmtFrac(x) {
+  if (x == null || Number.isNaN(x)) return '—';
+  const v = 100 * x;
+  return `${v.toLocaleString('en-US', {maximumFractionDigits: v > 0 && v < 1 ? 2 : 1})}%`;
+}
+
+// Three-state sortable header: first direction → opposite → default order ('').
+// columns: [{label, sort?, first?: 'asc'|'desc', className?, title?}]
+export function sortableHead(columns, sort, onSort) {
+  const key = (sort || '').replace(/^-/, '');
+  const desc = (sort || '').startsWith('-');
+  return el(
+    'thead',
+    null,
+    el(
+      'tr',
+      null,
+      ...columns.map(c => {
+        if (!c.sort) return el('th', {className: c.className || '', title: c.title}, c.label);
+        const isActive = key === c.sort;
+        const firstDesc = c.first !== 'asc';
+        let next;
+        if (!isActive) next = firstDesc ? `-${c.sort}` : c.sort;
+        else if (desc === firstDesc) next = firstDesc ? c.sort : `-${c.sort}`;
+        else next = '';
+        return el(
+          'th',
+          {
+            className: `ja-sortable ${isActive ? 'ja-sorted' : ''} ${c.align === 'left' ? 'ja-left' : ''} ${c.className || ''}`,
+            'aria-sort': isActive ? (desc ? 'descending' : 'ascending') : 'none',
+            title: c.title,
+          },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'ja-sort-btn',
+              title: next ? `Sort by ${c.label.toLowerCase()} (${next.startsWith('-') ? 'descending' : 'ascending'})` : 'Restore default order',
+              onClick: () => onSort(next),
+            },
+            el('span', null, c.label),
+            el('span', {className: 'ja-sort-ind', 'aria-hidden': 'true'}, isActive ? (desc ? '▼' : '▲') : '↕'),
+          ),
+        );
+      }),
+    ),
+  );
+}
+
+// Client-side sort; null/undefined always last. getters: {key: row => value}.
+export function sortLocal(rows, sort, getters) {
+  if (!sort) return rows;
+  const desc = sort.startsWith('-');
+  const get = getters[sort.replace(/^-/, '')];
+  if (!get) return rows;
+  return [...rows].sort((a, b) => {
+    const x = get(a);
+    const y = get(b);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    const cmp = typeof x === 'string' ? x.localeCompare(y) : x - y;
+    return desc ? -cmp : cmp;
+  });
+}
+
+export function srcLink(accession) {
+  if (!accession || accession === 'NA') return el('span', {className: 'ja-mono'}, accession || '—');
+  return el(
+    'a',
+    {
+      className: 'ja-mono ja-ext-link',
+      href: `https://www.ncbi.nlm.nih.gov/sra/?term=${encodeURIComponent(accession)}`,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+    },
+    accession,
+  );
+}
+
+// Best-supported study (or tissue) for one junction: detected runs / runs in that group.
+export function topStudyCell(t) {
+  if (!t) return el('td', {className: 'ja-muted'}, '—');
+  return el(
+    'td',
+    {className: 'ja-top-study', title: t.title ? `${t.label} · ${t.title}` : t.label},
+    el('span', {className: t.title ? 'ja-mono' : ''}, t.label || 'Unlabeled'),
+    el('small', null, `${fmt(t.runs)} / ${fmt(t.eligible)} runs · ${pct(t.runs, t.eligible)}`),
+  );
+}

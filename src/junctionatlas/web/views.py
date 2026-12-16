@@ -115,6 +115,11 @@ def track(params):
     return int(value)
 
 
+def run_query(params):
+    """The runs table has its own sort names, so keep sort out of the search Query."""
+    return Query.from_params({k: v for k, v in params.items() if k != "sort"})
+
+
 @endpoint
 def search(request):
     params = request.GET
@@ -139,7 +144,8 @@ def options(request):
 @endpoint
 def detail(request):
     params = request.GET
-    query = Query.from_params(params)
+    # The detail page has no ranked table. A run-table sort name must not fail it.
+    query = run_query(params)
     try:
         page = int(params.get("compare_page", 1))
     except ValueError:
@@ -153,7 +159,7 @@ def detail(request):
 def runs(request):
     params = request.GET
     return atlas(params).runs(
-        Query.from_params(params), track(params), params.get("group")
+        run_query(params), track(params), params.get("group"), params.get("sort", "")
     )
 
 
@@ -170,8 +176,13 @@ def export(request):
     params = request.GET
     fmt = params.get("format", "tsv")
     kind = params.get("kind", "junctions")
+    # A run export orders by the runs table's sort. A junction export uses the search sort.
+    if kind == "runs":
+        query, sort = run_query(params), params.get("sort", "")
+    else:
+        query, sort = Query.from_params(params), ""
     stream = atlas(params).export(
-        Query.from_params(params), kind, fmt, track(params), params.get("group")
+        query, kind, fmt, track(params), params.get("group"), sort
     )
     # Validate and begin the query before committing a successful HTTP status.
     header = next(stream)

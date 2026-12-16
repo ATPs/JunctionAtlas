@@ -1,10 +1,13 @@
 """Reproducible sort orders. Only observed study accessions count towards recurrence."""
 
 from itertools import zip_longest
-from .query import junction_key
+from .query import junction_key, parse_sort, SORTS
 from collections import Counter
 
 RULE = "breadth-v1"
+CANONICAL = {"+": ("GT", "AG"), "-": ("CT", "AC")}
+REFERENCE_ORDER = ("pair", "recombined", "one site", "neither", "unknown")
+SITE_CLASS_ORDER = ("pairing", "donor", "acceptor", "both")
 
 
 def outside(row):
@@ -15,6 +18,82 @@ def site_class(row):
     if row["donor_known"]:
         return "pairing" if row["acceptor_known"] else "acceptor"
     return "donor" if row["acceptor_known"] else "both"
+
+
+def canonical(row):
+    """GT-AG in genomic orientation: GT...AG on plus, CT...AC on minus."""
+    left, right = row.get("left_motif"), row.get("right_motif")
+    return (
+        isinstance(left, str)
+        and isinstance(right, str)
+        and (left.upper(), right.upper()) == CANONICAL.get(row["strand"])
+    )
+
+
+def novel_filter(row, q):
+    """Apply the novel candidate controls to one outside-reference junction."""
+    if q.min_length > 1 or q.max_length < 4294967295:
+        if not q.min_length <= row["hi"] - row["lo"] + 1 <= q.max_length:
+            return False
+    tracks = row["tracks"]
+    if q.min_studies > 1 and tracks[0]["studies"] < q.min_studies:
+        return False
+    if q.motif != "any" and canonical(row) != (q.motif == "canonical"):
+        return False
+    if q.snaptron != "any" and bool(row.get("snaptron_annotated")) != (
+        q.snaptron == "annotated"
+    ):
+        return False
+    if q.compare_detected != "any" and len(tracks) > 1:
+        if (tracks[1]["runs"] > 0) != (q.compare_detected == "yes"):
+            return False
+    return True
+
+
+def sort_rows(rows, spec):
+    """Order the complete list. Missing values trail in either direction.
+
+    Ties fall back to the genomic coordinate so that pages are reproducible.
+    """
+    name, desc = parse_sort(spec, SORTS)
+    if not name:
+        return rows
+
+    def track(index, field):
+        def get(row):
+            tracks = row["tracks"]
+            return tracks[index][field] if index < len(tracks) else None
+
+        return get
+
+    def ordinal(field, order):
+        def get(row):
+            value = row.get(field)
+            return order.index(value) if value in order else None
+
+        return get
+
+    getters = {
+        "position": lambda r: (r["lo"], r["hi"]),
+        "length": lambda r: r["hi"] - r["lo"] + 1,
+        "reference": ordinal("reference", REFERENCE_ORDER),
+        "site_class": ordinal("site_class", SITE_CLASS_ORDER),
+        "runs": track(0, "runs"),
+        "runs2": track(1, "runs"),
+        "reads": track(0, "reads"),
+        "median": track(0, "median"),
+        "samples": track(0, "samples"),
+        "studies": track(0, "studies"),
+        "donors": track(0, "donors"),
+        "repeated": track(0, "repeated"),
+    }
+    get = getters[name]
+    tie = lambda r: (r["lo"], r["hi"], r["strand"])  # noqa: E731
+    present = sorted((r for r in rows if get(r) is not None), key=tie)
+    absent = sorted((r for r in rows if get(r) is None), key=tie)
+    # reverse=True keeps equal keys in their input (coordinate) order.
+    present.sort(key=get, reverse=desc)
+    return present + absent
 
 
 def rank(records, q):
@@ -50,8 +129,10 @@ def rank(records, q):
     if q.rank == "uncatalogued":
         for row in candidates:
             row["site_class"] = site_class(row)
-        counts["classes"] = dict(Counter(r["site_class"] for r in candidates))
-        ordered = [r for r in candidates if q.site_class in ("any", r["site_class"])]
+        novel_set = [r for r in candidates if novel_filter(r, q)]
+        counts["novel_filtered"] = len(novel_set)
+        counts["classes"] = dict(Counter(r["site_class"] for r in novel_set))
+        ordered = [r for r in novel_set if q.site_class in ("any", r["site_class"])]
         if q.novel_order == "recurrence":
             ordered.sort(key=recurrence)
         elif q.novel_order == "position":

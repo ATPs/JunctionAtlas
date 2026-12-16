@@ -2465,3 +2465,375 @@
     top: var(--ja-tabs-h, 0px);
   }
 }
+
+/* ---- Sortable tables ---- */
+.ja table.ja-table th.ja-sortable {
+  padding: 0;
+}
+
+.ja table.ja-table th .ja-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  justify-content: inherit;
+  padding: 9px 10px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.ja table.ja-table th:not(:first-child):not(:nth-child(3)):not(.ja-left) .ja-sort-btn {
+  justify-content: flex-end;
+}
+
+.ja table.ja-table th .ja-sort-btn:hover {
+  color: var(--ink-strong);
+  background: #ebf3f3;
+}
+
+.ja-sort-ind {
+  font-size: 9px;
+  opacity: 0.45;
+}
+
+.ja table.ja-table th.ja-sorted {
+  color: var(--green);
+}
+
+.ja table.ja-table th.ja-sorted .ja-sort-ind {
+  opacity: 1;
+}
+
+.ja-top-study {
+  text-align: left !important;
+  max-width: 220px;
+}
+
+.ja-top-study > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ja-top-study small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* ---- Novel candidate filters ---- */
+.ja-novel-filters {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #fbfdfd;
+  align-items: flex-end;
+}
+
+.ja-novel-filters label {
+  flex: 0 1 150px;
+}
+
+.ja-novel-filters label:has([type="number"]) {
+  flex: 0 1 110px;
+}
+
+.ja-filter-title {
+  align-self: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.ja-novel-filters .ja-inline-search {
+  flex: 1 1 200px;
+  max-width: 320px;
+}
+
+/* ---- Example chips: label the search kind ---- */
+.ja-eg-kind {
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--green-soft);
+  font-family: system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ja-missing {
+  margin-top: 12px;
+}
+
+/* ---- Junction locus figure ---- */
+.ja section.ja-locus-figure {
+  margin: 14px 0;
+}
+
+.ja-figure-frame {
+  min-height: 120px;
+  overflow-x: auto;
+}
+
+.ja-junction-figure {
+  display: block;
+}
+
+.ja svg .ja-fig-label {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  fill: var(--sub);
+}
+
+.ja svg .ja-fig-label-match {
+  fill: var(--ink-strong);
+  font-weight: 700;
+}
+
+.ja svg .ja-fig-end {
+  font-size: 11.5px;
+  font-weight: 650;
+  fill: var(--ink);
+}
+
+.ja svg g.ja-fig-tx {
+  cursor: default;
+}
+
+.ja-seg {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.ja .ja-seg-btn {
+  border: 0;
+  border-radius: 0;
+  padding: 6px 12px;
+  background: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sub);
+}
+
+.ja .ja-seg-btn + .ja-seg-btn {
+  border-left: 1px solid var(--border);
+}
+
+.ja .ja-seg-btn[aria-pressed="true"] {
+  background: var(--green);
+  color: #ffffff;
+}
+
+.ja-fig-legend {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ja-fig-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 1px;
+  vertical-align: middle;
+}
+
+.ja-fig-legend .ja-lg-exon::before { background: #638596; }
+.ja-fig-legend .ja-lg-cds::before { background: #143f56; height: 12px; }
+.ja-fig-legend .ja-lg-touch::before { background: #0b7268; }
+.ja-fig-legend .ja-lg-new::before { width: 9px; height: 9px; border-radius: 50%; background: #bd4a20; }
+
+/* ---- Splice-site usage ---- */
+.ja-usage {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-tint);
+  border: 1px solid #e3ecee;
+}
+
+.ja-usage-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.ja-usage-head h4 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.ja-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ja-usage-tile {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  border: 1px solid var(--border);
+  cursor: help;
+}
+
+.ja-usage-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--sub);
+}
+
+.ja-usage-tile b {
+  font-size: 18px;
+  color: var(--ink-strong);
+}
+
+.ja-usage-tile small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ja-usage-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+/* ---- GTEx tissue table: one grid so bars align ---- */
+.ja-tissue-scroll {
+  max-height: min(70vh, 760px);
+  overflow-y: auto;
+  border: 1px solid #ebf0f2;
+  border-radius: var(--radius-sm);
+}
+
+.ja table.ja-tissue-table {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.ja table.ja-tissue-table td,
+.ja table.ja-tissue-table th {
+  padding: 6px 8px;
+}
+
+.ja table.ja-tissue-table td:first-child {
+  white-space: normal;
+  min-width: 170px;
+}
+
+.ja table.ja-tissue-table td:nth-child(3),
+.ja table.ja-tissue-table th:nth-child(3) {
+  text-align: right;
+}
+
+.ja table.ja-tissue-table th:nth-child(3) .ja-sort-btn {
+  justify-content: flex-end;
+}
+
+.ja table.ja-tissue-table tbody tr {
+  cursor: pointer;
+}
+
+.ja table.ja-tissue-table tbody tr:hover {
+  background: #f1f8f6;
+}
+
+.ja-col-bar {
+  width: 32%;
+}
+
+.ja-tbar {
+  display: grid;
+  grid-template-columns: 1fr 64px;
+  align-items: center;
+  gap: 8px;
+}
+
+.ja-tbar strong {
+  text-align: right;
+  font-size: 12px;
+}
+
+/* ---- Run table ---- */
+#ja-runs[data-loading="true"] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.ja table.ja-runs-table td {
+  vertical-align: top;
+}
+
+.ja table.ja-runs-table td:first-child,
+.ja table.ja-runs-table td:nth-child(2),
+.ja table.ja-runs-table td:nth-child(3),
+.ja table.ja-runs-table th:nth-child(2),
+.ja table.ja-runs-table th:nth-child(3),
+.ja table.ja-runs-table td:nth-child(4),
+.ja table.ja-runs-table th:nth-child(4) {
+  text-align: left;
+}
+
+.ja table.ja-runs-table th:nth-child(2) .ja-sort-btn,
+.ja table.ja-runs-table th:nth-child(3) .ja-sort-btn {
+  justify-content: flex-start;
+}
+
+.ja-run-id small,
+.ja table.ja-runs-table td:nth-child(3) small {
+  display: block;
+  font-size: 11px;
+}
+
+.ja-run-sample {
+  white-space: normal;
+  min-width: 320px;
+  max-width: 620px;
+}
+
+.ja-run-facts {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.ja-run-attrs {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.ja-run-attrs.ja-expanded {
+  display: block;
+}
+
+.ja table.ja-table th.ja-left,
+.ja table.ja-table th.ja-left .ja-sort-btn {
+  text-align: left;
+  justify-content: flex-start;
+}

@@ -6,6 +6,7 @@ import {
   downloadGroup,
   el,
   fmt,
+  fmtFrac,
   fmtSpan,
   motifBadge,
   pct,
@@ -15,9 +16,12 @@ import {
   refBadge,
   renderFailure,
   renderPager,
+  sortableHead,
+  topStudyCell,
 } from './dom.js';
 import {sampleFinder} from './finder.js';
 import {novelBrowser} from './novel.js';
+import {junctionFigure, runsTable, tissueTable, usageStrip} from './evidence.js';
 import {drawTracks} from './tracks.js';
 import {transcriptStudio} from './transcripts.js';
 
@@ -37,21 +41,21 @@ const builds = {
     label: 'Human · GRCh38 / GENCODE v50',
     gene: 'STMN2',
     compare: 'gtex',
-    examples: ['STMN2', 'TP53', 'MAPT', 'ENSG00000104435', 'ENST00000220876.12', 'chr8:79613938-79615701 (+)'],
+    examples: ['STMN2', 'TP53', 'MAPT', 'ENSG00000104435', 'ENST00000220876.12', 'chr8:79613938-79615701 (+)', ['chr17:7668000-7690000 (-)', 'contained']],
     placeholder: 'STMN2, ENSG00000104435 or chr8:79613938-79615701 (+)',
   },
   GRCm39: {
     label: 'Mouse · GRCm39 / GENCODE M39',
     gene: 'Stmn2',
     compare: 'smartseq',
-    examples: ['Stmn2', 'Trp53', 'Mapt', 'ENSMUSG00000027500', 'ENSMUST00000029002', 'chr3:8610806-8619851 (+)'],
+    examples: ['Stmn2', 'Trp53', 'Mapt', 'ENSMUSG00000027500', 'ENSMUST00000029002', 'chr3:8610806-8619851 (+)', ['chr3:8600000-8630000 (+)', 'contained']],
     placeholder: 'Stmn2, Trp53 or mm39 coordinates (chr3:8610806-8619851 (+))',
   },
   GRCm38: {
     label: 'Mouse · GRCm38 / GENCODE M25',
     gene: 'Stmn2',
     compare: 'smartseq',
-    examples: ['Stmn2', 'Trp53', 'Mapt', 'ENSMUSG00000027500', 'ENSMUST00000029002', 'chr3:8545746-8554791 (+)'],
+    examples: ['Stmn2', 'Trp53', 'Mapt', 'ENSMUSG00000027500', 'ENSMUST00000029002', 'chr3:8545746-8554791 (+)', ['chr3:8535000-8565000 (+)', 'contained']],
     placeholder: 'Stmn2, Trp53 or mm10 coordinates (chr3:8545746-8554791 (+))',
   },
 };
@@ -93,18 +97,23 @@ function setTabBadge(tabName, count) {
 function renderExamples(spec) {
   const container = $('example-chips');
   if (!container) return;
+  // Plain strings are genes, IDs or exact junctions; [term, mode] pairs are interval searches.
   container.replaceChildren(
-    ...spec.examples.map(term =>
-      el(
+    ...spec.examples.map(item => {
+      const [term, mode] = Array.isArray(item) ? item : [item, item.includes(':') ? 'exact' : 'auto'];
+      const kind = {exact: 'junction', contained: 'region', overlap: 'region'}[mode];
+      return el(
         'button',
         {
           type: 'button',
           className: `ja-eg-chip ${term.includes(':') ? 'ja-mono' : ''}`,
-          dataset: {eg: term},
+          dataset: {eg: term, mode},
+          title: kind ? `Search ${kind === 'region' ? `junctions ${mode === 'contained' ? 'contained in' : 'overlapping'} this region` : 'this exact junction'}` : undefined,
         },
+        kind ? el('span', {className: 'ja-eg-kind'}, kind) : null,
         term,
-      ),
-    ),
+      );
+    }),
   );
 }
 
@@ -431,7 +440,7 @@ rootEl.addEventListener('click', e => {
   const b = e.target.closest('[data-eg]');
   if (!b) return;
   field('q').value = b.dataset.eg;
-  field('mode').value = b.dataset.eg.includes(':') ? 'exact' : 'auto';
+  field('mode').value = b.dataset.mode || (b.dataset.eg.includes(':') ? 'exact' : 'auto');
   form.requestSubmit();
 });
 
@@ -697,23 +706,21 @@ function table() {
     : state.rows;
 
   const isGtex = state.query.cohort === 'gtex';
-  const thead = el(
-    'thead',
-    null,
-    el(
-      'tr',
-      null,
-      el('th', null, `Intron · ${state.location.chrom}`),
-      el('th', null, 'Length'),
-      el('th', null, 'Reference'),
-      ...state.cohorts.map(g => el('th', null, `${names[g.cohort]} detection`)),
-      el('th', null, 'Reads'),
-      el('th', null, 'Median'),
-      el('th', null, 'Samples'),
-      el('th', null, isGtex ? 'Donors' : 'Studies'),
-    ),
+  const thead = sortableHead(
+    [
+      {label: `Intron · ${state.location.chrom}`, sort: 'position', first: 'asc'},
+      {label: 'Length', sort: 'length'},
+      {label: 'Reference', sort: 'reference', first: 'asc'},
+      ...state.cohorts.map((g, i) => ({label: `${names[g.cohort]} detection`, sort: i ? 'runs2' : 'runs'})),
+      {label: 'Reads', sort: 'reads'},
+      {label: 'Median', sort: 'median'},
+      {label: 'Samples', sort: 'samples'},
+      isGtex ? {label: 'Donors', sort: 'donors'} : {label: 'Studies', sort: 'studies'},
+      {label: isGtex ? 'Top tissue' : 'Top study', title: 'Group with the most qualifying primary runs: runs detected / runs in that group'},
+    ],
+    state.query.sort || '',
+    next => navigate({sort: next, page: 1, pin: active?.key || ''}),
   );
-
   const tbody = el('tbody');
   for (const d of visibleRows) {
     tbody.append(
@@ -731,6 +738,7 @@ function table() {
         el('td', null, fmt(d.tracks[0].median)),
         el('td', null, fmt(d.tracks[0].samples)),
         el('td', null, isGtex ? fmt(d.tracks[0].donors) : fmt(d.tracks[0].studies)),
+        topStudyCell(d.top_study),
       ),
     );
   }
@@ -957,77 +965,90 @@ async function showProjection(element, id) {
   }
 }
 
-function buildTissueList(list, trackIndex) {
-  const wrapper = el('div', {className: 'ja-tissue-panel'});
-  const nonzeroCount = list.filter(x => x.runs > 0).length;
-  let queryText = '';
-  let hideZero = nonzeroCount > 0 && nonzeroCount < list.length;
+const geneModels = new Map();
+let figureMode = 'local';
 
-  const listBox = el('div', {className: 'ja-tissue-list'});
-  const filterInput = el('input', {
-    type: 'search',
-    className: 'ja-inline-search',
-    placeholder: 'Filter tissues…',
-    'aria-label': 'Filter GTEx tissues',
-  });
-  const hideCheck = el('input', {type: 'checkbox', checked: hideZero});
+// Junction drawn against the reference transcripts of its gene; loads the model lazily.
+function locusFigure(d) {
+  const row = d.junction;
+  const genes = state.models?.genes || [];
+  const geneId =
+    d.matching_transcripts?.[0]?.gene_id ||
+    genes.find(g => g.strand === row.strand && g.lo <= row.lo && g.hi >= row.hi)?.gene_id ||
+    genes.find(g => g.lo <= row.hi && g.hi >= row.lo)?.gene_id ||
+    null;
+  const frame = el('div', {className: 'ja-figure-frame'}, el('p', {className: 'ja-loading-inline'}, 'Drawing reference transcripts…'));
+  const note = el('span', {className: 'ja-muted'});
+  let showAll = false;
+  let model = null;
+  const modeButtons = [['local', 'Junction neighborhood'], ['gene', 'Whole gene']].map(([value, label]) =>
+    el('button', {type: 'button', className: 'ja-seg-btn', dataset: {mode: value}, 'aria-pressed': String(figureMode === value)}, label),
+  );
+  const allBtn = el('button', {type: 'button', className: 'ja-btn-ghost', hidden: true});
 
-  function renderItems() {
-    const term = queryText.trim().toLowerCase();
-    const visible = list
-      .map((x, idx) => ({x, idx}))
-      .filter(({x}) => {
-        if (hideZero && !x.runs) return false;
-        if (term && !(x.label || 'Unknown tissue').toLowerCase().includes(term)) return false;
-        return true;
-      });
-
-    if (!visible.length) {
-      listBox.replaceChildren(el('p', {className: 'ja-muted'}, 'No matching tissues.'));
-      return;
-    }
-
-    listBox.replaceChildren(
-      ...visible.map(({x, idx}) =>
-        el(
-          'button',
-          {
-            type: 'button',
-            className: `ja-tissue ${x.runs ? '' : 'ja-tissue-zero'}`,
-            dataset: {inspect: String(trackIndex), group: String(idx)},
-          },
-          el('span', {className: 'ja-tissue-name'}, x.label || 'Unknown tissue'),
-          el(
-            'span',
-            {className: 'ja-tissue-bar', 'aria-hidden': 'true'},
-            el('i', {style: {width: pctWidth(x.runs, x.eligible)}}),
-          ),
-          el('span', {className: 'ja-tissue-val'}, `${fmt(x.runs)} / ${fmt(x.eligible)} · ${pct(x.runs, x.eligible)}`),
-        ),
-      ),
-    );
+  function render() {
+    for (const btn of modeButtons) btn.setAttribute('aria-pressed', String(btn.dataset.mode === figureMode));
+    const info = junctionFigure(frame, row, model, {mode: figureMode, showAll});
+    note.textContent = model
+      ? `${model.symbol} · ${fmt(info.matching)} of ${fmt(info.total)} transcripts in view carry this intron (● and coloured intron)`
+      : 'No reference gene model overlaps this junction.';
+    allBtn.hidden = info.total <= info.shown && !showAll;
+    allBtn.textContent = showAll ? 'Show fewer transcripts' : `Show all ${fmt(info.total)} transcripts`;
   }
-
-  filterInput.oninput = () => {
-    queryText = filterInput.value;
-    renderItems();
+  for (const btn of modeButtons) {
+    btn.onclick = () => {
+      figureMode = btn.dataset.mode;
+      render();
+    };
+  }
+  allBtn.onclick = () => {
+    showAll = !showAll;
+    render();
   };
-  hideCheck.onchange = () => {
-    hideZero = hideCheck.checked;
-    renderItems();
-  };
 
-  wrapper.append(
+  let drawnAt = 0;
+  new ResizeObserver(() => {
+    if (frame.isConnected && frame.dataset.ready && Math.abs(frame.clientWidth - drawnAt) > 4) {
+      drawnAt = frame.clientWidth;
+      render();
+    }
+  }).observe(frame);
+
+  (async () => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    try {
+      if (geneId) {
+        if (!geneModels.has(geneId)) geneModels.set(geneId, await request('transcripts', {q: geneId}, 'evidence-model'));
+        model = geneModels.get(geneId);
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+    if (!frame.isConnected) return;
+    frame.dataset.ready = '1';
+    drawnAt = frame.clientWidth;
+    render();
+  })();
+
+  return el(
+    'section',
+    {className: 'ja-card-surface ja-locus-figure'},
     el(
       'div',
-      {className: 'ja-tissue-toolbar'},
-      filterInput,
-      el('label', {className: 'ja-check'}, hideCheck, `Active only (${nonzeroCount}/${list.length})`),
+      {className: 'ja-bar'},
+      el('div', null, el('h3', null, 'Where this junction sits'), note),
+      el('div', {className: 'ja-action-group'}, el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Figure extent'}, ...modeButtons), allBtn),
     ),
-    listBox,
+    frame,
+    el(
+      'div',
+      {className: 'ja-legend ja-fig-legend'},
+      el('span', {className: 'ja-lg-exon'}, 'Exon'),
+      el('span', {className: 'ja-lg-cds'}, 'CDS'),
+      el('span', {className: 'ja-lg-touch'}, 'Exon sharing a junction boundary'),
+      el('span', {className: 'ja-lg-new'}, 'New splice site'),
+    ),
   );
-  renderItems();
-  return wrapper;
 }
 
 async function loadEvidence() {
@@ -1098,6 +1119,36 @@ async function loadEvidence() {
           ),
         ];
 
+    // An exact pair absent from every source: point to the surrounding region instead.
+    const unobserved = row.tracks.every(t => t.id == null);
+    const goRegion = (q, mode) => {
+      url({...state.query, q, mode, strand: '', pin: '', page: 1, sort: '', transcript: '', tab: 'overview'});
+      restore();
+    };
+    const span = row.hi - row.lo + 1;
+    const pad = Math.max(2000, Math.min(50000, span));
+    const hostGene = (state.models?.genes || []).find(g => g.lo <= row.lo && g.hi >= row.hi && (row.strand === '.' || g.strand === row.strand));
+    const strandSuffix = row.strand === '+' || row.strand === '-' ? ` (${row.strand})` : '';
+    const missingNote = unobserved
+      ? el(
+          'div',
+          {className: 'ja-alert ja-alert-info ja-missing'},
+          el('strong', null, 'This exact junction is not observed in the selected source datasets. '),
+          el('span', null, 'Its boundaries may still be used by other junctions. Explore the region instead:'),
+          el(
+            'div',
+            {className: 'ja-choice-pills'},
+            el('button', {type: 'button', className: 'ja-chip-btn ja-chip-accent', onClick: () => goRegion(`${row.chrom}:${row.lo}-${row.hi}${strandSuffix}`, 'overlap')},
+              'Junctions overlapping this intron'),
+            el('button', {type: 'button', className: 'ja-chip-btn ja-chip-accent', onClick: () => goRegion(`${row.chrom}:${Math.max(1, row.lo - pad)}-${row.hi + pad}${strandSuffix}`, 'contained')},
+              `Region ±${fmtSpan(1, pad)}`),
+            hostGene
+              ? el('button', {type: 'button', className: 'ja-chip-btn ja-chip-accent', onClick: () => goRegion(hostGene.gene_id, 'auto')}, `Whole gene ${hostGene.symbol}`)
+              : null,
+          ),
+        )
+      : null;
+
     const hero = el(
       'div',
       {className: 'ja-evidence-hero'},
@@ -1110,6 +1161,7 @@ async function loadEvidence() {
       ),
       el('h2', {className: 'ja-mono ja-evidence-coord'}, `${row.chrom}:${pos(row)}`),
       el('div', {className: 'ja-site-chips'}, ...siteChips),
+      missingNote,
       el(
         'div',
         {className: 'ja-evidence-actions'},
@@ -1192,6 +1244,8 @@ async function loadEvidence() {
       }
       sourceInfo.append(el('span', {className: 'ja-muted'}, `${fmt(g.excluded)} excluded`));
       card.append(sourceInfo);
+      const usage = usageStrip(d.usage?.[i]);
+      if (usage) card.append(usage);
 
       if (r.runs) {
         card.append(
@@ -1204,7 +1258,7 @@ async function loadEvidence() {
           el('h4', null, `${gt ? 'Tissue distribution' : 'Studies ranked by supporting sample IDs'} (${fmt(list[0].total)})`),
         );
         if (gt) {
-          card.append(buildTissueList(list, i));
+          card.append(tissueTable(list, i));
         } else {
           const cardsWrap = el('div', {className: 'ja-study-list'});
           list.forEach((x, j) => {
@@ -1222,7 +1276,14 @@ async function loadEvidence() {
                 el(
                   'div',
                   {className: 'ja-card-foot'},
-                  el('span', {className: 'ja-muted'}, `${fmt(x.samples)} sample IDs · median ${fmt(x.med)} reads`),
+                  el(
+                    'span',
+                    {className: 'ja-muted'},
+                    `${fmt(x.samples)} sample IDs · median ${fmt(x.med)} reads`,
+                    'donor_psi' in x
+                      ? ` · donor use ${fmtFrac(x.donor_psi)} · acceptor use ${fmtFrac(x.acceptor_psi)} · gene share ${fmtFrac(x.gene_share)}`
+                      : '',
+                  ),
                   el(
                     'div',
                     {className: 'ja-card-actions'},
@@ -1239,7 +1300,7 @@ async function loadEvidence() {
       return card;
     });
 
-    panel.replaceChildren(hero, el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
+    panel.replaceChildren(hero, locusFigure(d), el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
 
     const projection = panel.querySelector('#ja-mapped-coordinate');
     if (projection && idTrack) showProjection(projection, idTrack.id);
@@ -1271,50 +1332,28 @@ async function loadEvidence() {
   }
 }
 
-async function showRuns(i, group, page) {
+let runsSort = '';
+
+async function showRuns(i, group, page, sort = '') {
   const container = $('runs');
   container.hidden = false;
-  container.replaceChildren(el('p', {className: 'ja-loading-inline'}, 'Retrieving contributing runs…'));
-  container.scrollIntoView({block: 'start', behavior: 'smooth'});
+  runsSort = sort;
+  if (page === 1 && !sort) {
+    container.replaceChildren(el('p', {className: 'ja-loading-inline'}, 'Retrieving contributing runs…'));
+    container.scrollIntoView({block: 'start', behavior: 'smooth'});
+  } else {
+    container.dataset.loading = 'true';
+  }
   const p = {...exact(), page, size: 25, track: i};
   if (group !== undefined) p.group = group;
+  if (sort) p.sort = sort;
   const groupTitle = group === undefined ? 'All groups' : (group || 'Unlabeled tissue / group');
   try {
     const d = await request('runs', p);
+    delete container.dataset.loading;
     const total = d.rows[0]?.total || 0;
-    const thead = el(
-      'thead',
-      null,
-      el(
-        'tr',
-        null,
-        el('th', null, 'Run'),
-        el('th', null, 'Sample ID'),
-        el('th', null, 'Donor'),
-        el('th', null, 'Study'),
-        el('th', null, 'Tissue / cell line'),
-        el('th', null, 'Rail ID'),
-        el('th', null, 'Reads'),
-      ),
-    );
-    const tbody = el(
-      'tbody',
-      null,
-      ...d.rows.map(x =>
-        el(
-          'tr',
-          null,
-          el('td', {className: 'ja-mono'}, x.run ?? '—'),
-          el('td', {className: 'ja-mono'}, x.sample_id ?? '—'),
-          el('td', {className: 'ja-mono'}, x.donor ?? '—'),
-          el('td', {className: 'ja-mono'}, x.study ?? '—'),
-          el('td', null, x.tissue || x.cell_line || '—'),
-          el('td', {className: 'ja-mono'}, x.rail_id ?? '—'),
-          el('td', null, el('strong', null, fmt(x.reads))),
-        ),
-      ),
-    );
-
+    const gtex = d.cohorts[i].dataset === 'gtexv2';
+    const table = runsTable(d, {sort, gtex, onSort: next => showRuns(i, group, 1, next)});
     container.replaceChildren(
       el(
         'div',
@@ -1323,7 +1362,13 @@ async function showRuns(i, group, page) {
           'div',
           null,
           el('h2', null, `${names[d.cohorts[i].cohort]} · ${groupTitle}`),
-          el('p', {className: 'ja-muted'}, `${fmt(total)} runs meet ≥${fmt(p.min_reads)} reads · Source dataset: ${d.cohorts[i].dataset} · `, el('code', null, active.key)),
+          el(
+            'p',
+            {className: 'ja-muted'},
+            `${fmt(total)} ${gtex ? 'records' : 'runs'} meet ≥${fmt(p.min_reads)} reads · Source dataset: ${d.cohorts[i].dataset} · `,
+            el('code', null, active.key),
+            d.sample_index === false ? ' · Sample descriptions unavailable (run index-samples)' : '',
+          ),
         ),
         el(
           'div',
@@ -1332,12 +1377,13 @@ async function showRuns(i, group, page) {
           el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => { container.hidden = true; }}, 'Close'),
         ),
       ),
-      el('div', {className: 'ja-scroll'}, el('table', {className: 'ja-table'}, thead, tbody)),
+      el('div', {className: 'ja-scroll'}, table),
       el('div', {id: 'ja-more'}),
     );
-    renderPager($('more'), total, page, p.size, n => showRuns(i, group, n));
+    renderPager($('more'), total, page, p.size, n => showRuns(i, group, n, runsSort));
   } catch (e) {
-    renderFailure(container, e);
+    delete container.dataset.loading;
+    if (e.name !== 'AbortError') renderFailure(container, e);
   }
 }
 
