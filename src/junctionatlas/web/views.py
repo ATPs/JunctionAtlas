@@ -1,8 +1,10 @@
 """Transport only. No scientific computations or host imports."""
 
 from functools import lru_cache, wraps
+import hashlib
 import logging
 import csv
+from pathlib import Path
 
 from django.conf import settings
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
@@ -37,6 +39,34 @@ def atlas(params):
     )
 
 
+_STATIC_DIR = Path(__file__).resolve().parent / "static" / "junctionatlas"
+_ASSET_STATE = (None, "0")
+
+
+def _asset_version():
+    """Short content-based version token so browser ES sub-modules never go stale."""
+    global _ASSET_STATE
+    try:
+        entries = sorted(
+            (p.name, p.stat().st_size, p.stat().st_mtime_ns)
+            for p in _STATIC_DIR.iterdir()
+            if p.is_file()
+        )
+    except OSError:
+        return "0"
+    sig = tuple(entries)
+    if _ASSET_STATE[0] == sig:
+        return _ASSET_STATE[1]
+    digest = hashlib.sha256()
+    for name, _, _ in entries:
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update((_STATIC_DIR / name).read_bytes())
+    token = digest.hexdigest()[:10]
+    _ASSET_STATE = (sig, token)
+    return token
+
+
 def _page(request, template):
     namespace = request.resolver_match.namespace
     try:
@@ -63,6 +93,7 @@ def _page(request, template):
             "root": reverse(f"{namespace}:index"),
             "help_url": reverse(f"{namespace}:help"),
             "isoform_url": reverse(f"{namespace}:isoform"),
+            "asset_v": _asset_version(),
         },
     )
 

@@ -1,7 +1,7 @@
 {% extends shell %}
 {% load static %}
 {% block page_title %}Help · JunctionAtlas{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}?v={{ asset_v }}">{% endblock %}
 {% block content %}
 <main class="ja" id="ja">
   {% include "junctionatlas/header.html" %}

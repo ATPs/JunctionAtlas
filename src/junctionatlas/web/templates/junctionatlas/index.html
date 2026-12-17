@@ -2,8 +2,9 @@
 {% load static %}
 {% block page_title %}JunctionAtlas · Splice junction discovery{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}">
-<script type="module" src="{% static 'junctionatlas/atlas.js' %}"></script>
+<link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}?v={{ asset_v }}">
+{% include "junctionatlas/importmap.html" %}
+<script type="module" src="{% static 'junctionatlas/atlas.js' %}?v={{ asset_v }}"></script>
 {% endblock %}
 {% block content %}
 <main class="ja" id="ja" data-root="{{ root }}" data-isoform="{{ isoform_url }}">
