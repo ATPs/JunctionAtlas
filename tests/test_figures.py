@@ -128,6 +128,7 @@ def test_pdf_and_png_exports():
         ({"dpi": 200.5}, "PNG resolution"),
         ({"max_intron": 3}, "Intron cap"),
         ({"highlight_color": "red"}, "Highlight color"),
+        ({"cds_color": "red"}, "CDS color"),
         ({"title": "Invalid\x00title"}, "single-line figure title"),
         ({"show_cds": "perhaps"}, "Coding sequence"),
         ({"line_width": 0.1}, "Intron line width"),
@@ -259,7 +260,13 @@ def test_cds_legend_and_toggle_apply_to_svg():
             {**MODEL["transcripts"][1], "cds": []},
         ],
     }
-    marked = render_figure(model, {}, "svg")
-    uniform = render_figure(model, {"show_cds": False}, "svg")
+    palette = {"cds_color": "#00a19d", "exon_color": "#223344", "reference": REF}
+    marked = render_figure(model, palette, "svg")
+    preview, _ = render_preview(model, palette)
+    uniform = render_figure(model, {**palette, "show_cds": False}, "svg")
+    for svg in (marked, preview):
+        assert b"#00a19d" in svg
+        assert b"#223344" in svg
+    assert b"#00a19d" not in uniform
     assert b"Thick blocks mark CDS" in marked
     assert b"Thick blocks mark CDS" not in uniform

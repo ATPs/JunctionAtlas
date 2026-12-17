@@ -3,7 +3,16 @@
 from pathlib import Path
 import hashlib
 import json
-from .query import COHORTS, QueryError, RegionTooLarge, Unavailable, junction_key
+from . import samples
+from .query import (
+    COHORTS,
+    QueryError,
+    RegionTooLarge,
+    Unavailable,
+    junction_key,
+    parse_rail_ids,
+    validate_filter,
+)
 from .locus import rows
 
 # Splice-site usage is reported for a run only when the denominator is at least this deep.
@@ -148,7 +157,12 @@ def mapping(c, cfg, identifier):
 
 def dataset_for(config, q):
     if config.get("species") == "mouse":
-        if q.cohort not in ("bulk", "smartseq") or q.tissue or q.cell_line:
+        if (
+            q.cohort not in ("bulk", "smartseq")
+            or q.tissue
+            or q.cell_line
+            or q.cancer_type
+        ):
             raise QueryError(
                 "Use mouse SRA bulk or Smart-seq, optionally filtered by study."
             )
@@ -156,7 +170,41 @@ def dataset_for(config, q):
     return COHORTS[q.cohort]
 
 
-def cohort_filter(q, dataset):
+def comparison_items(config, q):
+    if not q.compare:
+        return [q]
+    second = q.second()
+    if (
+        q.rail_ids
+        and second.rail_ids
+        and dataset_for(config, q) == dataset_for(config, second)
+    ):
+        if set(parse_rail_ids(q.rail_ids)).intersection(
+            parse_rail_ids(second.rail_ids)
+        ):
+            raise QueryError("The selected run groups overlap within the same dataset.")
+    return [q, second]
+
+
+def cohort_scope(c, q, dataset, indexed, field=None, value=None):
+    """Return a sample relation, a scoped predicate, its bindings and the display group."""
+    if field is not None:
+        validate_filter(q.cohort, field)
+        if dataset == "srav1m" and field != "study":
+            raise QueryError("Mouse samples can be selected by study.")
+    filters = q.filters()
+    selected = filters.pop("rail_ids", [])
+    ccle = q.cohort == "ccle" and samples.has_cancer_types(c, indexed)
+    if not ccle and ("cancer_type" in filters or field == "cancer_type"):
+        raise Unavailable(
+            "CCLE cancer types are unavailable without the sample metadata index."
+        )
+    relation = "samples"
+    group_field = "tissue" if q.cohort == "gtex" else "study"
+    if ccle:
+        relation = f"""(SELECT s.*, {samples.CANCER_TYPE_SQL} AS cancer_type
+            FROM samples s LEFT JOIN {samples.ALIAS}.cell_lines cl USING(cell_line))"""
+        group_field = "cancer_type"
     params = [dataset]
     cond = ["dataset=?"]
     if q.cohort != "gtex":
@@ -164,28 +212,79 @@ def cohort_filter(q, dataset):
         params.append("smartseq" if q.cohort == "smartseq" else "bulk")
     if q.cohort == "ccle":
         cond.append("cell_line IS NOT NULL AND cell_line<>''")
-    for field, vals in q.filters().items():
-        cond.append(f"{field} IN (SELECT unnest(?))")
+    for name, vals in filters.items():
+        cond.append(f"{name} IN (SELECT unnest(?))")
         params.append(vals)
-    return " AND ".join(cond), params
+    if field is not None and value is not None:
+        cond.append(f"{field}=?")
+        params.append(value)
+    if selected:
+        cond.extend(["rail_id IN (SELECT unnest(?::UINTEGER[]))", "junction_count>0"])
+        params.append(selected)
+        predicate = " AND ".join(cond)
+        eligible = c.execute(
+            f"SELECT rail_id FROM {relation} WHERE {predicate}", params
+        ).fetchall()
+        missing = set(selected).difference(rail_id for (rail_id,) in eligible)
+        if missing:
+            invalid = ", ".join(str(rail_id) for rail_id in sorted(missing)[:5])
+            if len(missing) > 5:
+                invalid += ", …"
+            raise QueryError(
+                f"Selected run IDs are unavailable in this cohort and its filters ({invalid})."
+            )
+    return relation, " AND ".join(cond), params, group_field
 
 
 def options(c, config, q, field, prefix):
-    if field not in ("cell_line", "study", "tissue") or len(prefix) > 160:
+    if not field or len(prefix) > 160:
         raise QueryError("Invalid metadata filter.")
-    cond, args = cohort_filter(q, dataset_for(config, q))
-    return rows(
-        c,
-        f"""SELECT {field} AS label,count(*) AS n FROM samples
-        WHERE {cond} AND junction_count>0 AND {field} IS NOT NULL
-        AND contains(upper({field}),upper(?)) GROUP BY 1 ORDER BY n DESC,label LIMIT 100""",
-        [*args, prefix],
+    ds = dataset_for(config, q)
+    with samples.attached(c, config, enabled=q.cohort == "ccle") as indexed:
+        relation, cond, args, _ = cohort_scope(c, q, ds, indexed, field)
+        return rows(
+            c,
+            f"""SELECT {field} AS label,count(*) AS n FROM {relation}
+            WHERE {cond} AND junction_count>0 AND {field} IS NOT NULL
+            AND contains(upper({field}),upper(?)) GROUP BY 1 ORDER BY n DESC,label LIMIT 100""",
+            [*args, prefix],
+        )
+
+
+def load_samples(c, config, q, i):
+    ds = dataset_for(config, q)
+    with samples.attached(c, config, enabled=q.cohort == "ccle") as indexed:
+        relation, cond, args, group_field = cohort_scope(c, q, ds, indexed)
+        cancer_type = (
+            "cancer_type"
+            if group_field == "cancer_type"
+            else "NULL::VARCHAR AS cancer_type"
+        )
+        c.execute(
+            f"""CREATE TEMP TABLE s{i} AS SELECT rail_id,run,sample_id,donor,study,tissue,cell_line,
+                  junction_count,{cancer_type} FROM {relation} WHERE {cond}""",
+            args,
+        )
+    total, eligible, group_count = c.execute(
+        f"""SELECT count(*),count(*) FILTER(WHERE junction_count>0),
+            count(DISTINCT {group_field}) FILTER(WHERE junction_count>0) FROM s{i}"""
+    ).fetchone()
+    return dict(
+        cohort=q.cohort,
+        dataset=ds,
+        eligible=eligible,
+        excluded=total - eligible,
+        filters=q.filters(),
+        group_field=group_field,
+        group_count=group_count,
+        unit="indexed record" if ds == "gtexv2" else "run",
     )
 
 
 def load(c, cfg, q, loc, i):
     """Tables j0/j1 hold candidate junctions, s0/s1 the denominator, o0/o1 qualifying runs."""
-    ds = dataset_for(cfg, q)
+    cohort = load_samples(c, cfg, q, i)
+    ds = cohort["dataset"]
     paths = files(c, cfg, ds, loc["chrom"])
     if q.mode == "exact":
         pred = 'start=? AND "end"=?'
@@ -223,15 +322,6 @@ def load(c, cfg, q, loc, i):
         raise RegionTooLarge(
             "This selection is too large. Narrow the interval or use exact matching."
         )
-    cond, args = cohort_filter(q, ds)
-    c.execute(
-        f"""CREATE TEMP TABLE s{i} AS SELECT rail_id,run,sample_id,donor,study,tissue,cell_line,
-              junction_count FROM samples WHERE {cond}""",
-        args,
-    )
-    total, eligible = c.execute(
-        f"SELECT count(*),count(*) FILTER(WHERE junction_count>0) FROM s{i}"
-    ).fetchone()
     if not n:
         c.execute(
             f"CREATE TEMP TABLE o{i}(id UINTEGER,rail_id UINTEGER,reads UINTEGER)"
@@ -258,28 +348,25 @@ def load(c, cfg, q, loc, i):
             raise Unavailable("Unmapped observations. Rebuild the sample catalog.")
     c.execute(f"""CREATE TEMP VIEW hit{i} AS SELECT o.id,o.reads,s.* FROM o{i} o
              JOIN s{i} s USING(rail_id) WHERE s.junction_count>0""")
-    return dict(
-        cohort=q.cohort,
-        dataset=ds,
-        eligible=eligible,
-        excluded=total - eligible,
-        filters=q.filters(),
-    )
+    return cohort
 
 
-def aggregate(c, i):
+def aggregate(c, i, cohort):
+    group_field = cohort["group_field"]
     stats = rows(
         c,
         f"""WITH a AS (
          SELECT id,count(*) AS runs,sum(reads)::BIGINT AS reads,median(reads) AS median,
            count(DISTINCT sample_id) AS samples,count(DISTINCT donor) AS donors,
-           count(DISTINCT study) AS studies FROM hit{i} GROUP BY id),
+           count(DISTINCT study) AS studies,count(DISTINCT {group_field}) AS group_count
+           FROM hit{i} GROUP BY id),
         b AS (SELECT id,count(*) AS repeated FROM
             (SELECT id,study FROM hit{i} WHERE study IS NOT NULL GROUP BY id,study
              HAVING count(DISTINCT sample_id)>=2) GROUP BY id)
         SELECT j.*,coalesce(a.runs,0) AS runs,coalesce(a.reads,0) AS reads,a.median,
           coalesce(a.samples,0) AS samples,coalesce(a.donors,0) AS donors,
-          coalesce(a.studies,0) AS studies,coalesce(b.repeated,0) AS repeated
+          coalesce(a.studies,0) AS studies,coalesce(b.repeated,0) AS repeated,
+          coalesce(a.group_count,0) AS group_count
         FROM j{i} j LEFT JOIN a USING(id) LEFT JOIN b USING(id)""",
     )
     return {junction_key(r): r for r in stats}
@@ -419,8 +506,8 @@ def usage_summary(c, i):
 
 
 def groups(c, i, cohort, ids, limit=30, offset=0, union=False):
-    tissue = cohort["dataset"] == "gtexv2"
-    field = "tissue" if tissue else "study"
+    field = cohort["group_field"]
+    tissue = field == "tissue"
     order = (
         "runs DESC"
         if tissue
@@ -455,16 +542,17 @@ def groups(c, i, cohort, ids, limit=30, offset=0, union=False):
             count(DISTINCT sample_id) AS samples,count(DISTINCT donor) AS donors,
             median(reads) AS med,sum(reads)::BIGINT AS reads, list(DISTINCT id ORDER BY id) AS ids
             FROM hits GROUP BY 1),
-       replicates AS (SELECT label,count(*) AS multiple FROM
-          (SELECT {field} AS label,id FROM hits GROUP BY 1,id HAVING count(DISTINCT sample_id)>=2)
+       replicates AS (SELECT label,count(DISTINCT id) AS multiple FROM
+          (SELECT {field} AS label,id FROM hits WHERE study IS NOT NULL
+           GROUP BY 1,id,study HAVING count(DISTINCT sample_id)>=2)
            GROUP BY label){usage_cte}
        SELECT d.label,d.eligible,coalesce(a.runs,0) AS runs,coalesce(a.samples,0) AS samples,
          coalesce(a.donors,0) AS donors,a.med,coalesce(a.reads,0) AS reads,
          coalesce(m.multiple,0) AS multiple,a.ids,st.title{usage_cols},count(*) OVER() AS total
        FROM denom d LEFT JOIN agg a ON a.label IS NOT DISTINCT FROM d.label
        LEFT JOIN replicates m ON m.label IS NOT DISTINCT FROM d.label
-       LEFT JOIN studies st ON st.dataset=? AND st.study=d.label {usage_join}
+       LEFT JOIN studies st ON ? AND st.dataset=? AND st.study=d.label {usage_join}
        WHERE (? OR (a.runs>0 AND d.label IS NOT NULL))
        ORDER BY {order},d.label LIMIT ? OFFSET ?""",
-        [ids, cohort["dataset"], tissue, limit, offset],
+        [ids, field == "study", cohort["dataset"], tissue, limit, offset],
     )

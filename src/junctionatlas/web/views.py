@@ -307,6 +307,8 @@ def project_samples(request):
         page=page,
         size=size,
         text=params.get("text", ""),
+        sort=params.get("sort", ""),
+        rail_ids=params.get("rail_ids", ""),
     )
 
 

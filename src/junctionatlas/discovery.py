@@ -8,9 +8,10 @@ from tempfile import NamedTemporaryFile
 import json
 import os
 
+from . import samples
 from .locus import rows
 from .query import QueryError
-from .source import cohort_filter, dataset_for
+from .source import cohort_scope, dataset_for
 
 
 def _path(config):
@@ -120,25 +121,24 @@ def _read_index(path, mtime):
 
 
 def catalog_options(db, config, query, field):
-    if field not in ("study", "cell_line", "tissue") or (field == "tissue") != (
-        query.cohort == "gtex"
-    ):
+    if not field:
         raise QueryError("Choose a filter available for this cohort.")
     dataset = dataset_for(config, query)
-    if dataset == "srav1m" and field != "study":
-        raise QueryError("Mouse samples can be selected by study.")
-    where, params = cohort_filter(query, dataset)
-    entries = rows(
-        db,
-        f"""
-        SELECT s.label,s.n,t.title FROM (
-          SELECT {field} AS label, count(*) AS n
-          FROM samples WHERE {where} AND junction_count>0 AND {field} IS NOT NULL GROUP BY 1
-        ) s LEFT JOIN studies t ON t.dataset=? AND t.study=s.label
-        ORDER BY s.n DESC, s.label
-    """,
-        [*params, dataset],
-    )
+    with samples.attached(db, config, enabled=query.cohort == "ccle") as indexed:
+        relation, where, params, _ = cohort_scope(db, query, dataset, indexed, field)
+        entries = rows(
+            db,
+            f"""
+            SELECT s.label,s.n,t.title FROM (
+              SELECT {field} AS label, count(*) AS n
+              FROM {relation} WHERE {where} AND junction_count>0 AND {field} IS NOT NULL GROUP BY 1
+            ) s LEFT JOIN studies t ON ? AND t.dataset=? AND t.study=s.label
+            ORDER BY s.n DESC, s.label
+            """,
+            [*params, field == "study", dataset],
+        )
+    if field == "cancer_type":
+        return entries
     if field == "study" and query.cohort in ("bulk", "smartseq"):
         # A study can span strategies. Make the other strategy discoverable
         # while retaining a separate denominator for each.

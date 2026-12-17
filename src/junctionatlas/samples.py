@@ -31,6 +31,7 @@ CELL_LINE_FIELDS = (
     "ethnicity",
     "provider",
 )
+CANCER_TYPE_SQL = "coalesce(cl.site, 'Unknown site') || ' · ' || coalesce(cl.disease, 'Unknown disease')"
 MAX_ATTRIBUTES = 600
 MAX_VALUE = 200
 MAX_TITLE = 300
@@ -387,11 +388,14 @@ def build_samples(config: dict) -> Path:
 
 
 @contextmanager
-def attached(connection, config):
+def attached(connection, config, *, enabled=True):
     """Attach the sample index read-only as ``ja_samples``; yield whether it is usable.
 
     A missing, stale or unreadable index is not an error: callers fall back to NULLs.
     """
+    if not enabled:
+        yield False
+        return
     index = index_path(config)
     ready = False
     if index.is_file():
@@ -399,7 +403,6 @@ def attached(connection, config):
             connection.execute(f"DETACH DATABASE IF EXISTS {ALIAS}")
             literal = str(index).replace("'", "''")
             connection.execute(f"ATTACH '{literal}' AS {ALIAS} (READ_ONLY)")
-            ready = True
             stored = dict(
                 connection.execute(
                     f"SELECT key, value FROM {ALIAS}.index_info"
@@ -423,3 +426,12 @@ def _detach(connection):
         connection.execute(f"DETACH DATABASE IF EXISTS {ALIAS}")
     except duckdb.Error:
         pass
+
+
+def has_cancer_types(connection, indexed):
+    return bool(
+        indexed
+        and connection.execute(
+            f"SELECT 1 FROM {ALIAS}.index_info WHERE key='sha256:ccle'"
+        ).fetchone()
+    )

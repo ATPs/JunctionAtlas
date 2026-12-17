@@ -672,24 +672,11 @@ def cohort_tables(c, cfg, items):
     """Temp tables is{i}: the eligible runs of each cohort with their grouping labels."""
     cohorts = []
     for i, item in enumerate(items):
-        ds = source.dataset_for(cfg, item)
-        cond, args = source.cohort_filter(item, ds)
+        cohort = source.load_samples(c, cfg, item, i)
         c.execute(
-            f"""CREATE OR REPLACE TEMP TABLE is{i} AS SELECT rail_id,run,study,tissue,cell_line
-                FROM samples WHERE {cond} AND junction_count>0""",
-            args,
+            f"CREATE TEMP VIEW is{i} AS SELECT * FROM s{i} WHERE junction_count>0"
         )
-        eligible = c.execute(f"SELECT count(*) FROM is{i}").fetchone()[0]
-        cohorts.append(
-            dict(
-                cohort=item.cohort,
-                dataset=ds,
-                eligible=eligible,
-                filters=item.filters(),
-                unit="indexed record" if ds == "gtexv2" else "run",
-                field="tissue" if ds == "gtexv2" else "study",
-            )
-        )
+        cohorts.append({**cohort, "field": cohort["group_field"]})
     return cohorts
 
 
@@ -722,24 +709,26 @@ def support(c, cfg, item, cohort, i, model, novel):
     )
     n, first, last = c.execute("SELECT count(*),min(id),max(id) FROM im").fetchone()
     chunks = [paths[k] for k in source.READ_PARTITIONS if k == "gt3" or int(k) >= item.min_reads]
+    group_field = cohort["group_field"]
+    study_field = "tissue" if group_field == "tissue" else "study"
     if n:
         c.execute(
             f"""CREATE TEMP TABLE ih AS
-                SELECT m.k, r.rail_id, r.reads::UINTEGER AS reads, s.{cohort['field']} AS label
+                SELECT m.k, r.rail_id, r.reads::UINTEGER AS reads, s.{study_field} AS study
                 FROM read_parquet(?, union_by_name=true) r JOIN im m ON m.id=r.snaptron_id
                 JOIN is{i} s ON s.rail_id=r.rail_id
                 WHERE r.snaptron_id BETWEEN ? AND ? AND r.reads>=?""",
             [chunks, first, last, item.min_reads],
         )
     else:
-        c.execute("CREATE TEMP TABLE ih(k INTEGER, rail_id UINTEGER, reads UINTEGER, label VARCHAR)")
+        c.execute("CREATE TEMP TABLE ih(k INTEGER, rail_id UINTEGER, reads UINTEGER, study VARCHAR)")
     per = {
         r["k"]: r
         for r in locus.rows(
             c,
             """SELECT m.k, m.id, m.left_motif, m.right_motif, m.snaptron_annotated,
                       m.source_runs, m.source_reads,
-                      count(h.rail_id) AS runs, count(DISTINCT h.label) AS studies,
+                      count(h.rail_id) AS runs, count(DISTINCT h.study) AS studies,
                       coalesce(sum(h.reads),0)::BIGINT AS reads, median(h.reads) AS median
                FROM im m LEFT JOIN ih h USING(k) GROUP BY ALL""",
         )
@@ -752,7 +741,7 @@ def support(c, cfg, item, cohort, i, model, novel):
     )
     novel_list = sorted(novel)
     stats = c.execute(
-        """WITH r AS (SELECT rail_id, any_value(label) AS label, count(DISTINCT k) AS n,
+        """WITH r AS (SELECT rail_id, count(DISTINCT k) AS n,
                 count(DISTINCT k) FILTER (WHERE k IN (SELECT unnest(?::INTEGER[]))) AS nn
              FROM ih GROUP BY rail_id)
            SELECT n, count(*), count(*) FILTER (WHERE nn=?) FROM r GROUP BY n""",
@@ -774,8 +763,8 @@ def support(c, cfg, item, cohort, i, model, novel):
         f"""WITH r AS (SELECT rail_id, count(DISTINCT k) AS n,
                 count(DISTINCT k) FILTER (WHERE k IN (SELECT unnest(?::INTEGER[]))) AS nn
              FROM ih GROUP BY rail_id),
-           denom AS (SELECT {cohort['field']} AS label, count(*) AS eligible FROM is{i} GROUP BY 1),
-           agg AS (SELECT s.{cohort['field']} AS label,
+           denom AS (SELECT {group_field} AS label, count(*) AS eligible FROM is{i} GROUP BY 1),
+           agg AS (SELECT s.{group_field} AS label,
                 count(*) FILTER (WHERE r.n=?) AS full_runs,
                 count(*) FILTER (WHERE ? AND r.nn=?) AS novel_runs,
                 count(*) FILTER (WHERE r.nn>0) AS any_novel,
@@ -784,11 +773,11 @@ def support(c, cfg, item, cohort, i, model, novel):
            SELECT a.label, st.title, d.eligible, a.full_runs, a.novel_runs, a.any_novel, a.any_runs,
                   count(*) OVER () AS total
            FROM agg a JOIN denom d ON d.label IS NOT DISTINCT FROM a.label
-           LEFT JOIN studies st ON st.dataset=? AND st.study=a.label
+           LEFT JOIN studies st ON ? AND st.dataset=? AND st.study=a.label
            WHERE a.label IS NOT NULL AND (a.full_runs>0 OR a.novel_runs>0)
            ORDER BY a.novel_runs DESC, a.full_runs DESC, a.full_runs/d.eligible DESC, a.label
            LIMIT 200""",
-        [novel_list, k_all, bool(novel_list), len(novel_list), cohort["dataset"]],
+        [novel_list, k_all, bool(novel_list), len(novel_list), group_field == "study", cohort["dataset"]],
     )
     out["group_count"] = groups[0]["total"] if groups else 0
     for g in groups:

@@ -6,13 +6,15 @@ import {
   fmtSpan,
   motifBadge,
   pct,
+  plotPalette,
   pos,
   renderFailure,
   renderPager,
   sortableHead,
   topStudyCell,
 } from './dom.js';
-import {drawTracks} from './tracks.js';
+import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
+import {fitWindow, viewportControls} from './zoom.js';
 
 const CLASSES = {
   any: 'All candidates',
@@ -29,13 +31,15 @@ const COLORS = {
   both: '#0b7a6f',
 };
 
-export function novelBrowser({$, api, request, names, inspect}) {
+export function novelBrowser({$, api, request, inspect}) {
   const chart = $('novel-arcs');
   const status = $('novel-summary');
   const order = $('novel-order');
   const caption = $('novel-caption');
   const weight = $('novel-weight');
   const weightVal = $('novel-weight-val');
+  const cds = $('novel-cds');
+  const palette = {...TRACK_COLORS};
   let current = null;
   let data = null;
   let view = null;
@@ -70,20 +74,19 @@ export function novelBrowser({$, api, request, names, inspect}) {
     const activeRow = data.rows.find(r => r.key === activeKey) || null;
     const options = {
       colors: COLORS,
+      palette,
+      showCDS: cds.checked,
       weight: Number(weight.value),
-      onZoom: range => {
-        view = range;
-        draw();
-      },
+      onZoom: move,
       onInspect: inspect,
     };
     delete caption.dataset.locked;
-    view = drawTracks(chart, {...data, shown: data.rows}, activeRow, view, names, inspect, caption, options);
+    view = drawTracks(chart, {...data, shown: data.rows}, activeRow, view, inspect, caption, options);
     caption.replaceChildren(
       el(
         'div',
         {className: 'ja-caption-row'},
-        el('span', null, 'Arcs show the current page · Drag to zoom or click an arc to inspect · '),
+        el('span', null, 'Arcs show the current page · Drag to pan or box zoom · Click an arc to inspect · '),
         el('strong', {className: 'ja-mono'}, `${data.location.chrom}:${fmt(Math.round(view.lo))}–${fmt(Math.round(view.hi))}`),
         el('span', {className: 'ja-muted'}, ` (${fmtSpan(view.lo, view.hi)})`),
       ),
@@ -132,17 +135,18 @@ export function novelBrowser({$, api, request, names, inspect}) {
   function renderTable() {
     const container = $('novel-table');
     const isGtex = data.query.cohort === 'gtex';
-    const breadthHeader = isGtex ? 'Donors' : 'Recurrent / all studies';
+    const cancer = data.cohorts[0].group_field === 'cancer_type';
+    const breadthHeader = isGtex ? 'Donors' : cancer ? 'Cancer types' : 'Recurrent / all studies';
     const thead = sortableHead(
       [
         {label: `Intron · ${data.location.chrom}`, sort: 'position', first: 'asc'},
         {label: 'Length', sort: 'length'},
         {label: 'Splice sites', sort: 'site_class', first: 'asc'},
         {label: data.version.assembly === 'GRCm39' ? 'mm10 motifs' : 'Motifs'},
-        ...data.cohorts.map((c, i) => ({label: `${names[c.cohort]} detection`, sort: i ? 'runs2' : 'runs'})),
+        ...data.cohorts.map((c, i) => ({label: `${c.displayName} detection`, sort: i ? 'runs2' : 'runs'})),
         {label: 'Primary reads', sort: 'reads'},
-        isGtex ? {label: breadthHeader, sort: 'donors'} : {label: breadthHeader, sort: 'repeated'},
-        {label: isGtex ? 'Top tissue' : 'Top study', title: 'Group with the most qualifying primary runs: runs detected / runs in that group'},
+        {label: breadthHeader, sort: isGtex ? 'donors' : cancer ? 'group_count' : 'repeated'},
+        {label: isGtex ? 'Top tissue' : data.cohorts[0].group_field === 'cancer_type' ? 'Top cancer type' : 'Top study', title: 'Group with the most qualifying primary runs: runs detected / runs in that group'},
         {label: 'Snaptron'},
       ],
       sort,
@@ -162,7 +166,7 @@ export function novelBrowser({$, api, request, names, inspect}) {
     }
     rows.forEach(row => {
       const primary = row.tracks[0];
-      const breadth = isGtex ? fmt(primary.donors) : `${fmt(primary.repeated)} / ${fmt(primary.studies)}`;
+      const breadth = isGtex ? fmt(primary.donors) : cancer ? fmt(primary.group_count) : `${fmt(primary.repeated)} / ${fmt(primary.studies)}`;
       const color = COLORS[row.site_class] || '#3a5768';
       const tr = el(
         'tr',
@@ -255,7 +259,7 @@ export function novelBrowser({$, api, request, names, inspect}) {
       loadedSig = sig;
       renderClasses();
       const records = data.total;
-      const scope = names[data.cohorts[0].cohort];
+      const scope = data.cohorts[0].displayName;
       status.replaceChildren(
         el(
           'span',
@@ -287,10 +291,15 @@ export function novelBrowser({$, api, request, names, inspect}) {
     if (chart.clientWidth && width !== chart.clientWidth && data) draw();
   }).observe(chart);
 
-  $('novel-fit').onclick = () => {
-    view = null;
+  const bounds = () => data && trackBounds(data.location);
+  function move(next) {
+    if (!data) return;
+    view = next && fitWindow(next, bounds());
     draw();
-  };
+  }
+  $('novel-zoom').append(viewportControls(chart, () => view, move, bounds));
+  $('novel-colors').append(plotPalette(palette, {exon: 'Exons', cds: 'CDS'}, draw));
+  cds.onchange = draw;
   weight.oninput = () => {
     updateWeightReadout();
     draw();
@@ -333,10 +342,10 @@ export function novelBrowser({$, api, request, names, inspect}) {
     cmpCtrl.disabled = !state.query.compare;
     if (cmpCtrl.disabled) cmpCtrl.value = 'any';
     const studiesCtrl = filterField('min_studies');
-    studiesCtrl.disabled = state.query.cohort === 'gtex';
+    studiesCtrl.disabled = state.cohorts[0].group_field !== 'study';
     if (studiesCtrl.disabled) studiesCtrl.value = '1';
     const option = order.querySelector('[value="recurrence"]');
-    option.disabled = state.query.cohort === 'gtex';
+    option.disabled = studiesCtrl.disabled;
     if (option.disabled && order.value === 'recurrence') order.value = 'support';
     load(page);
   };

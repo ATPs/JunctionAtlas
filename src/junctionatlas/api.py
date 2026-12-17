@@ -5,6 +5,7 @@ from dataclasses import asdict, replace
 import csv
 from io import StringIO
 import json
+import re
 from pathlib import Path
 from threading import BoundedSemaphore
 
@@ -28,9 +29,11 @@ RUN_SORTS = {
     "gene_share": "gene_share",
     "study": "study",
     "tissue": "tissue",
+    "cancer_type": "cancer_type",
     "run": "run",
     "title": "title",
 }
+PROJECT_SAMPLE_SORTS = ("run", "title", "junction_count", "sample_id")
 MOTIF_FIELDS = ("left_motif", "right_motif", "snaptron_annotated")
 
 EMPTY = dict(
@@ -39,6 +42,7 @@ EMPTY = dict(
     reads=0,
     samples=0,
     donors=0,
+    group_count=0,
     studies=0,
     repeated=0,
     median=None,
@@ -170,29 +174,27 @@ class JunctionAtlas:
         with self._connection() as (db, _):
             return catalog_options(db, self.config, query, field)
 
-    def project_samples(self, cohort, field, value, page=1, size=25, text=""):
-        """Paginated eligible runs and sample metadata for one study, tissue or cell line."""
-        q = Query("project", cohort=cohort, compare="")
-        if field not in ("study", "tissue", "cell_line") or (field == "tissue") != (
-            q.cohort == "gtex"
-        ):
-            raise QueryError("Choose a filter available for this cohort.")
+    def project_samples(
+        self, cohort, field, value, page=1, size=25, text="", sort="", rail_ids=""
+    ):
+        """Paginated eligible runs and sample metadata for one project or group."""
+        q = Query("project", cohort=cohort, compare="", rail_ids=rail_ids)
         if not isinstance(value, str) or not value.strip() or len(value) > 256:
-            raise QueryError("Select a study, tissue or cell line.")
+            raise QueryError("Select a study, tissue, cancer type or cell line.")
         if not 1 <= page <= 100000 or not 1 <= size <= 100:
             raise QueryError("Invalid sample page or page size.")
         if len(text) > 160:
             raise QueryError("Search text is too long.")
         value = value.strip()
-        text = text.strip()
+        terms = re.findall(r'"([^"]+)"|([^"\s]+)', text)
+        sort_key, desc = parse_sort(sort or "-junction_count", PROJECT_SAMPLE_SORTS)
+        direction = "DESC" if desc else "ASC"
         with self._connection() as (c, _):
             dataset = source.dataset_for(self.config, q)
-            if dataset == "srav1m" and field != "study":
-                raise QueryError("Mouse samples can be selected by study.")
-            where, args = source.cohort_filter(q, dataset)
-            where = f"{where} AND junction_count>0 AND {field}=?"
-            args = [*args, value]
             with samples.attached(c, self.config) as indexed:
+                relation, where, args, group_field = source.cohort_scope(
+                    c, q, dataset, indexed, field, value
+                )
                 cols = [
                     "s.rail_id",
                     "s.run",
@@ -202,6 +204,9 @@ class JunctionAtlas:
                     "s.tissue",
                     "s.cell_line",
                     "s.junction_count",
+                    "s.cancer_type"
+                    if group_field == "cancer_type"
+                    else "NULL::VARCHAR AS cancer_type",
                 ]
                 joins = []
                 join_args = []
@@ -234,29 +239,57 @@ class JunctionAtlas:
                     )
                 text_cond = ""
                 text_args = []
-                if text:
-                    needle = text.casefold()
-                    fields = ["s.run", "s.sample_id", "s.donor", "s.tissue", "s.cell_line"]
+                if terms:
+                    fields = [
+                        "s.run",
+                        "s.sample_id",
+                        "s.donor",
+                        "s.study",
+                        "s.tissue",
+                        "s.cell_line",
+                        "s.rail_id::VARCHAR",
+                    ]
                     if indexed:
-                        fields.extend(["si.title", "si.attributes", "cl.disease", "cl.site"])
-                    checks = " OR ".join(
-                        f"instr(lower(coalesce({col}, '')), ?) > 0" for col in fields
-                    )
-                    text_cond = f" WHERE ({checks})"
-                    text_args = [needle] * len(fields)
+                        fields.extend(["si.title", "si.attributes", "si.sex", "si.age"])
+                        fields.extend(
+                            f"cl.{column}" for column in samples.CELL_LINE_FIELDS
+                        )
+                    if group_field == "cancer_type":
+                        fields.append("s.cancer_type")
+                    haystack = f"lower(concat_ws(' ', {', '.join(fields)}))"
+                    checks = []
+                    for phrase, word in terms:
+                        # Avoid accidentally selecting "female" records for "male".
+                        if phrase or word.lower() in ("male", "female"):
+                            literal = re.escape((phrase or word).lower())
+                            checks.append(f"regexp_matches({haystack}, ?)")
+                            text_args.append(
+                                r"(^|[^[:alnum:]])" + literal + r"($|[^[:alnum:]])"
+                            )
+                        else:
+                            checks.append(f"contains({haystack}, lower(?))")
+                            text_args.append(word)
+                    text_cond = " WHERE " + " AND ".join(checks)
+                base = f"WITH base AS (SELECT * FROM {relation} WHERE {where} AND junction_count>0) "
+                matched = f"FROM base s {' '.join(joins)}{text_cond}"
                 sql = (
-                    f"WITH base AS (SELECT * FROM samples WHERE {where}) "
-                    f"SELECT {','.join(cols)}, count(*) OVER() AS total "
-                    f"FROM base s {' '.join(joins)}"
-                    f"{text_cond} "
-                    "ORDER BY s.junction_count DESC, s.rail_id LIMIT ? OFFSET ?"
+                    f"{base}SELECT {','.join(cols)}, count(*) OVER() AS total {matched} "
+                    f"ORDER BY {sort_key} {direction} NULLS LAST, s.rail_id LIMIT ? OFFSET ?"
                 )
+                query_args = [*args, *join_args, *text_args]
                 rows = locus.rows(
                     c,
                     sql,
-                    [*args, *join_args, *text_args, size, (page - 1) * size],
+                    [*query_args, size, (page - 1) * size],
                 )
-            total = rows[0]["total"] if rows else 0
+                if rows:
+                    total = rows[0]["total"]
+                elif page > 1:
+                    total = c.execute(
+                        f"{base}SELECT count(*) {matched}", query_args
+                    ).fetchone()[0]
+                else:
+                    total = 0
             for r in rows:
                 r.pop("total", None)
                 found = r.pop("cl_found")
@@ -266,6 +299,7 @@ class JunctionAtlas:
                 cohort=q.cohort,
                 dataset=dataset,
                 field=field,
+                group_field=group_field,
                 value=value,
                 total=total,
                 page=page,
@@ -309,9 +343,9 @@ class JunctionAtlas:
             )
         cohorts = []
         tracks = []
-        for i, item in enumerate([q, q.second()] if q.compare else [q]):
+        for i, item in enumerate(source.comparison_items(self.config, q)):
             cohorts.append(source.load(c, self.config, item, loc, i))
-            tracks.append(source.aggregate(c, i))
+            tracks.append(source.aggregate(c, i, cohorts[i]))
         records = {}
         for data in tracks:
             for key, r in data.items():
@@ -341,8 +375,6 @@ class JunctionAtlas:
                 )
                 row["tracks"].append(a)
         locus.annotate(c, loc, list(records.values()))
-        for item in cohorts:
-            item["unit"] = "indexed record" if item["dataset"] == "gtexv2" else "run"
         return dict(
             location=loc,
             cohorts=cohorts,
@@ -397,14 +429,13 @@ class JunctionAtlas:
             return result
 
     def _top_studies(self, c, result):
-        """Attach the best supported study (tissue for GTEx) of the primary cohort to each row."""
+        """Attach the best-supported group of the primary cohort to each row."""
         page = result["rows"]
         ids = [r["tracks"][0]["id"] for r in page if r["tracks"][0]["runs"]]
         top = {}
         if ids:
-            gt = result["cohorts"][0]["dataset"] == "gtexv2"
-            field = "tissue" if gt else "study"
-            title = "NULL::VARCHAR" if gt else "st.title"
+            cohort = result["cohorts"][0]
+            field = cohort["group_field"]
             for r in locus.rows(
                 c,
                 f"""WITH per AS (
@@ -414,12 +445,12 @@ class JunctionAtlas:
                   SELECT {field} AS label,count(*) AS eligible FROM s0
                   WHERE junction_count>0 GROUP BY 1)
                 SELECT id,label,title,runs,eligible FROM (
-                  SELECT p.id,p.label,{title} AS title,p.runs,d.eligible,
+                  SELECT p.id,p.label,st.title,p.runs,d.eligible,
                     row_number() OVER (PARTITION BY p.id
                       ORDER BY p.runs DESC,p.runs/d.eligible DESC,p.label) AS rn
                   FROM per p JOIN denom d USING(label)
-                  LEFT JOIN studies st ON st.dataset=? AND st.study=p.label) WHERE rn=1""",
-                [ids, result["cohorts"][0]["dataset"]],
+                  LEFT JOIN studies st ON ? AND st.dataset=? AND st.study=p.label) WHERE rn=1""",
+                [ids, field == "study", cohort["dataset"]],
             ):
                 top[r["id"]] = {k: r[k] for k in ("label", "title", "runs", "eligible")}
         for row in page:
@@ -477,8 +508,8 @@ class JunctionAtlas:
     def _run_usage(self, c, q, row, track):
         """Create u{track} for the run table; False when the strand is unknown."""
         gene = self._usage_gene(c, row, self._matching(c, row))
-        items = [q, q.second()] if q.compare else [q]
-        return source.usage(c, self.config, items[track], row, gene, track) is not None
+        item = q.second() if track else q
+        return source.usage(c, self.config, item, row, gene, track) is not None
 
     def detail(self, q, compare_page=1):
         if q.mode != "exact":
@@ -526,7 +557,7 @@ class JunctionAtlas:
 
         models, warnings, used = iso.parse(iso.decode(text), fmt, limit)
         q = self._resolve(q)
-        items = [q, q.second()] if q.compare else [q]
+        items = source.comparison_items(self.config, q)
         with self._connection() as (c, info):
             result = iso.analyse(self, c, q, items, models, warnings, tolerance)
         result.update(
@@ -569,8 +600,9 @@ class JunctionAtlas:
         ``flat`` keeps only scalar columns for delimited export.
         """
         name, desc = parse_sort(sort, RUN_SORTS)
-        dataset = result["cohorts"][i]["dataset"]
-        field = "tissue" if dataset == "gtexv2" else "study"
+        cohort = result["cohorts"][i]
+        dataset = cohort["dataset"]
+        field = cohort["group_field"]
         columns = [
             "h.id AS snaptron_id",
             "h.rail_id",
@@ -579,6 +611,7 @@ class JunctionAtlas:
             "h.study",
             "h.tissue",
             "h.cell_line",
+            "h.cancer_type",
             "h.donor",
             "h.reads",
         ]
@@ -705,7 +738,7 @@ class JunctionAtlas:
                 cohort = result["cohorts"][track]
                 eligible = cohort["eligible"]
                 if group is not None:
-                    field = "tissue" if cohort["dataset"] == "gtexv2" else "study"
+                    field = cohort["group_field"]
                     eligible = c.execute(
                         f"SELECT count(*) FROM s{track} WHERE junction_count>0 AND {field} IS NOT DISTINCT FROM ?",
                         [group or None],
@@ -752,6 +785,7 @@ class JunctionAtlas:
                     "samples",
                     "donors",
                     "studies",
+                    "group_count",
                     "repeated",
                     "median",
                     "fraction",

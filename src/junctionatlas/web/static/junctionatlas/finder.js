@@ -1,7 +1,7 @@
-// The host supplies project links. The filter itself always uses local study IDs.
+// Keep hand-picked groups intact when changing filters on the other track.
 import {debounce, el, fmt, renderFailure, renderPager, safeUrl} from './dom.js';
 
-export function sampleFinder({$, names, field, request, submit, onFilterCount}) {
+export function sampleFinder({$, names, field, request, submit, onFilterCount, browseUrl}) {
   const target = $('target');
   const kind = $('kind');
   const search = $('keywords');
@@ -9,8 +9,8 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
   const info = $('finder-info');
   const applyBtn = $('apply');
   const clearBtn = $('clear');
-  const labels = {study: 'SRA studies', cell_line: 'CCLE cell lines', tissue: 'GTEx tissues'};
-  const fields = ['study', 'cell_line', 'tissue'];
+  const labels = {study: 'SRA studies', cancer_type: 'CCLE cancer types', cell_line: 'CCLE cell lines', tissue: 'GTEx tissues'};
+  const fields = Object.keys(labels);
   const selected = {};
   const suffix = () => (target.value === 'compare' ? '2' : '');
   const cohort = () => field(target.value)?.value || '';
@@ -103,7 +103,7 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
       }
     }
 
-    const appliedCount = totalApplied();
+    const appliedCount = totalApplied() + Number(!!field('rail_ids')) + Number(!!field('rail_ids2'));
     const stagedCount = totalStaged();
     const pending = hasPendingChanges();
 
@@ -125,6 +125,7 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
   }
 
   function restore(values = {}) {
+    version++;
     $('fields').replaceChildren();
     for (const key of Object.keys(selected)) delete selected[key];
     target.replaceChildren();
@@ -132,8 +133,20 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
       const group = field(track).value;
       if (!group) continue;
       const second = track === 'compare';
-      target.add(new Option(`${second ? 'Comparison' : 'Primary'} · ${names[group]}`, track));
+      const ending = second ? '2' : '';
+      const locked = values['rail_ids' + ending];
+      if (locked) {
+        if (!second && values.origin === 'b') {
+          $('fields').append(el('input', {type: 'hidden', name: 'origin', form: 'ja-form', value: 'b'}));
+        }
+        for (const name of ['rail_ids' + ending, second ? 'name_b' : 'name_a']) {
+          $('fields').append(el('input', {type: 'hidden', name, form: 'ja-form', value: values[name] || ''}));
+        }
+      } else {
+        target.add(new Option(`${second ? 'Comparison' : 'Primary'} · ${names[group]}`, track));
+      }
       for (const key of fields) {
+        if (key === 'cancer_type' && group !== 'ccle') continue;
         if (key === 'cell_line' && field('assembly').value !== 'GRCh38') continue;
         if ((key === 'tissue') !== (group === 'gtex')) continue;
         const input = el('input', {
@@ -142,7 +155,7 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
           form: 'ja-form',
           value: values[key + (second ? '2' : '')] || '',
         });
-        selected[input.name] = new Set(input.value.split('|').filter(Boolean));
+        if (!locked) selected[input.name] = new Set(input.value.split('|').filter(Boolean));
         $('fields').append(input);
       }
     }
@@ -177,6 +190,12 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
       ),
     );
     card.append(header);
+    if (row.n) {
+      card.append(el('a', {
+        className: 'ja-pill-link',
+        href: browseUrl(cohort(), kind.value, row.label),
+      }, 'Browse runs'));
+    }
 
     if (row.other) {
       card.append(
@@ -235,6 +254,7 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
   }
 
   async function results(page = 1) {
+    if (!target.value) return;
     const stamp = ++version;
     list.replaceChildren();
     $('option-pages').replaceChildren();
@@ -271,7 +291,7 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
         search.scrollIntoView({block: 'center'});
       });
     } catch (error) {
-      renderFailure(info, error);
+      if (stamp === version && error.name !== 'AbortError') renderFailure(info, error);
     }
   }
 
@@ -282,20 +302,29 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount}) 
         ? 'e.g. SRP156452, PRJNA484735, immune stimulation'
         : 'e.g. cortex, development or an SRA study ID',
       tissue: 'e.g. brain, artery, whole blood',
+      cancer_type: 'e.g. lung, adenocarcinoma, melanoma',
       cell_line: 'e.g. A549, lung, breast',
     }[kind.value] || '';
     results();
   }
 
   function start(lookup = null) {
-    if (lookup) target.value = lookup.track ? 'compare' : 'cohort';
+    const track = lookup?.track ? 'compare' : 'cohort';
+    if (lookup && [...target.options].some(o => o.value === track)) target.value = track;
     kind.replaceChildren();
-    const order = cohort() === 'ccle' && !lookup
-      ? ['cell_line', 'study', 'tissue']
-      : fields;
+    const locked = !target.options.length;
+    target.closest('.ja-finder-controls').hidden = locked;
+    if (locked) {
+      list.replaceChildren();
+      $('option-pages').replaceChildren();
+      info.textContent = 'Use Edit run groups above to change the selected records, or clear all filters to search the full cohorts.';
+      return;
+    }
+    const order = cohort() === 'ccle' ? ['cancer_type', 'cell_line'] : fields;
     for (const key of order) {
       if (selected[key + suffix()]) kind.add(new Option(labels[key], key));
     }
+    if (lookup?.field && selected[lookup.field + suffix()]) kind.value = lookup.field;
     setKind(lookup?.text || '');
   }
 

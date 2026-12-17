@@ -1,5 +1,5 @@
 // Isoform check: compare user transcript models with the reference and the junction compilations.
-import {el, fmt, pct, refBadge, motifBadge, detectionCell, sortableHead, sortLocal, renderFailure, copyText, srcLink, downloadTsv, downloadSvg} from './dom.js';
+import {cohortFilters, labelCohorts, el, fmt, pct, refBadge, motifBadge, detectionCell, sortableHead, sortLocal, renderFailure, copyText, srcLink, downloadTsv, downloadSvg} from './dom.js';
 import {niceTicks} from './tracks.js';
 
 const $ = id => document.getElementById('ja-' + id);
@@ -8,6 +8,30 @@ const field = name => form.elements.namedItem(name);
 const root = document.getElementById('ja').dataset.root;
 const NS = 'http://www.w3.org/2000/svg';
 const SHARE_LIMIT = 1800;
+let filters = cohortFilters(Object.fromEntries(new URLSearchParams(location.search)));
+
+function showScope() {
+  const notice = $('iso-scope');
+  notice.hidden = !Object.keys(filters).length;
+  if (notice.hidden) return;
+  const describe = suffix => {
+    const ids = filters['rail_ids' + suffix];
+    const scope = ['study', 'cell_line', 'tissue', 'cancer_type'].map(k => filters[k + suffix]).filter(Boolean);
+    if (ids) scope.push(ids.split(',').length + ' selected');
+    return scope.length ? (suffix ? 'Comparison · ' : 'Primary · ') + scope.join(' · ') : '';
+  };
+  notice.replaceChildren(el('span', null, [describe(''), describe('2')].filter(Boolean).join(' / ')), ' ',
+    el('button', {type: 'button', className: 'ja-link', onClick: clearScope}, 'Clear filters'));
+}
+
+function clearScope() {
+  if (!Object.keys(filters).length) return;
+  filters = {};
+  if (field('compare').value === field('cohort').value) field('compare').value = '';
+  showScope();
+}
+
+for (const key of ['assembly', 'cohort', 'compare']) field(key).addEventListener('change', clearScope);
 
 const names = {bulk: 'SRA bulk', smartseq: 'SRA Smart-seq', ccle: 'CCLE within SRA', gtex: 'GTEx'};
 const cohortsFor = assembly => (assembly === 'GRCh38' ? ['bulk', 'smartseq', 'ccle', 'gtex'] : ['bulk', 'smartseq']);
@@ -83,7 +107,7 @@ function fillCohorts(cohort, compare) {
   const second = field('compare');
   second.replaceChildren(el('option', {value: ''}, 'No comparison'), ...list.map(c => el('option', {value: c}, names[c])));
   second.value = compare != null && (compare === '' || list.includes(compare)) ? compare : defaultCompare(assembly);
-  if (second.value === primary.value) second.value = '';
+  if (second.value === primary.value && !Object.keys(filters).length) second.value = '';
 }
 
 field('assembly').addEventListener('change', () => fillCohorts(field('cohort').value, field('compare').value));
@@ -102,6 +126,7 @@ function applyExample(ex) {
   field('text').value = ex.text;
   field('format').value = ex.format;
   if (field('assembly').value !== 'GRCh38' && [...field('assembly').options].some(o => o.value === 'GRCh38')) {
+    clearScope();
     field('assembly').value = 'GRCh38';
     fillCohorts(field('cohort').value, field('compare').value);
   }
@@ -188,7 +213,7 @@ $('iso-clear').addEventListener('click', () => {
 const OPTION_KEYS = ['assembly', 'format', 'cohort', 'compare', 'min_reads', 'tolerance'];
 
 function shareState() {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams(filters);
   const text = field('text').value.trim();
   if (!$('iso-file').files.length && text && text.length <= SHARE_LIMIT) params.set('tx', text);
   for (const k of OPTION_KEYS) params.set(k, field(k).value);
@@ -208,6 +233,8 @@ form.addEventListener('submit', async event => {
     }
   }
   const data = new FormData(form);
+  const scope = {...filters};
+  for (const [key, value] of Object.entries(scope)) data.set(key, value);
   if (file) data.delete('text');
   else data.delete('file');
   $('iso-message').replaceChildren(el('div', {className: 'ja-alert ja-alert-loading'}, 'Comparing with the reference and counting supporting runs…'));
@@ -224,6 +251,11 @@ form.addEventListener('submit', async event => {
     }
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Analysis failed.');
+    labelCohorts(json, scope, names);
+    json.cohorts.forEach((c, i) => {
+      c.exportKey = json.cohorts.length === 2 && json.cohorts[0].cohort === json.cohorts[1].cohort
+        ? c.cohort + (i ? '_B' : '_A') : c.cohort;
+    });
     result = json;
     const pick = pendingSelection != null ? pendingSelection : 0;
     selected = Number.isInteger(pick) && pick >= 0 && pick < json.transcripts.length ? pick : 0;
@@ -248,7 +280,7 @@ form.addEventListener('submit', async event => {
 
 // ---------------------------------------------------------------- helpers
 
-const primaryName = () => names[result.cohorts[0].cohort];
+const primaryName = () => result.cohorts[0].displayName;
 const cohortUnit = c => (c.dataset === 'gtexv2' ? 'records' : 'runs');
 
 function browserLink(params) {
@@ -258,6 +290,7 @@ function browserLink(params) {
     cohort: q.cohort,
     compare: q.compare || '',
     min_reads: q.min_reads,
+    ...(params.cohort ? {} : cohortFilters(q)),
     ...params,
   })}`;
 }
@@ -378,7 +411,7 @@ function select(i, scroll = true) {
 
 function exportTsv() {
   const cols = ['model', 'chrom', 'start', 'end', 'strand', 'class', 'gene', 'closest_transcript', 'shared_introns', 'introns', 'novel_introns', 'new_sites', 'differences'];
-  for (const c of result.cohorts) cols.push(`${c.cohort}_novel_runs`, `${c.cohort}_full_chain_runs`, `${c.cohort}_eligible`);
+  for (const c of result.cohorts) cols.push(`${c.exportKey}_novel_runs`, `${c.exportKey}_full_chain_runs`, `${c.exportKey}_eligible`);
   const rows = result.transcripts.map(t => {
     const row = [t.name, t.chrom, t.lo, t.hi, t.strand, t.cls, t.gene?.symbol || '', t.closest?.transcript_id || '', t.closest?.shared ?? '', t.introns.length, t.novel_introns, t.new_sites, t.events.map(e => e.text).join('; ')];
     t.support.forEach((s, i) => row.push(s.novel_runs ?? '', s.all_runs, result.cohorts[i].eligible));
@@ -389,7 +422,7 @@ function exportTsv() {
 
 function exportIntronsTsv(t) {
   const cols = ['model', 'intron_number', 'key', 'chrom', 'start', 'end', 'strand', 'length', 'reference', 'donor_known', 'acceptor_known', 'left_motif', 'right_motif', 'snaptron_annotated'];
-  for (const c of result.cohorts) cols.push(`${c.cohort}_runs`, `${c.cohort}_eligible`, `${c.cohort}_groups`, `${c.cohort}_reads`, `${c.cohort}_source_runs`);
+  for (const c of result.cohorts) cols.push(`${c.exportKey}_runs`, `${c.exportKey}_eligible`, `${c.exportKey}_groups`, `${c.exportKey}_reads`, `${c.exportKey}_source_runs`);
   const sorted = [...t.introns].sort((a, b) => a.number - b.number);
   const rows = sorted.map(r => {
     const row = [t.name, r.number, r.key, r.chrom, r.lo, r.hi, r.strand, r.length, r.reference, r.donor_known ?? '', r.acceptor_known ?? '', r.left_motif || '', r.right_motif || '', r.snaptron_annotated ?? ''];
@@ -421,7 +454,7 @@ function renderDetail() {
     if (s0.novel_runs != null) {
       tiles.push(tile(fmt(s0.novel_runs), `${cohortUnit(c0)} with every novel junction`, `${pct(s0.novel_runs, c0.eligible)} of ${fmt(c0.eligible)} · ${primaryName()}`, 'accent'));
     }
-    tiles.push(tile(fmt(s0.all_runs), `${cohortUnit(c0)} with the full intron chain`, `${pct(s0.all_runs, c0.eligible)} · ${fmt(s0.group_count)} ${c0.field === 'tissue' ? 'tissues' : 'studies'}`));
+    tiles.push(tile(fmt(s0.all_runs), `${cohortUnit(c0)} with the full intron chain`, `${pct(s0.all_runs, c0.eligible)} · ${fmt(s0.group_count)} ${c0.field === 'tissue' ? 'tissues' : c0.field === 'cancer_type' ? 'cancer types' : 'studies'}`));
   }
   const hero = el(
     'section',
@@ -478,7 +511,7 @@ function intronTable(t) {
     {label: 'Reference', sort: 'ref', first: 'asc', align: 'left'},
     {label: 'Motif'},
     {label: 'Snaptron'},
-    ...cohorts.flatMap((c, i) => [{label: `${names[c.cohort]} ${cohortUnit(c)}`, sort: `runs${i}`}, {label: c.field === 'tissue' ? 'Tissues' : 'Studies'}]),
+    ...cohorts.flatMap((c, i) => [{label: `${c.displayName} ${cohortUnit(c)}`, sort: `runs${i}`}, {label: c.field === 'tissue' ? 'Tissues' : 'Studies'}]),
     {label: 'All runs, any depth', title: 'Runs with ≥1 read in the whole source compilation (Snaptron samples_count)'},
   ];
   const head = sortableHead(cols, intronSort, next => {
@@ -527,10 +560,10 @@ function supportCard(t, s, i) {
   const c = result.cohorts[i];
   const unit = cohortUnit(c);
   const k = t.introns.length;
-  const label = c.field === 'tissue' ? 'Tissue' : 'Study';
+  const label = c.field === 'tissue' ? 'Tissue' : c.field === 'cancer_type' ? 'Cancer type' : 'Study';
   const card = el('section', {className: 'ja-card-surface ja-iso-support'});
   if (!k || t.strand === '.') {
-    card.append(el('h3', null, `${names[c.cohort]}`), el('p', {className: 'ja-muted'}, 'No junctions to look up for this model.'));
+    card.append(el('h3', null, `${c.displayName}`), el('p', {className: 'ja-muted'}, 'No junctions to look up for this model.'));
     return card;
   }
   const max = Math.max(1, ...s.histogram.slice(1));
@@ -557,14 +590,14 @@ function supportCard(t, s, i) {
   const sorted = sortLocal(filteredGroups, groupSort[i] || '', getters);
   const limit = showAll.groups[i] ? sorted.length : 15;
   const groupAtlasHref = g => {
-    const filterParam = c.field === 'tissue' ? {tissue: g.label} : {study: g.label};
     return browserLink({
       cohort: c.cohort,
       compare: '',
       q: `${t.chrom}:${t.lo}-${t.hi} (${t.strand})`,
       mode: 'contained',
       tab: 'overview',
-      ...filterParam,
+      [c.field]: g.label,
+      ...(c.filters.rail_ids ? {rail_ids: c.filters.rail_ids.join(','), name_a: result.query[i ? 'name_b' : 'name_a'] || ''} : {}),
     });
   };
   const head = sortableHead([
@@ -580,7 +613,7 @@ function supportCard(t, s, i) {
   const body = el('tbody', null, ...sorted.slice(0, limit).map(g => el(
     'tr',
     null,
-    el('td', {className: 'ja-left ja-iso-group-cell'}, c.field === 'tissue' ? el('strong', null, g.label) : srcLink(g.label), g.title ? el('small', {title: g.title}, g.title) : null),
+    el('td', {className: 'ja-left ja-iso-group-cell'}, c.field === 'study' ? srcLink(g.label) : el('strong', null, g.label), g.title ? el('small', {title: g.title}, g.title) : null),
     el('td', null, fmt(g.eligible)),
     ...(hasNovel ? [el('td', null, detectionCell(g.novel_runs, g.eligible))] : []),
     el('td', null, detectionCell(g.full_runs, g.eligible)),
@@ -609,7 +642,7 @@ function supportCard(t, s, i) {
   card.append(
     el('div', {className: 'ja-bar'},
       el('div', null,
-        el('h3', null, `Where it is found · ${names[c.cohort]}`, i ? el('span', {className: 'ja-badge ja-badge-subtle'}, 'Comparison') : null),
+        el('h3', null, `Where it is found · ${c.displayName}`, i ? el('span', {className: 'ja-badge ja-badge-subtle'}, 'Comparison') : null),
         el('p', {className: 'ja-muted'}, `${fmt(c.eligible)} eligible ${unit}${Object.keys(c.filters || {}).length ? ' (filtered)' : ''}. A ${unit.replace(/s$/, '')} counts when it has ≥ ${result.query.min_reads} reads on a junction.`),
       ),
       searchBox,
@@ -850,6 +883,7 @@ function drawFigure(card, t) {
   const p = new URLSearchParams(location.search);
   const assembly = p.get('assembly');
   if (assembly && [...field('assembly').options].some(o => o.value === assembly)) field('assembly').value = assembly;
+  showScope();
   fillCohorts(p.get('cohort'), p.has('compare') ? p.get('compare') : null);
   for (const k of ['format', 'min_reads', 'tolerance']) if (p.get(k)) field(k).value = p.get(k);
   if (p.get('tx')) {

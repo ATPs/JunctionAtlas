@@ -50,6 +50,14 @@ def novel_filter(row, q):
     return True
 
 
+def detection_delta(row):
+    """Primary minus comparison detection fraction, undefined for empty groups."""
+    tracks = row["tracks"]
+    if len(tracks) < 2 or any(t["fraction"] is None for t in tracks):
+        return None
+    return round(tracks[0]["fraction"] - tracks[1]["fraction"], 12)
+
+
 def sort_rows(rows, spec):
     """Order the complete list. Missing values trail in either direction.
 
@@ -80,6 +88,8 @@ def sort_rows(rows, spec):
         "site_class": ordinal("site_class", SITE_CLASS_ORDER),
         "runs": track(0, "runs"),
         "runs2": track(1, "runs"),
+        "delta": detection_delta,
+        "group_count": track(0, "group_count"),
         "reads": track(0, "reads"),
         "median": track(0, "median"),
         "samples": track(0, "samples"),
@@ -137,6 +147,29 @@ def rank(records, q):
             ordered.sort(key=recurrence)
         elif q.novel_order == "position":
             ordered.sort(key=lambda r: (r["lo"], r["hi"], r["strand"]))
+    elif q.rank == "either":
+        # Both sides can contribute unique junctions. Keep shared events too,
+        # breaking equal differences by support, independently of track order.
+        def difference(row):
+            delta = detection_delta(row)
+            return (
+                -abs(delta) if delta is not None else 1,
+                -sum(t["runs"] for t in row["tracks"]),
+                row["lo"],
+                row["hi"],
+                row["strand"],
+            )
+
+        ordered = sorted(
+            (r for r in records if any(t["runs"] >= q.min_runs for t in r["tracks"])),
+            key=difference,
+        )
+        if q.compare and q.mode != "exact":
+            counts["primary_only"] = sum(
+                r["tracks"][1]["runs"] < q.min_runs for r in ordered
+            )
+            counts["comparison_only"] = len(ordered) - len(popular)
+            counts["shared"] = len(popular) - counts["primary_only"]
     elif q.rank == "all":
         ordered = sorted(records, key=prevalence)
     elif q.rank == "balanced":

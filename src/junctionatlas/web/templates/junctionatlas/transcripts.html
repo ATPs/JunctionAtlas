@@ -20,10 +20,9 @@
       </div>
 
       <div class="ja-bar ja-zoom-bar">
-        <p class="ja-muted">Drag across preview to zoom · <strong id="ja-region-label" class="ja-mono">Full gene</strong></p>
-        <div class="ja-action-group">
-          <button type="button" id="ja-undo-region" class="ja-btn-ghost" disabled>Undo zoom</button>
-          <button type="button" id="ja-fit-gene" class="ja-btn-ghost" disabled>Fit gene</button>
+        <p id="ja-region-label" class="ja-window-pill ja-mono" role="status">Full gene</p>
+        <div class="ja-action-group" id="ja-transcript-viewport">
+          <button type="button" id="ja-undo-region" class="ja-btn-ghost" disabled>Undo view</button>
         </div>
       </div>
 
@@ -106,6 +105,7 @@
       </div>
       <div class="ja-palette">
         <label>Exons<input type="color" name="exon_color" value="#365874"></label>
+        <label>CDS<input type="color" name="cds_color" value="#143f56"></label>
         <label>Differences<input type="color" name="highlight_color" value="#bd4d26"></label>
         <label>Introns<input type="color" name="intron_color" value="#77828e"></label>
       </div>

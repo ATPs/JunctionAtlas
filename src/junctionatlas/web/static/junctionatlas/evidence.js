@@ -23,13 +23,7 @@ function carries(tx, row) {
  * Draws the junction against reference transcripts of one gene.
  * mode 'local' frames the intron and its flanking exons; 'gene' shows the whole gene.
  */
-export function junctionFigure(container, row, model, options = {}) {
-  const mode = options.mode || 'local';
-  const showAll = Boolean(options.showAll);
-  const known = row.reference === 'pair';
-  const arcColor = known ? '#2c5368' : '#bd4a20';
-  const txs = (model?.transcripts || []).map(t => ({...t, match: carries(t, row)}));
-
+export function junctionBounds(row, model, mode) {
   let lo;
   let hi;
   if (mode === 'gene' && model) {
@@ -41,7 +35,7 @@ export function junctionFigure(container, row, model, options = {}) {
     hi = row.hi + Math.max(120, span * 0.6);
     // Pull in the exons that share either boundary so the flanking structure is visible.
     const limit = Math.max(4000, span * 4);
-    for (const t of txs) {
+    for (const t of model?.transcripts || []) {
       for (const [a, b] of t.exons) {
         if (b === row.lo - 1 && a > row.lo - limit) lo = Math.min(lo, a - 40);
         if (a === row.hi + 1 && b < row.hi + limit) hi = Math.max(hi, b + 40);
@@ -49,8 +43,19 @@ export function junctionFigure(container, row, model, options = {}) {
     }
   }
   const pad = (hi - lo) * 0.02;
-  lo = Math.max(1, Math.floor(lo - pad));
-  hi = Math.ceil(hi + pad);
+  return {lo: Math.max(1, Math.floor(lo - pad)), hi: Math.ceil(hi + pad)};
+}
+
+export const EVIDENCE_COLORS = {
+  exon: '#638596', cds: '#143f56', boundary: '#0b7268', pair: '#2c5368', outside: '#bd4a20',
+};
+
+export function junctionFigure(container, row, model, options = {}) {
+  const {showAll, showCDS, weight, palette} = options;
+  const known = row.reference === 'pair';
+  const arcColor = known ? palette.pair : palette.outside;
+  const txs = (model?.transcripts || []).map(t => ({...t, match: carries(t, row)}));
+  const {lo, hi} = options.view;
 
   const inView = txs.filter(t => {
     const a = Math.min(...t.exons.map(e => e[0]));
@@ -79,6 +84,10 @@ export function junctionFigure(container, row, model, options = {}) {
     role: 'img',
     'aria-label': `Junction ${row.key} relative to reference transcripts`,
   });
+  const clipId = 'ja-evidence-coordinate-clip';
+  const clip = svgNode('clipPath', {id: clipId}, svgNode('defs', {}, svg));
+  svgNode('rect', {x: labelW, y: 0, width: plotW, height: H}, clip);
+  const plot = svgNode('g', {'clip-path': `url(#${clipId})`}, svg);
 
   // Axis
   svgNode('text', {x: 8, y: axisY - 6, class: 'ja-svg-kicker'}, svg, `${row.chrom} · bp`);
@@ -94,9 +103,9 @@ export function junctionFigure(container, row, model, options = {}) {
   const a = x(row.lo);
   const b = x(row.hi + 1);
   for (const z of [a, b]) {
-    svgNode('path', {d: `M${z} ${axisY + 4}V${H - 6}`, stroke: arcColor, 'stroke-dasharray': '3 3', opacity: 0.55}, svg);
+    svgNode('path', {d: `M${z} ${axisY + 4}V${H - 6}`, stroke: arcColor, 'stroke-dasharray': '3 3', opacity: 0.55}, plot);
   }
-  svgNode('rect', {x: a, y: axisY + 4, width: Math.max(1, b - a), height: H - axisY - 10, fill: arcColor, opacity: 0.05}, svg);
+  svgNode('rect', {x: a, y: axisY + 4, width: Math.max(1, b - a), height: H - axisY - 10, fill: arcColor, opacity: 0.05}, plot);
 
   // The junction arc.
   const h = Math.min(64, 18 + Math.sqrt(Math.max(1, b - a)) * 2.2);
@@ -106,10 +115,10 @@ export function junctionFigure(container, row, model, options = {}) {
     d: `M${a} ${arcBase}Q${(a + b) / 2} ${arcBase - 2 * h} ${b} ${arcBase}`,
     fill: 'none',
     stroke: arcColor,
-    'stroke-width': 3.2,
+    'stroke-width': 3.2 * weight,
     'stroke-dasharray': known ? 'none' : '6 4',
     'stroke-linecap': 'round',
-  }, svg);
+  }, plot);
   const donorAt = row.strand === '-' ? 'hi' : 'lo';
   const ends = [
     [a, row.lo, donorAt === 'lo' ? 'donor' : 'acceptor', row.strand === '-' ? row.acceptor_known : row.donor_known, 'left'],
@@ -119,6 +128,7 @@ export function junctionFigure(container, row, model, options = {}) {
   const plotLeft = labelW;
   const plotRight = labelW + plotW;
   for (const [z, coord, role, isKnown, side] of ends) {
+    if (z < plotLeft || z > plotRight) continue;
     svgNode('circle', {cx: z, cy: arcBase, r: 4, fill: isKnown === false ? '#bd4a20' : '#0b7268'}, svg);
     const text = `${role} ${fmt(coord)}${isKnown == null ? '' : isKnown ? ' · known' : ' · new'}`;
     const estW = Math.min(200, text.length * 6.4);
@@ -149,23 +159,26 @@ export function junctionFigure(container, row, model, options = {}) {
     const e = clamp(x(ex.at(-1)[1] + 1));
     if (e > s) svgNode('path', {d: `M${s} ${y}H${e}`, stroke: '#9eb0b7', 'stroke-width': 1.2}, g);
     if (t.match) {
-      svgNode('path', {d: `M${a} ${y}H${b}`, stroke: arcColor, 'stroke-width': 2.6}, g);
+      svgNode('path', {d: `M${a} ${y}H${b}`, stroke: arcColor, 'stroke-width': 2.6 * weight, 'clip-path': `url(#${clipId})`}, g);
     }
-    const cds = t.cds || [];
+    const cds = showCDS ? t.cds || [] : [];
     for (const [p, q] of ex) {
       if (q < lo || p > hi) continue;
       const touches = q === row.lo - 1 || p === row.hi + 1;
-      const fill = touches ? '#0b7268' : '#638596';
+      const fill = touches ? palette.boundary : palette.exon;
       const left = clamp(x(p));
       const rightEdge = clamp(x(q + 1));
       svgNode('rect', {x: left, y: y - 4, width: Math.max(1.5, rightEdge - left), height: 8, rx: 1, fill}, g);
       for (const [c1, c2] of cds) {
         const u = Math.max(p, c1);
         const v = Math.min(q, c2);
-        if (u > v) continue;
+        if (u > v || v < lo || u > hi) continue;
         const l2 = clamp(x(u));
         const r2 = clamp(x(v + 1));
-        svgNode('rect', {x: l2, y: y - 7, width: Math.max(1.5, r2 - l2), height: 14, rx: 1, fill: touches ? '#075951' : '#143f56'}, g);
+        svgNode('rect', {
+          x: l2, y: y - 7, width: Math.max(1.5, r2 - l2), height: 14, rx: 1,
+          fill: palette.cds, stroke: touches ? palette.boundary : 'none', 'data-feature': 'CDS',
+        }, g);
       }
     }
   });
@@ -174,7 +187,10 @@ export function junctionFigure(container, row, model, options = {}) {
       model ? 'No reference transcript overlaps this window.' : 'No reference gene model for this junction.');
   }
   container.replaceChildren(svg);
-  return {total: inView.length, shown: rows.length, matching: inView.filter(t => t.match).length};
+  return {
+    svg, total: inView.length, shown: rows.length, matching: inView.filter(t => t.match).length,
+    mapping: {left: labelW / W, right: (W - right) / W, start: lo, end: hi, breakpoints: [[0, lo], [1, hi]]},
+  };
 }
 
 // Usage tiles shown in each cohort card.
@@ -320,7 +336,7 @@ export function runsTable(d, {sort, onSort, gtex, filterTerm = ''}) {
     ? d.rows.filter(x => {
         const info = x.cell_line_info || {};
         return [
-          x.run, x.sample_id, x.donor, x.study, x.tissue, x.cell_line,
+          x.run, x.sample_id, x.donor, x.study, x.tissue, x.cell_line, x.cancer_type,
           x.title, x.attributes, x.sex, x.age,
           info.disease, info.site, info.stage, info.sex, info.age,
         ].filter(Boolean).join(' ').toLowerCase().includes(term);
@@ -336,10 +352,11 @@ export function runsTable(d, {sort, onSort, gtex, filterTerm = ''}) {
     x => x.donor_total != null || x.acceptor_total != null || x.gene_total != null
       || x.donor_psi != null || x.acceptor_psi != null || x.gene_share != null,
   );
+  const cancer = d.rows.some(x => x.cancer_type);
   const columns = [
     {label: gtex ? 'Record' : 'Run', sort: 'run', first: 'asc'},
     {label: 'Sample', sort: 'title', first: 'asc', align: 'left'},
-    {label: gtex ? 'Tissue' : 'Study', sort: gtex ? 'tissue' : 'study', first: 'asc', align: 'left'},
+    {label: gtex ? 'Tissue' : cancer ? 'Cancer type · study' : 'Study', sort: gtex ? 'tissue' : cancer ? 'cancer_type' : 'study', first: 'asc', align: 'left'},
     {label: 'Sex · age'},
     {label: 'Reads', sort: 'reads'},
     ...(hasUsage
@@ -365,7 +382,11 @@ export function runsTable(d, {sort, onSort, gtex, filterTerm = ''}) {
           el('small', {className: 'ja-muted ja-mono'}, [x.sample_id !== x.run ? x.sample_id : null, x.donor && x.donor !== x.sample_id ? x.donor : null, `rail ${x.rail_id}`].filter(Boolean).join(' · ')),
         ),
         sampleCell(x),
-        el('td', null, gtex ? (x.tissue || '—') : el('span', {className: 'ja-mono'}, x.study || '—'), !gtex && x.tissue ? el('small', {className: 'ja-muted'}, x.tissue) : null),
+        el('td', null,
+          x.cancer_type ? el('div', null, x.cancer_type) : null,
+          gtex ? (x.tissue || '—') : el('span', {className: 'ja-mono'}, x.study || '—'),
+          !gtex && x.tissue ? el('small', {className: 'ja-muted'}, x.tissue) : null,
+        ),
         el('td', {className: 'ja-muted'}, demographics(x)),
         el('td', null, el('strong', null, fmt(x.reads))),
         ...(hasUsage ? [usageCell(x.donor_psi, x.donor_total), usageCell(x.acceptor_psi, x.acceptor_total), usageCell(x.gene_share, x.gene_total)] : []),

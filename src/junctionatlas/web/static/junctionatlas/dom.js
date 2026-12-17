@@ -179,6 +179,14 @@ export function motifBadge(left, right, strand) {
   );
 }
 
+export function deltaLabel(tracks) {
+  if (tracks.length !== 2 || tracks.some(r => r.fraction == null)) return '—';
+  const pp = 100 * (tracks[0].fraction - tracks[1].fraction);
+  if (pp === 0) return '0 pp';
+  const magnitude = Math.abs(pp);
+  return `${pp > 0 ? '+' : '−'}${magnitude < 0.01 ? '<0.01' : Number(magnitude.toFixed(2))} pp`;
+}
+
 export function detectionCell(runs, eligible) {
   if (!eligible) return el('span', {className: 'ja-muted'}, '—');
   return el(
@@ -419,4 +427,53 @@ export function downloadSvg(svgElement, filename, cssText = '') {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 1500);
+}
+
+// Pass only sample filters when navigating between analyses.
+export function cohortFilters(query) {
+  const keys = ['study', 'cell_line', 'tissue', 'cancer_type', 'rail_ids'];
+  return Object.fromEntries([...keys, ...keys.map(k => k + '2'), 'name_a', 'name_b', 'origin']
+    .filter(k => query[k]).map(k => [k, query[k]]));
+}
+
+export function plotPalette(colors, labels, redraw, defaults = {...colors}) {
+  const inputs = Object.entries(labels).map(([name, label]) => {
+    const input = el('input', {type: 'color', value: colors[name]});
+    input.value = colors[name];
+    input.addEventListener('input', () => {
+      colors[name] = input.value;
+      redraw();
+    });
+    return {name, input, control: el('label', null, label, input)};
+  });
+  return el('details', {className: 'ja-plot-style'},
+    el('summary', null, 'Plot colors'),
+    el('div', {className: 'ja-palette'}, ...inputs.map(item => item.control),
+      el('button', {
+        type: 'button', className: 'ja-btn-ghost', onClick: () => {
+          for (const {name, input} of inputs) {
+            colors[name] = input.value = defaults[name];
+          }
+          redraw();
+        },
+      }, 'Reset colors'),
+    ),
+  );
+}
+
+export function labelCohorts(json, params, names) {
+  // Labels are presentation state. Keep them on links and out of cohort identity.
+  json.cohorts?.forEach((group, i) => {
+    const key = i ? 'name_b' : 'name_a';
+    const manual = params[i ? 'rail_ids2' : 'rail_ids'];
+    const custom = manual && params[key]?.trim().slice(0, 40);
+    if (custom && json.query) json.query[key] = custom;
+    const singleB = manual && !i && params.origin === 'b' && !params.rail_ids2;
+    if (singleB && json.query) json.query.origin = 'b';
+    const letter = i || singleB ? 'B' : 'A';
+    const distinguish = manual || (json.cohorts.length > 1 && json.cohorts[0].cohort === json.cohorts[1].cohort);
+    group.displayName = distinguish
+      ? custom === 'Group ' + letter ? custom : `${letter} · ${custom || names[group.cohort]}`
+      : names[group.cohort];
+  });
 }

@@ -12,8 +12,18 @@ export function niceTicks(lo, hi, target) {
   return ticks;
 }
 
-export function drawTracks(elContainer, data, selected, view, names, choose, caption, options = {}) {
+export const TRACK_COLORS = {
+  exon: '#638596', cds: '#143f56', pair: '#2c5368', outside: '#bd4a20', unknown: '#767e87',
+};
+
+export function trackBounds({lo, hi}) {
+  const pad = Math.max(10, Math.ceil((hi - lo) * 0.025));
+  return {lo: Math.max(1, lo - pad), hi: hi + pad};
+}
+
+export function drawTracks(elContainer, data, selected, view, choose, caption, options = {}) {
   const weight = options.weight ?? 1;
+  const palette = options.palette || TRACK_COLORS;
   const NS = 'http://www.w3.org/2000/svg';
   function node(tag, attrs, parent, txt) {
     const n = document.createElementNS(NS, tag);
@@ -46,10 +56,7 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
     list.push(selected);
   }
 
-  const pad = Math.max(10, (l.hi - l.lo) * 0.025);
-  view = view || {lo: Math.max(1, l.lo - pad), hi: l.hi + pad};
-  view.lo = Math.max(1, view.lo);
-  if (view.hi <= view.lo) view.hi = view.lo + 10;
+  view = view || trackBounds(l);
   const x = n => start + (width * (n - view.lo)) / (view.hi - view.lo);
 
   // Subtle band backgrounds for exon row and cohort lanes.
@@ -109,7 +116,7 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
       width: Math.max(2, right - left),
       height,
       rx: 1.5,
-      fill: kind === 'CDS' ? '#143f56' : '#638596',
+      fill: kind === 'CDS' ? palette.cds : palette.exon,
       'data-feature': kind,
     }, svg);
     node('title', {}, box, `${kind} · ${l.chrom}:${fmt(lo)}–${fmt(hi)} (${fmtSpan(lo, hi)})`);
@@ -141,7 +148,7 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
         return el(
           'div',
           {className: 'ja-arc-tip-row'},
-          el('span', null, names[cohort.cohort]),
+          el('span', null, cohort.displayName),
           el('strong', null, pct(r.runs, cohort.eligible)),
           el('small', null, `${fmt(r.runs)} / ${fmt(cohort.eligible)} · ${fmt(r.reads)} reads`),
         );
@@ -200,7 +207,7 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
         el(
           'span',
           {className: 'ja-caption-stat'},
-          `${names[cohort.cohort]}: ${fmt(r.runs)} / ${fmt(cohort.eligible)} (${pct(r.runs, cohort.eligible)}) · ${fmt(r.reads)} reads`,
+          `${cohort.displayName}: ${fmt(r.runs)} / ${fmt(cohort.eligible)} (${pct(r.runs, cohort.eligible)}) · ${fmt(r.reads)} reads`,
         ),
       ),
     );
@@ -259,7 +266,12 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
     const laneTop = headerH + i * laneH;
     const y = laneTop + laneH - 22;
     const hasFilters = cohort.filters && Object.keys(cohort.filters).length > 0;
-    label(10, laneTop + 36, names[cohort.cohort], {class: 'ja-svg-track-title'});
+    const titleLabel = label(10, laneTop + 36, cohort.displayName, {class: 'ja-svg-track-title'});
+    const chars = Array.from(cohort.displayName);
+    if (chars.length > 17) {
+      titleLabel.textContent = chars.slice(0, 16).join('') + '…';
+      node('title', {}, titleLabel, cohort.displayName);
+    }
     label(10, laneTop + 54, `${fmt(cohort.eligible)} eligible`, {class: 'ja-svg-track-sub'});
     if (hasFilters) {
       label(10, laneTop + 70, 'Filtered subset', {class: 'ja-svg-track-filter'});
@@ -276,12 +288,12 @@ export function drawTracks(elContainer, data, selected, view, names, choose, cap
       const h = Math.min(laneH - 34, 14 + (laneH - 50) * Math.sqrt(Math.min(1, spanPx / width)));
       const known = row.reference === 'pair';
       const unknown = row.reference === 'unknown';
-      const color = options.colors?.[row.site_class] || (unknown ? '#767e87' : known ? '#2c5368' : '#bd4a20');
+      const color = options.colors?.[row.site_class] || palette[unknown ? 'unknown' : known ? 'pair' : 'outside'];
       const thick = weight * (1.5 + Math.log1p(100 * (r.fraction || 0)) * 1.65);
       const d = r.runs
         ? `M${a} ${y}Q${mid} ${y - 2 * h} ${b} ${y}`
         : `M${mid - 4.5} ${y - 4.5}l9 9m0-9l-9 9`;
-      const title = `${names[cohort.cohort]} · ${row.key} · ${row.reference} · ${fmt(r.runs)} / ${fmt(cohort.eligible)} eligible (${pct(r.runs, cohort.eligible)}) · ${fmt(r.reads)} reads`;
+      const title = `${cohort.displayName} · ${row.key} · ${row.reference} · ${fmt(r.runs)} / ${fmt(cohort.eligible)} eligible (${pct(r.runs, cohort.eligible)}) · ${fmt(r.reads)} reads`;
       const g = node('g', {
         tabindex: 0,
         role: 'button',

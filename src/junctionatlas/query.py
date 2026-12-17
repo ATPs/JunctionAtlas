@@ -123,7 +123,15 @@ def bed_interval(lo, hi):
 
 COHORTS = {"bulk": "srav3h", "smartseq": "srav3h", "ccle": "srav3h", "gtex": "gtexv2"}
 MODES = ("auto", "exact", "contained", "overlap")
-RANKS = ("balanced", "prevalent", "outside", "recurring", "all", "uncatalogued")
+RANKS = (
+    "balanced",
+    "prevalent",
+    "either",
+    "outside",
+    "recurring",
+    "all",
+    "uncatalogued",
+)
 SORTS = (
     "position",
     "length",
@@ -131,6 +139,8 @@ SORTS = (
     "site_class",
     "runs",
     "runs2",
+    "delta",
+    "group_count",
     "reads",
     "median",
     "samples",
@@ -142,6 +152,7 @@ MOTIFS = ("any", "canonical", "noncanonical")
 SNAPTRON_FLAGS = ("any", "annotated", "unannotated")
 DETECTED = ("any", "yes", "no")
 MAX_LENGTH = 4294967295
+MAX_SELECTED_RUNS = 150
 # A blank form field means "use the default" for these filters.
 BLANK_IS_DEFAULT = {
     "motif",
@@ -162,6 +173,34 @@ def parse_sort(value, allowed):
     if name not in allowed:
         raise QueryError("Invalid sort. Use one of: " + ", ".join(allowed) + ".")
     return name, desc
+
+
+def parse_rail_ids(value):
+    """Parse the unsigned run identifiers used by the compilation catalog."""
+    if value == "":
+        return []
+    if not isinstance(value, str) or len(value) > 11 * MAX_SELECTED_RUNS:
+        raise QueryError(f"Select at most {MAX_SELECTED_RUNS} runs per cohort.")
+    parts = value.split(",")
+    if len(parts) > MAX_SELECTED_RUNS:
+        raise QueryError(f"Select at most {MAX_SELECTED_RUNS} runs per cohort.")
+    if any(not re.fullmatch(r"[0-9]{1,10}", part.strip()) for part in parts):
+        raise QueryError("Run IDs must be comma-separated unsigned decimal integers.")
+    selected = [int(part) for part in parts]
+    if any(rail_id > 4294967295 for rail_id in selected) or len(set(selected)) != len(
+        selected
+    ):
+        raise QueryError("Run IDs must be unique unsigned 32-bit integers.")
+    return selected
+
+
+def validate_filter(cohort, field):
+    fields = {
+        "gtex": ("tissue",),
+        "ccle": ("study", "cell_line", "cancer_type"),
+    }
+    if field not in fields.get(cohort, ("study", "cell_line")):
+        raise QueryError("Choose a filter available for this cohort.")
 
 
 @dataclass(frozen=True)
@@ -193,10 +232,17 @@ class Query:
     min_studies: int = 1
     min_length: int = 1
     max_length: int = MAX_LENGTH
+    cancer_type: str = ""
+    cancer_type2: str = ""
+    rail_ids: str = ""
+    rail_ids2: str = ""
 
     def __post_init__(self):
         for f in fields(self):
             val = getattr(self, f.name)
+            if f.name in ("rail_ids", "rail_ids2"):
+                parse_rail_ids(val)
+                continue
             if f.type is str and (
                 not isinstance(val, str) or len(val) > 512 or "\0" in val
             ):
@@ -209,6 +255,8 @@ class Query:
             self.compare not in ("", "auto") and self.compare not in COHORTS
         ):
             raise QueryError("Unknown cohort.")
+        if not self.compare and self.rail_ids2:
+            raise QueryError("Select a comparison cohort for the second group of runs.")
         if (
             self.rank not in RANKS
             or self.site_class not in ("any", "pairing", "donor", "acceptor", "both")
@@ -255,6 +303,9 @@ class Query:
             study=self.study2,
             tissue=self.tissue2,
             cell_line=self.cell_line2,
+            cancer_type=self.cancer_type2,
+            rail_ids=self.rail_ids2,
+            rail_ids2="",
         )
 
     def filters(self):
@@ -262,14 +313,16 @@ class Query:
             "study": self.study,
             "tissue": self.tissue,
             "cell_line": self.cell_line,
+            "cancer_type": self.cancer_type,
         }
         for field, value in options.items():
-            if value and ((field == "tissue") != (self.cohort == "gtex")):
-                raise QueryError(
-                    "GTEx uses tissue filters. SRA uses study filters and human CCLE labels."
-                )
-        return {
+            if value:
+                validate_filter(self.cohort, field)
+        filters = {
             k: list(dict.fromkeys(i.strip() for i in v.split("|") if i.strip()))
             for k, v in options.items()
             if v
         }
+        if self.rail_ids:
+            filters["rail_ids"] = parse_rail_ids(self.rail_ids)
+        return filters

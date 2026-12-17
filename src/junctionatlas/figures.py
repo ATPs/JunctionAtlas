@@ -37,6 +37,7 @@ class _Options:
     font_size: float = 9
     font: str = "sans"
     exon_color: str = "#365874"
+    cds_color: str | None = None
     highlight_color: str = "#bd4d26"
     intron_color: str = "#77828e"
     title: str = ""
@@ -126,6 +127,7 @@ def _options(settings, transcript_ids):
         font_size=number("font_size", "Font size", 6, 18, "pt"),
         font=choice("font", "Font", tuple(_FONTS)),
         exon_color=color("exon_color", "Exon color"),
+        cds_color=color("cds_color", "CDS color") if "cds_color" in settings else None,
         highlight_color=color("highlight_color", "Highlight color"),
         intron_color=color("intron_color", "Intron color"),
         title=" ".join(title.split()),
@@ -256,7 +258,15 @@ def _axis_ticks(scale, lo, hi, gap, locator):
 
 
 def _tracks(
-    transcripts, reference, scale, bounds, strand, units_per_pt, row_height, options
+    transcripts,
+    reference,
+    scale,
+    bounds,
+    strand,
+    units_per_pt,
+    row_height,
+    options,
+    coding_blocks=None,
 ):
     boxes, highlights, introns, arrows, numbers = [], [], [], [], []
     label_skipped = False
@@ -323,7 +333,13 @@ def _tracks(
                     cds_lo, cds_hi = cds[cds_position]
                     if cds_lo > clipped_hi:
                         break
-                    filled.append(
+                    # Keep the difference color on CDS inside highlighted exons.
+                    cds_fill = (
+                        coding_blocks
+                        if coding_blocks is not None and filled is boxes
+                        else filled
+                    )
+                    cds_fill.append(
                         block(
                             max(cds_lo, clipped_lo),
                             min(cds_hi, clipped_hi),
@@ -397,6 +413,7 @@ def _figure(model, transcripts, all_transcripts, scale, bounds, options, fmt):
     tracks_height = row_height * len(transcripts)
     units_per_pt = (track_hi - track_lo) / (plot_width * 72)
     reference = all_transcripts.get(options.reference)
+    coding_blocks = [] if options.cds_color else None
     boxes, highlights, introns, arrows, numbers, label_skipped = _tracks(
         transcripts,
         set(reference.exons) if reference else set(),
@@ -406,6 +423,7 @@ def _figure(model, transcripts, all_transcripts, scale, bounds, options, fmt):
         units_per_pt,
         row_height,
         options,
+        coding_blocks,
     )
 
     title = _wrap(
@@ -578,6 +596,7 @@ def _figure(model, transcripts, all_transcripts, scale, bounds, options, fmt):
     for blocks, color in (
         (boxes, options.exon_color),
         (highlights, options.highlight_color),
+        (coding_blocks, options.cds_color),
     ):
         if blocks:
             axis.add_collection(

@@ -1,5 +1,61 @@
 // Drag in screen coordinates, then invert the exact scale used by the renderer.
-import {fmtSpan} from './dom.js';
+import {el, fmtSpan} from './dom.js';
+
+export function fitWindow(view, bounds) {
+  const span = Math.min(bounds.hi - bounds.lo, view.hi - view.lo);
+  const lo = Math.max(bounds.lo, Math.min(bounds.hi - span, Math.round(view.lo)));
+  return {lo, hi: lo + Math.round(span)};
+}
+
+export function viewportControls(container, getWindow, setWindow, getBounds, fitLabel = 'Fit') {
+  let mode = 'pan';
+  const pan = el('button', {
+    type: 'button', 'aria-pressed': 'true', title: 'Drag to move along the genome',
+    onClick: () => setMode('pan'),
+  }, 'Pan');
+  const select = el('button', {
+    type: 'button', 'aria-pressed': 'false', title: 'Drag to select a region to zoom into',
+    onClick: () => setMode('zoom'),
+  }, 'Box zoom');
+
+  function setMode(next) {
+    mode = next;
+    pan.setAttribute('aria-pressed', String(mode === 'pan'));
+    select.setAttribute('aria-pressed', String(mode === 'zoom'));
+    container.dataset.dragMode = mode;
+  }
+  setMode(mode);
+
+  function change(factor, offset) {
+    const bounds = getBounds();
+    if (!bounds) return;
+    const view = getWindow() || bounds;
+    const span = view.hi - view.lo;
+    const mid = (view.lo + view.hi) / 2 + span * offset;
+    const half = Math.max(1, span * factor) / 2;
+    setWindow(fitWindow({lo: mid - half, hi: mid + half}, bounds));
+  }
+  const button = (label, action, accessibleName) => el('button', {
+    type: 'button', onClick: action, 'aria-label': accessibleName,
+  }, label);
+  const controls = el('div', {className: 'ja-viewport-controls'},
+    el('div', {className: 'ja-zoom-group', role: 'group', 'aria-label': 'Plot drag mode'}, pan, select),
+    el('div', {className: 'ja-zoom-group', role: 'group', 'aria-label': 'Plot navigation'},
+      button('←', () => change(1, -0.3), 'Pan left'),
+      button('Zoom in', () => change(0.5, 0)),
+      button('Zoom out', () => change(2, 0)),
+      button('→', () => change(1, 0.3), 'Pan right'),
+      button(fitLabel, () => { if (getBounds()) setWindow(null); }),
+    ),
+  );
+  controls.addEventListener('keydown', event => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      change(1, event.key === 'ArrowLeft' ? -0.3 : 0.3);
+    }
+  });
+  return controls;
+}
 
 export function coordinateAt(mapping, fraction) {
   const span = mapping.right - mapping.left;
@@ -16,7 +72,7 @@ export function coordinateAt(mapping, fraction) {
   return Math.max(mapping.start, Math.min(mapping.end, position));
 }
 
-export function regionSelection(element, getMapping, zoom) {
+export function regionSelection(element, getMapping, onRegion) {
   const selection = document.createElement('div');
   selection.className = 'ja-drag-selection';
   selection.setAttribute('aria-hidden', 'true');
@@ -27,7 +83,6 @@ export function regionSelection(element, getMapping, zoom) {
 
   function onKey(event) {
     if (drag && event.key === 'Escape') {
-      moved = false;
       finish();
     }
   }
@@ -35,6 +90,7 @@ export function regionSelection(element, getMapping, zoom) {
   function finish() {
     window.removeEventListener('keydown', onKey);
     selection.remove();
+    delete element.dataset.dragging;
     drag = null;
   }
 
@@ -62,7 +118,8 @@ export function regionSelection(element, getMapping, zoom) {
     if (!bounds.width) return;
     const origin = (event.clientX - bounds.left) / bounds.width;
     if (origin < mapping.left || origin > mapping.right) return;
-    drag = {origin, mapping, bounds, pointer: event.pointerId, target: event.target};
+    const mode = element.closest('[data-drag-mode]')?.dataset.dragMode || 'zoom';
+    drag = {origin, mapping, bounds, mode, pointer: event.pointerId, target: event.target};
     window.addEventListener('keydown', onKey);
   });
   element.addEventListener('pointermove', event => {
@@ -71,6 +128,8 @@ export function regionSelection(element, getMapping, zoom) {
     if (!moved && area.width < 6) return;
     if (!moved) drag.target.setPointerCapture(event.pointerId);
     moved = true;
+    element.dataset.dragging = drag.mode;
+    if (drag.mode === 'pan') return;
     if (!selection.isConnected) document.body.append(selection);
     const bounds = element.getBoundingClientRect();
     const top = Math.max(0, bounds.top);
@@ -85,9 +144,16 @@ export function regionSelection(element, getMapping, zoom) {
   });
   element.addEventListener('pointerup', event => {
     if (!drag || drag.pointer !== event.pointerId) return;
+    const {mapping, origin, mode, bounds} = drag;
     const area = region(event);
     finish();
-    if (moved && area.width >= 6 && area.hi > area.lo) zoom({lo: area.lo, hi: area.hi});
+    if (!moved) return;
+    if (mode === 'pan') {
+      const shift = coordinateAt(mapping, origin) - coordinateAt(mapping, (event.clientX - bounds.left) / bounds.width);
+      onRegion({lo: mapping.start + shift, hi: mapping.end + shift});
+    } else if (area.width >= 6 && area.hi > area.lo) {
+      onRegion({lo: area.lo, hi: area.hi});
+    }
   });
   element.addEventListener(
     'click',

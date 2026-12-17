@@ -3,6 +3,7 @@
 {% block page_title %}Browse projects · JunctionAtlas{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}?v={{ asset_v }}">
+<link rel="stylesheet" href="{% static 'junctionatlas/browse.css' %}?v={{ asset_v }}">
 {% include "junctionatlas/importmap.html" %}
 <script type="module" src="{% static 'junctionatlas/browse.js' %}?v={{ asset_v }}"></script>
 {% endblock %}
@@ -15,7 +16,7 @@
         <div>
           <h1>Browse projects &amp; cohorts</h1>
           <p class="ja-muted">
-            Explore SRA studies, GTEx tissues, and CCLE cell lines directly. Preview sample metadata, open splicing results for any gene or region, or compare two projects side by side.
+            Find SRA studies, GTEx tissues, and CCLE cohorts. Inspect run metadata and open splicing results for a whole project or your own groups of runs.
           </p>
         </div>
         <div class="ja-browse-gene-box">
@@ -49,7 +50,7 @@
         <label>Collection
           <select name="collection"></select>
         </label>
-        <label class="ja-grow">Filter projects by keyword, accession (SRP / PRJNA / GSE), tissue or cell line
+        <label class="ja-grow">Find projects by keyword, accession, tissue or cell type
           <input type="search" name="text" maxlength="160" placeholder="e.g. TDP-43, brain, leukemia, SRP156452, GSE…">
         </label>
         <label class="ja-inline-label">Per page
@@ -72,13 +73,72 @@
     <section id="ja-browse-tray" class="ja-card-surface ja-browse-tray" hidden></section>
     <div id="ja-browse-message" role="status" aria-live="polite"></div>
 
-    <section id="ja-browse-samples" class="ja-card-surface ja-browse-samples" hidden></section>
+    <section id="ja-browse-samples" class="ja-card-surface ja-browse-samples" aria-labelledby="ja-project-heading" hidden>
+      <div class="ja-project-head">
+        <div>
+          <p id="ja-project-collection" class="ja-project-collection"></p>
+          <h2 id="ja-project-heading" tabindex="-1"></h2>
+          <p id="ja-project-title" class="ja-project-title" hidden></p>
+        </div>
+        <div class="ja-project-actions">
+          <a id="ja-project-all" class="ja-btn-ghost"></a>
+          <button id="ja-project-close" type="button" class="ja-btn-ghost">Back to projects</button>
+        </div>
+      </div>
+      <div class="ja-run-workspace">
+        <div class="ja-run-workspace-head">
+          <div>
+            <h3>Build run groups</h3>
+            <p>Use the metadata to assign runs to A or B. Selecting the same group again removes the run. Multiple runs can come from the same sample.</p>
+          </div>
+          <span class="ja-run-limit">Up to 150 per group</span>
+        </div>
+        <div id="ja-run-groups" class="ja-run-groups"></div>
+        <p id="ja-run-warning" class="ja-alert ja-alert-warn" role="status" hidden></p>
+        <div class="ja-run-launch">
+          <p id="ja-run-status" role="status" aria-live="polite"></p>
+          <a id="ja-run-launch" class="ja-primary" hidden></a>
+        </div>
+      </div>
+      <div class="ja-run-control-bar">
+        <div class="ja-run-filters">
+          <label class="ja-run-search-label">Filter runs
+            <input id="ja-run-search" type="search" maxlength="160" placeholder='Title, accession, metadata or "exact phrase"'>
+          </label>
+          <label>Sort runs
+            <select id="ja-run-sort">
+              <option value="-junction_count">Most junctions</option>
+              <option value="junction_count">Fewest junctions</option>
+              <option value="run">Run accession A–Z</option>
+              <option value="-run">Run accession Z–A</option>
+              <option value="title">Title A–Z</option>
+              <option value="-title">Title Z–A</option>
+              <option value="sample_id">Sample ID A–Z</option>
+              <option value="-sample_id">Sample ID Z–A</option>
+            </select>
+          </label>
+        </div>
+        <div class="ja-run-page-actions">
+          <span>Add unassigned runs on this page</span>
+          <button id="ja-run-page-a" type="button" class="ja-btn-ghost ja-assign" data-run-group="a">Add page to A</button>
+          <button id="ja-run-page-b" type="button" class="ja-btn-ghost ja-assign" data-run-group="b">Add page to B</button>
+        </div>
+      </div>
+      <p id="ja-run-summary" class="ja-run-summary" role="status"></p>
+      <div id="ja-run-tally" hidden>
+        <strong id="ja-run-totals"></strong>
+        <button id="ja-run-review" type="button" class="ja-link">Review groups ↑</button>
+      </div>
+      <div id="ja-run-rows" class="ja-run-rows"></div>
+      <div id="ja-run-pages"></div>
+    </section>
 
     <section class="ja-card-surface ja-browse-results">
       <div class="ja-bar">
         <div>
-          <h2 id="ja-browse-title">Projects</h2>
+          <h2 id="ja-browse-title" tabindex="-1">Projects</h2>
           <p id="ja-browse-summary" class="ja-muted" role="status"></p>
+          <p id="ja-browse-draft-status" class="ja-muted" role="status" hidden></p>
         </div>
       </div>
       <div id="ja-browse-grid" class="ja-browse-grid"></div>

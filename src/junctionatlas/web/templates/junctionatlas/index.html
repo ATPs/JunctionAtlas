@@ -7,7 +7,7 @@
 <script type="module" src="{% static 'junctionatlas/atlas.js' %}?v={{ asset_v }}"></script>
 {% endblock %}
 {% block content %}
-<main class="ja" id="ja" data-root="{{ root }}" data-isoform="{{ isoform_url }}">
+<main class="ja" id="ja" data-root="{{ root }}" data-browse="{{ browse_url }}" data-isoform="{{ isoform_url }}">
   {% include "junctionatlas/header.html" %}
   <div class="ja-width ja-body">
     <form id="ja-form" class="ja-card-surface ja-search-card" autocomplete="off">
@@ -89,10 +89,11 @@
           <label>Primary cohort<select form="ja-form" name="cohort"></select></label>
           <label>Compare with<select form="ja-form" name="compare"></select></label>
           <label>Reads / run ≥<input form="ja-form" name="min_reads" type="number" value="4" min="1" max="4294967295" required></label>
-          <label>Primary runs ≥<input form="ja-form" name="min_runs" type="number" value="1" min="1" max="4294967295" required></label>
+          <label><span id="ja-min-runs-label">Primary runs ≥</span><input form="ja-form" name="min_runs" type="number" value="1" min="1" max="4294967295" required></label>
           <label class="ja-grow">Discovery order
             <select form="ja-form" name="rank">
               <option value="balanced">Balanced selection</option>
+              <option value="either">Either group · largest difference</option>
               <option value="prevalent">Most prevalent</option>
               <option value="outside">Outside reference · ≥2 runs</option>
               <option value="recurring">Recurring across studies</option>
@@ -102,17 +103,19 @@
         </div>
         <div id="ja-fields"></div>
         <div class="ja-selection">
-          <button type="button" class="ja-btn-soft" data-go="studies">Filter studies, tissues or cell lines…</button>
+          <button type="button" class="ja-btn-soft" data-go="studies">Filter samples…</button>
+          <a class="ja-pill-link" id="ja-browse-runs" href="{{ browse_url }}">Browse runs</a>
           <div id="ja-applied" class="ja-applied-list"></div>
           <button type="button" class="ja-link" id="ja-reset" hidden>Clear all filters</button>
         </div>
+        <div id="ja-group-summary" hidden></div>
       </div>
 
       <div data-panel="overview">
         <section class="ja-card-surface ja-landscape">
           <div class="ja-bar">
             <h2>Splicing landscape</h2>
-            <div class="ja-legend">
+            <div class="ja-legend" id="ja-overview-legend">
               <span>Reference pair</span>
               <span>Outside reference</span>
               <span>Unknown strand</span>
@@ -125,17 +128,12 @@
               <span>Line weight <strong id="ja-weight-val" class="ja-mono">1.0×</strong></span>
               <input id="ja-weight" type="range" min="0.25" max="2.5" step="0.25" value="1">
             </label>
-            <div id="ja-zoom" class="ja-zoom-group" role="group" aria-label="Zoom and pan">
-              <button type="button" data-pan="-1" aria-label="Pan left" title="Pan left">←</button>
-              <button type="button" data-zoom="0.5" title="Zoom in">Zoom in</button>
-              <button type="button" data-zoom="2" title="Zoom out">Zoom out</button>
-              <button type="button" data-pan="1" aria-label="Pan right" title="Pan right">→</button>
-              <button type="button" data-zoom="0" title="Fit locus">Fit</button>
-            </div>
+            <div id="ja-overview-colors"></div>
+            <div id="ja-zoom"></div>
           </div>
           <div class="ja-scroll ja-plot-frame" id="ja-browser"></div>
           <div class="ja-plot-foot">
-            <span class="ja-muted">Drag across plot to zoom · Click arc to select · Double-click to inspect</span>
+            <span class="ja-muted">Drag to pan or box zoom · Click an arc to select · Double-click to inspect</span>
             <span id="ja-window" class="ja-window-pill ja-mono"></span>
           </div>
           <div id="ja-caption" class="ja-caption-bar" aria-live="polite"></div>
@@ -172,7 +170,9 @@
               <span>Line weight <strong id="ja-novel-weight-val" class="ja-mono">1.0×</strong></span>
               <input id="ja-novel-weight" type="range" min="0.25" max="2.5" step="0.25" value="1">
             </label>
-            <button type="button" id="ja-novel-fit" class="ja-btn-ghost">Fit region</button>
+            <label class="ja-check ja-toolbar-check"><input id="ja-novel-cds" type="checkbox" checked>Thick CDS</label>
+            <div id="ja-novel-colors"></div>
+            <div id="ja-novel-zoom"></div>
           </div>
           <div id="ja-novel-filters" class="ja-toolbar ja-novel-filters" role="group" aria-label="Filter novel candidates">
             <span class="ja-filter-title">Filter</span>
@@ -245,7 +245,7 @@
           <div class="ja-bar">
             <div>
               <h2>Find samples</h2>
-              <p class="ja-muted">Filter cohorts by SRA study, GTEx tissue, or CCLE cell line, then apply to update counts and tracks.</p>
+              <p class="ja-muted">Filter by SRA study, GTEx tissue, CCLE cancer type or cell line. Choose “Browse runs” to create groups within a project.</p>
             </div>
             <a class="ja-pill-link" href="{{ help_url }}#cohorts">Cohort guide</a>
           </div>

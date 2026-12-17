@@ -1,5 +1,4 @@
-// Project & cohort browser: discover SRA studies, GTEx tissues, and CCLE cell lines,
-// preview their samples, and launch directly into JunctionAtlas results or comparisons.
+// Browse whole projects and launch JunctionAtlas with selected run groups.
 import {
   debounce,
   el,
@@ -10,6 +9,7 @@ import {
   safeUrl,
   srcLink,
 } from './dom.js';
+import {ProjectRuns} from './browse-runs.js';
 
 const $ = id => document.getElementById('ja-' + id);
 const rootEl = document.getElementById('ja');
@@ -29,8 +29,8 @@ const BUILDS = {
       ['bulk:study', 'SRA bulk studies'],
       ['smartseq:study', 'SRA Smart-seq studies'],
       ['gtex:tissue', 'GTEx tissues'],
+      ['ccle:cancer_type', 'CCLE cancer types'],
       ['ccle:cell_line', 'CCLE cell lines'],
-      ['ccle:study', 'CCLE studies'],
     ],
   },
   GRCm39: {
@@ -56,6 +56,7 @@ const BUILDS = {
 const TOPICS = {
   study: ['splicing', 'brain', 'TDP-43', 'knockdown', 'cancer', 'leukemia', 'liver', 'heart', 'neuron', 'iPSC'],
   tissue: ['Brain', 'Liver', 'Heart', 'Blood', 'Lung', 'Muscle', 'Skin', 'Testis', 'Colon'],
+  cancer_type: ['lung', 'breast', 'haematopoietic', 'melanoma', 'colon', 'pancreas'],
   cell_line: ['lung', 'breast', 'leukemia', 'melanoma', 'glioma', 'colon', 'pancreas', 'HEK', 'K562'],
 };
 
@@ -68,10 +69,9 @@ const COHORT_NAMES = {
 
 const queries = new Map();
 let currentPage = 1;
+let browseTimer;
 let suggestItems = [];
 let suggestIndex = -1;
-let activeSampleTarget = null;
-let sampleSearch = '';
 // Compare tray: each track stores {cohort, field, items: Map<label, {label, title, n}>}
 const tray = [
   {cohort: null, field: null, items: new Map()},
@@ -88,6 +88,7 @@ async function request(path, params, slot = path) {
     throw new Error('This session may have expired. Reload the page and sign in again.');
   }
   const json = await res.json();
+  controller.signal.throwIfAborted();
   if (!res.ok) throw new Error(json.error || 'Query failed.');
   return json;
 }
@@ -118,12 +119,11 @@ function buildAtlasHref(options) {
 function singleProjectHref(item, tab = 'overview', overrideCohort = null) {
   const {cohort: curCohort, field: filterField} = parseCollection();
   const cohort = overrideCohort || curCohort;
-  const spec = BUILDS[field('assembly').value] || BUILDS.GRCh38;
   const defaultCmp = field('assembly').value === 'GRCh38' ? (cohort === 'gtex' ? 'bulk' : 'gtex') : (cohort === 'smartseq' ? 'bulk' : 'smartseq');
   const params = {
     cohort,
     compare: defaultCmp,
-    [filterField]: item.label,
+    [item.field || filterField]: item.label,
     tab,
   };
   return buildAtlasHref(params);
@@ -224,7 +224,7 @@ geneInput.addEventListener('input', () => {
   fetchSuggestions();
   updateOpenLinks();
 });
-geneInput.addEventListener('change', syncUrl);
+geneInput.addEventListener('change', () => syncUrl());
 geneInput.addEventListener('keydown', e => {
   if (suggestMenu.hidden) return;
   if (e.key === 'ArrowDown') {
@@ -253,9 +253,12 @@ function setupAssembly(assembly, preferredCollection = null) {
   const spec = BUILDS[sel.value] || BUILDS.GRCh38;
   $('reference').textContent = spec.label;
 
-  const valid = spec.collections.map(([v]) => v);
+  const collections = sel.value === 'GRCh38' && preferredCollection === 'ccle:study'
+    ? [...spec.collections, ['ccle:study', 'CCLE studies']]
+    : spec.collections;
+  const valid = collections.map(([v]) => v);
   const chosen = preferredCollection && valid.includes(preferredCollection) ? preferredCollection : valid[0];
-  populateSelect(field('collection'), spec.collections, chosen);
+  populateSelect(field('collection'), collections, chosen);
 
   geneInput.placeholder = `${spec.genes.slice(0, 3).join(', ')} or coordinates`;
   $('browse-gene-chips').replaceChildren(
@@ -415,7 +418,7 @@ function updateOpenLinks() {
     const tab = a.dataset.openTab || 'overview';
     const override = a.dataset.overrideCohort || null;
     a.href = singleProjectHref({label: a.dataset.openItem}, tab, override);
-    if (tab === 'overview' && !override) a.textContent = `Open ${geneLabel} →`;
+    if (tab === 'overview' && !override) a.textContent = `All runs · ${geneLabel} →`;
   }
   const trayMain = $('browse-tray').querySelector('[data-launch="tray-overview"]');
   if (trayMain) {
@@ -424,150 +427,74 @@ function updateOpenLinks() {
   }
   const trayNovel = $('browse-tray').querySelector('[data-launch="tray-novel"]');
   if (trayNovel) trayNovel.href = trayLaunchHref('novel');
-}
-
-// ---------------------------------------------------------------- sample preview drawer
-
-function sampleCell(x) {
-  const info = x.cell_line_info;
-  const parts = [];
-  if (info) {
-    parts.push(el('strong', null, x.cell_line));
-    const facts = [info.disease, info.site, info.stage].filter(Boolean).join(' · ');
-    if (facts) parts.push(el('div', {className: 'ja-run-facts'}, facts));
-  } else if (x.title) {
-    parts.push(el('strong', null, x.title));
-  } else {
-    parts.push(el('span', {className: 'ja-muted'}, 'No sample description'));
-  }
-  if (x.attributes) {
-    const attr = el('div', {className: 'ja-run-attrs', title: 'Click to expand'}, x.attributes);
-    attr.onclick = () => attr.classList.toggle('ja-expanded');
-    parts.push(attr);
-  }
-  return el('td', {className: 'ja-run-sample'}, ...parts);
-}
-
-async function openSamples(item, page = 1) {
-  const {cohort, field: filterField} = parseCollection();
-  const isNew = !activeSampleTarget || activeSampleTarget.label !== item.label || activeSampleTarget.cohort !== cohort;
-  activeSampleTarget = {cohort, field: filterField, label: item.label, title: item.title};
-  if (isNew) sampleSearch = '';
-  const panel = $('browse-samples');
-  panel.hidden = false;
-  if (isNew) {
-    panel.replaceChildren(el('p', {className: 'ja-loading-inline'}, `Loading samples for ${item.label}…`));
-    panel.scrollIntoView({block: 'start', behavior: 'smooth'});
-  } else {
-    panel.dataset.loading = 'true';
-  }
-  try {
-    const d = await request(
-      'project-samples',
-      {cohort, field: filterField, value: item.label, page, size: 25, text: sampleSearch},
-      'project-samples',
-    );
-    delete panel.dataset.loading;
-    const isGtex = d.dataset === 'gtexv2';
-    const searchInput = el('input', {
-      type: 'search',
-      className: 'ja-inline-search',
-      value: sampleSearch,
-      placeholder: 'Filter samples by title, attribute or run…',
-      'aria-label': 'Filter project samples',
-    });
-    const runSearch = debounce(() => {
-      sampleSearch = searchInput.value.trim();
-      openSamples(item, 1);
-    }, 220);
-    searchInput.addEventListener('input', runSearch);
-
-    const head = el(
-      'thead',
-      null,
-      el(
-        'tr',
-        null,
-        el('th', {className: 'ja-left'}, isGtex ? 'Record' : 'Run'),
-        el('th', {className: 'ja-left'}, 'Sample description'),
-        el('th', {className: 'ja-left'}, isGtex ? 'Tissue' : 'Study / cell line'),
-        el('th', null, 'Sex · age'),
-        el('th', null, 'Total junctions'),
-      ),
-    );
-    const body = el(
-      'tbody',
-      null,
-      ...d.rows.map(x => {
-        const info = x.cell_line_info || {};
-        const demo = [x.sex || info.sex, (x.age || info.age) && `age ${x.age || info.age}`].filter(Boolean).join(' · ') || '—';
-        return el(
-          'tr',
-          null,
-          el(
-            'td',
-            {className: 'ja-run-id ja-left'},
-            x.run && x.run !== 'NA' ? srcLink(x.run) : el('span', {className: 'ja-mono'}, x.sample_id || '—'),
-            el('small', {className: 'ja-muted ja-mono'}, [x.sample_id !== x.run ? x.sample_id : null, x.donor && x.donor !== x.sample_id ? x.donor : null, `rail ${x.rail_id}`].filter(Boolean).join(' · ')),
-          ),
-          sampleCell(x),
-          el('td', {className: 'ja-left'}, isGtex ? (x.tissue || '—') : [el('span', {className: 'ja-mono'}, x.study || '—'), x.cell_line ? el('small', {className: 'ja-muted'}, ` · ${x.cell_line}`) : null]),
-          el('td', {className: 'ja-muted'}, demo),
-          el('td', null, fmt(x.junction_count)),
-        );
-      }),
-    );
-
-    const pager = el('div');
-    renderPager(pager, d.total, d.page, d.size, n => openSamples(item, n));
-
-    panel.replaceChildren(
-      el(
-        'div',
-        {className: 'ja-bar'},
-        el(
-          'div',
-          null,
-          el('h2', null, `Samples · ${item.label}`, item.title ? el('span', {className: 'ja-muted ja-browse-sub'}, ` — ${item.title}`) : null),
-          el(
-            'p',
-            {className: 'ja-muted'},
-            `${fmt(d.total)} eligible ${isGtex ? 'records' : 'runs'} in ${COHORT_NAMES[cohort]}${d.sample_index === false ? ' · Run index-samples for full sample descriptions' : ''}`,
-          ),
-        ),
-        el(
-          'div',
-          {className: 'ja-action-group'},
-          searchInput,
-          el('a', {className: 'ja-primary', href: singleProjectHref(item, 'overview')}, `Open ${targetGene()} →`),
-          el('button', {
-            type: 'button',
-            className: 'ja-btn-ghost',
-            onClick: () => {
-              panel.hidden = true;
-              activeSampleTarget = null;
-            },
-          }, 'Close'),
-        ),
-      ),
-      d.rows.length
-        ? el('div', {className: 'ja-scroll'}, el('table', {className: 'ja-table ja-runs-table'}, head, body))
-        : el('div', {className: 'ja-empty-card'}, sampleSearch ? `No samples in ${item.label} match “${sampleSearch}”.` : 'No eligible samples found.'),
-      pager,
-    );
-    if (!isNew && sampleSearch) {
-      searchInput.focus();
-      searchInput.setSelectionRange(sampleSearch.length, sampleSearch.length);
-    }
-  } catch (e) {
-    delete panel.dataset.loading;
-    if (e.name !== 'AbortError') renderFailure(panel, e);
-  }
+  runs.updateLinks();
 }
 
 // ---------------------------------------------------------------- project list
 
-function syncUrl() {
+const runs = new ProjectRuns({
+  request,
+  abort: slot => queries.get(slot)?.abort(),
+  onChange: () => {
+    syncUrl();
+    syncRunButtons();
+  },
+  projectHref: singleProjectHref,
+  atlasHref: buildAtlasHref,
+  targetGene,
+  onClose: closeProject,
+});
+
+function projectFor(item) {
+  return {
+    ...parseCollection(),
+    assembly: field('assembly').value,
+    collection: field('collection').selectedOptions[0]?.textContent || 'Projects',
+    label: item.label,
+    title: item.title,
+  };
+}
+
+function setDraftNotice(closed) {
+  const notice = $('browse-draft-status');
+  const count = closed ? runs.selectionCount(closed) : 0;
+  notice.hidden = !count;
+  notice.textContent = count ? 'Kept ' + fmt(count) + ' selected in ' + closed.label + '. Open it again to continue.' : '';
+}
+
+function closeProject() {
+  const closed = runs.current;
+  runs.close();
+  syncRunButtons();
+  setDraftNotice(closed);
+  syncUrl(true);
+  const button = [...$('browse-grid').querySelectorAll('[data-open-runs]')].find(node => node.dataset.openRuns === closed?.label);
+  const target = button || $('browse-title');
+  target.focus({preventScroll: true});
+  target.scrollIntoView({block: 'center'});
+}
+
+function selectProject(item) {
+  const project = projectFor(item);
+  const changed = !runs.isCurrent(project);
+  const prior = changed ? runs.current : null;
+  runs.open(project, {focus: true});
+  if (changed) setDraftNotice(prior);
+  syncRunButtons();
+  syncUrl(changed);
+}
+
+function syncRunButtons() {
+  for (const button of $('browse-grid').querySelectorAll('[data-open-runs]')) {
+    const project = projectFor({label: button.dataset.openRuns});
+    const count = runs.selectionCount(project);
+    const label = project.cohort === 'gtex' ? 'Inspect records' : 'Inspect runs';
+    button.textContent = label + (count ? ' · ' + fmt(count) + ' selected' : '');
+    button.setAttribute('aria-expanded', String(Boolean(runs.isCurrent(project))));
+  }
+}
+
+function syncUrl(push = false) {
   const params = new URLSearchParams();
   params.set('assembly', field('assembly').value);
   params.set('collection', field('collection').value);
@@ -577,7 +504,9 @@ function syncUrl() {
   if (q) params.set('q', q);
   if (currentPage > 1) params.set('page', currentPage);
   if (field('size').value !== '24') params.set('size', field('size').value);
-  history.replaceState(null, '', `?${params}`);
+  runs.writeParams(params);
+  const search = '?' + params;
+  if (search !== location.search) history[push ? 'pushState' : 'replaceState'](null, '', search);
 }
 
 function renderCard(item) {
@@ -622,12 +551,12 @@ function renderCard(item) {
     ? el('div', {className: 'ja-browse-tags'}, ...item.examples.slice(0, 7).map(tag => el('span', {className: 'ja-badge ja-badge-subtle'}, tag)))
     : null;
 
-  const primaryAction = item.n > 0
+  const resultsAction = item.n > 0
     ? el('a', {
-        className: 'ja-primary ja-btn-sm',
+        className: 'ja-btn-soft ja-btn-sm',
         href: singleProjectHref(item, 'overview'),
         dataset: {openItem: item.label, openTab: 'overview'},
-      }, `Open ${geneLabel} →`)
+      }, `All runs · ${geneLabel} →`)
     : item.other > 0
       ? el('a', {
           className: 'ja-primary ja-btn-sm',
@@ -638,12 +567,18 @@ function renderCard(item) {
 
   const novelAction = item.n > 0
     ? el('a', {
-        className: 'ja-btn-soft ja-btn-sm',
+        className: 'ja-btn-ghost ja-btn-sm',
         href: singleProjectHref(item, 'novel'),
         dataset: {openItem: item.label, openTab: 'novel'},
         title: `Open novel splice junction candidates for ${item.label}`,
       }, 'Novel →')
     : null;
+  const inspectAction = item.n > 0 ? el('button', {
+    type: 'button', className: 'ja-primary ja-btn-sm',
+    'aria-controls': 'ja-browse-samples', 'aria-expanded': 'false',
+    dataset: {openRuns: item.label},
+    onClick: () => selectProject(item),
+  }, cohort === 'gtex' ? 'Inspect records' : 'Inspect runs') : null;
 
   return el(
     'article',
@@ -672,13 +607,10 @@ function renderCard(item) {
     el(
       'div',
       {className: 'ja-browse-card-foot'},
-      el('div', {className: 'ja-action-group'}, primaryAction, novelAction),
+      el('div', {className: 'ja-action-group'}, inspectAction, resultsAction, novelAction),
       el(
         'div',
         {className: 'ja-action-group'},
-        item.n > 0
-          ? el('button', {type: 'button', className: 'ja-btn-ghost ja-btn-sm', onClick: () => openSamples(item, 1)}, 'Samples')
-          : null,
         item.n > 0
           ? el('button', {
               type: 'button',
@@ -702,23 +634,27 @@ function renderCard(item) {
   );
 }
 
-async function loadProjects(page = 1) {
+async function loadProjects(page = 1, {push = false} = {}) {
+  clearTimeout(browseTimer);
   currentPage = page;
-  syncUrl();
+  syncUrl(push);
   const {cohort, field: filterField} = parseCollection();
   const text = field('text').value.trim();
   const size = Number(field('size').value || 24);
   const grid = $('browse-grid');
   const summary = $('browse-summary');
   const colLabel = field('collection').selectedOptions[0]?.textContent || 'Projects';
+  grid.replaceChildren();
+  $('browse-pages').replaceChildren();
   $('browse-title').textContent = colLabel;
   summary.replaceChildren(el('span', {className: 'ja-loading-inline'}, `Loading ${colLabel.toLowerCase()}…`));
   $('browse-message').replaceChildren();
 
   try {
     const data = await request('browse', {cohort, field: filterField, text, page, size}, 'browse');
-    const noun = filterField === 'tissue' ? 'tissues' : filterField === 'cell_line' ? 'cell lines' : 'studies';
-    summary.textContent = `${fmt(data.total)} ${noun} ${text ? `matching “${text}”` : 'available'} · Ordered by ${text ? 'relevance and run count' : 'eligible run count'}${data.enriched ? ' · Enriched with BioProject & GEO metadata' : ''}`;
+    const noun = {tissue: 'tissues', cell_line: 'cell lines', cancer_type: 'cancer types'}[filterField] || 'studies';
+    const unit = cohort === 'gtex' ? 'record count' : 'run count';
+    summary.textContent = `${fmt(data.total)} ${noun} ${text ? `matching “${text}”` : 'available'} · Ordered by ${text ? 'relevance and ' : 'eligible '}${unit}${data.enriched ? ' · Enriched with BioProject & GEO metadata' : ''}`;
 
     if (!data.items.length) {
       grid.replaceChildren(el('div', {className: 'ja-empty-card'}, `No ${noun} match “${text}”. Try a broader keyword or switch collection.`));
@@ -727,6 +663,9 @@ async function loadProjects(page = 1) {
     }
     grid.replaceChildren(...data.items.map(renderCard));
     syncCardButtons();
+    syncRunButtons();
+    const active = data.items.find(item => runs.isCurrent(projectFor(item)));
+    if (active) runs.incorporateProject(projectFor(active));
     renderPager($('browse-pages'), data.total, data.page, data.size, n => {
       loadProjects(n);
       $('browse-title').scrollIntoView({block: 'start', behavior: 'smooth'});
@@ -752,20 +691,25 @@ field('assembly').addEventListener('change', () => {
   setupAssembly(field('assembly').value, field('collection').value);
   if (!prevGene || isDefault) geneInput.value = BUILDS[field('assembly').value].defaultGene;
   clearTray();
-  $('browse-samples').hidden = true;
-  activeSampleTarget = null;
-  loadProjects(1);
+  changeCollection();
 });
 
 field('collection').addEventListener('change', () => {
   renderTopics();
-  $('browse-samples').hidden = true;
-  activeSampleTarget = null;
-  loadProjects(1);
+  changeCollection();
 });
 
+function changeCollection() {
+  setDraftNotice(runs.current);
+  runs.close();
+  loadProjects(1, {push: true});
+}
+
 field('size').addEventListener('change', () => loadProjects(1));
-field('text').addEventListener('input', debounce(() => loadProjects(1), 260));
+field('text').addEventListener('input', () => {
+  clearTimeout(browseTimer);
+  browseTimer = setTimeout(() => loadProjects(1), 260);
+});
 
 $('browse-clear').addEventListener('click', () => {
   field('text').value = '';
@@ -782,12 +726,24 @@ document.addEventListener('keydown', e => {
   field('text').select();
 });
 
-(function start() {
+function restoreBrowse() {
   const p = new URLSearchParams(location.search);
+  const prevAssembly = field('assembly').value;
   setupAssembly(p.get('assembly'), p.get('collection'));
-  if (p.get('text')) field('text').value = p.get('text');
-  if (p.get('size') && [...field('size').options].some(o => o.value === p.get('size'))) field('size').value = p.get('size');
+  if (prevAssembly !== field('assembly').value) clearTray();
+  field('text').value = p.get('text') || '';
+  const size = p.get('size');
+  field('size').value = [...field('size').options].some(o => o.value === size) ? size : '24';
   geneInput.value = p.get('q') || (BUILDS[field('assembly').value] || BUILDS.GRCh38).defaultGene;
-  const page = Math.max(1, Number(p.get('page') || 1) || 1);
+  const project = p.get('project')?.trim().slice(0, 256);
+  setDraftNotice(runs.current);
+  if (project) runs.open(projectFor({label: project}), {params: p});
+  else runs.close();
+  const requestedPage = Number(p.get('page'));
+  const page = Number.isInteger(requestedPage) && requestedPage >= 1 ? requestedPage : 1;
+  updateOpenLinks();
   loadProjects(page);
-})();
+}
+
+window.addEventListener('popstate', restoreBrowse);
+restoreBrowse();

@@ -1,5 +1,5 @@
 import {debounce, el, fmt, fmtSpan, populateSelect, renderFailure} from './dom.js';
-import {regionSelection} from './zoom.js';
+import {fitWindow, regionSelection, viewportControls} from './zoom.js';
 
 // The preview and downloads go through the same server-side renderer.
 export function transcriptStudio({$, api, request}) {
@@ -34,21 +34,24 @@ export function transcriptStudio({$, api, request}) {
   function changeRegion(next) {
     region = next;
     $('undo-region').disabled = !zoomHistory.length;
-    $('fit-gene').disabled = !region;
     $('region-label').textContent = region
       ? `${model.chrom}:${fmt(region.lo)}–${fmt(region.hi)} (${fmtSpan(region.lo, region.hi)})`
       : `Full gene (${fmtSpan(model.lo, model.hi)})`;
     update();
   }
 
-  regionSelection(image, () => mapping, next => {
+  const bounds = () => model && {lo: model.lo, hi: model.hi};
+  function navigate(next) {
+    const limits = bounds();
+    if (!limits) return;
+    const fitted = next && fitWindow(next, limits);
+    const target = fitted && (fitted.lo !== limits.lo || fitted.hi !== limits.hi) ? fitted : null;
+    if (target?.lo === region?.lo && target?.hi === region?.hi) return;
     zoomHistory.push(region);
-    changeRegion(next);
-  });
-  $('fit-gene').onclick = () => {
-    zoomHistory.length = 0;
-    changeRegion(null);
-  };
+    changeRegion(target);
+  }
+  regionSelection(image, () => mapping, navigate);
+  $('transcript-viewport').prepend(viewportControls(previewWrap, () => region, navigate, bounds, 'Fit gene'));
   $('undo-region').onclick = () => changeRegion(zoomHistory.pop());
 
   function sorted() {
@@ -83,11 +86,12 @@ export function transcriptStudio({$, api, request}) {
 
   async function render(format = 'svg', download = false, triggerBtn = null) {
     if (!model) return;
-    const gene = model.gene_id;
+    const sourceModel = model;
     const preview = !download;
+    let pending;
     if (preview) {
       controller?.abort();
-      controller = new AbortController();
+      pending = controller = new AbortController();
       setLoading(true);
     } else if (triggerBtn) {
       triggerBtn.disabled = true;
@@ -100,7 +104,7 @@ export function transcriptStudio({$, api, request}) {
       status.replaceChildren(
         el('span', {className: 'ja-loading-inline'}, download ? `Preparing ${format.toUpperCase()} download…` : 'Updating preview…'),
       );
-      const response = await fetch(`${api}figure/?${params}`, {signal: preview ? controller.signal : undefined});
+      const response = await fetch(`${api}figure/?${params}`, {signal: pending?.signal});
       if (response.redirected) throw new Error('Sign in again to view the figure.');
       if (!response.ok) {
         let msg = `Figure rendering failed (${response.status}).`;
@@ -111,14 +115,9 @@ export function transcriptStudio({$, api, request}) {
         throw new Error(msg);
       }
       let blob;
-      if (preview) {
-        const data = await response.json();
-        mapping = data.mapping;
-        blob = new Blob([data.svg], {type: 'image/svg+xml'});
-      } else {
-        blob = await response.blob();
-      }
-      if (model?.gene_id !== gene) return;
+      const data = preview ? await response.json() : null;
+      blob = data ? new Blob([data.svg], {type: 'image/svg+xml'}) : await response.blob();
+      if (model !== sourceModel || pending?.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       if (preview) {
         if (previewURL) URL.revokeObjectURL(previewURL);
@@ -126,6 +125,7 @@ export function transcriptStudio({$, api, request}) {
         image.src = url;
         image.alt = `${model.symbol} · ${chosen.size} reference transcript structures`;
         image.hidden = false;
+        mapping = data.mapping;
       } else {
         const link = el('a', {
           href: url,
@@ -139,12 +139,13 @@ export function transcriptStudio({$, api, request}) {
           ? `Shared intronic gaps longer than ${fmt(Number(params.get('max_intron')))} bp are shortened.`
           : 'Exon and intron lengths use a proportional genomic scale.');
     } catch (error) {
+      if (error.name === 'AbortError') return;
       if (preview && error?.name !== 'AbortError' && !chosen.size) {
         image.hidden = true;
       }
       renderFailure(status, error);
     } finally {
-      if (preview) setLoading(false);
+      if (preview && controller === pending && !pending.signal.aborted) setLoading(false);
       if (triggerBtn) {
         triggerBtn.disabled = false;
         if (triggerBtn.dataset.origLabel) triggerBtn.textContent = triggerBtn.dataset.origLabel;
@@ -168,6 +169,7 @@ export function transcriptStudio({$, api, request}) {
     }
     populateSelect(ref, refOptions, refOptions.some(([v]) => v === previous) ? previous : '');
     input('max_intron').disabled = input('scale').value !== 'compressed';
+    input('cds_color').disabled = !input('show_cds').checked;
     $('figure-name').textContent = `${model.symbol} · ${model.chrom} (${model.strand})`;
     if (!chosen.size) {
       image.hidden = true;

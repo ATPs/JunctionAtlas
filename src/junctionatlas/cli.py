@@ -35,9 +35,17 @@ def _add_query_options(parser, metavar):
     parser.add_argument("--study", help="Study accession(s), separated by |")
     parser.add_argument("--tissue", help="GTEx tissue name(s), separated by |")
     parser.add_argument("--cell-line", help="Cell line name(s), separated by |")
+    parser.add_argument("--cancer-type", help="CCLE cancer type(s), separated by |")
+    parser.add_argument("--rail-ids", help="Selected run IDs, separated by commas")
     parser.add_argument("--study2", help="Study accession(s) for the comparison cohort")
     parser.add_argument("--tissue2", help="Tissue(s) for the comparison cohort")
     parser.add_argument("--cell-line2", help="Cell line(s) for the comparison cohort")
+    parser.add_argument(
+        "--cancer-type2", help="Cancer type(s) for the comparison cohort"
+    )
+    parser.add_argument(
+        "--rail-ids2", help="Selected run IDs for the comparison cohort"
+    )
     parser.add_argument(
         "--min-reads", type=int, help="Minimum reads per supporting run"
     )
@@ -58,7 +66,7 @@ def _add_query_options(parser, metavar):
     parser.add_argument(
         "--sort",
         help="Order the table by position, length, reference, site_class, runs, runs2, "
-        "reads, median, samples, studies, donors or repeated; prefix - for descending",
+        "delta, reads, median, samples, studies, group_count, donors or repeated. Prefix - for descending",
     )
     parser.add_argument(
         "--motif",
