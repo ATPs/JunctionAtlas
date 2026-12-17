@@ -9,7 +9,7 @@ from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.module_loading import import_string
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 from django.views.decorators.cache import never_cache
 
 from .. import JunctionAtlas, Query, QueryError, Unavailable
@@ -62,6 +62,7 @@ def _page(request, template):
             "assemblies": assemblies,
             "root": reverse(f"{namespace}:index"),
             "help_url": reverse(f"{namespace}:help"),
+            "isoform_url": reverse(f"{namespace}:isoform"),
         },
     )
 
@@ -76,8 +77,13 @@ def help_page(request):
     return _page(request, "junctionatlas/help.html")
 
 
-def endpoint(fn):
-    @require_GET
+@require_GET
+def isoform_page(request):
+    return _page(request, "junctionatlas/isoform.html")
+
+
+def endpoint(fn, method=require_GET):
+    @method
     @never_cache
     @wraps(fn)
     def handle(request, *args, **kwargs):
@@ -124,6 +130,30 @@ def run_query(params):
 def search(request):
     params = request.GET
     return atlas(params).search(Query.from_params(params))
+
+
+def isoform(request):
+    params = request.POST
+    upload = request.FILES.get("file")
+    if upload is not None:
+        if upload.size > 2_000_000:
+            raise QueryError("Uploads are limited to 2 MB.")
+        text = upload.read()
+    else:
+        text = params.get("text", "")
+    try:
+        tolerance = int(params.get("tolerance", 0) or 0)
+    except ValueError:
+        raise QueryError("Invalid tolerance.") from None
+    query = Query.from_params(
+        {k: v for k, v in params.items() if k not in ("q", "sort", "text")} | {"q": "isoform"}
+    )
+    return atlas(params).isoform(
+        text, query, fmt=params.get("format", "auto"), tolerance=tolerance
+    )
+
+
+isoform = endpoint(isoform, require_POST)
 
 
 @endpoint

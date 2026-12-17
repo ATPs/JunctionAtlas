@@ -412,6 +412,28 @@ class JunctionAtlas:
                     result["studies"] = groups
             return result
 
+    def isoform(self, text, q, fmt="auto", tolerance=0, limit=25):
+        """Classify transcript models against the reference and count supporting runs.
+
+        ``limit`` caps the number of models; None removes the cap (each model costs
+        about one second of junction reads per cohort).
+        """
+        from . import isoform as iso
+
+        models, warnings, used = iso.parse(iso.decode(text), fmt, limit)
+        q = self._resolve(q)
+        items = [q, q.second()] if q.compare else [q]
+        with self._connection() as (c, info):
+            result = iso.analyse(self, c, q, items, models, warnings, tolerance)
+        result.update(
+            format=used,
+            tolerance=tolerance,
+            query={**asdict(q), "species": self.species, "assembly": self.assembly},
+            version=info,
+            reference=info.get("reference"),
+        )
+        return result
+
     def runs(self, q, track=0, group=None, sort=""):
         parse_sort(sort, RUN_SORTS)
         q = self._resolve(q)

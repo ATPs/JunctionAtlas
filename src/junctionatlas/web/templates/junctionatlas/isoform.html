@@ -1,0 +1,80 @@
+{% extends shell %}
+{% load static %}
+{% block page_title %}Isoform check · JunctionAtlas{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}">
+<script type="module" src="{% static 'junctionatlas/isoform.js' %}"></script>
+{% endblock %}
+{% block content %}
+<main class="ja" id="ja" data-root="{{ root }}">
+  {% include "junctionatlas/header.html" %}
+  <div class="ja-width ja-body">
+    <form id="ja-iso-form" class="ja-card-surface ja-iso-form" autocomplete="off" enctype="multipart/form-data">
+      {% csrf_token %}
+      <div class="ja-iso-intro">
+        <h1>Isoform check</h1>
+        <p class="ja-muted">
+          Paste or upload transcript models (GTF, GFF3, BED12/BED6, an exon list, or junctions).
+          Each model is compared with GENCODE, every intron is looked up across the
+          compilations, and runs that contain all of its junctions are counted.
+          <a href="{{ help_url }}#isoform-check">How it works</a>
+        </p>
+      </div>
+      <div class="ja-iso-grid">
+        <div class="ja-iso-input">
+          <label class="ja-iso-text-label" for="ja-iso-text">Transcript models</label>
+          <textarea id="ja-iso-text" name="text" spellcheck="false" rows="18"
+            placeholder="Paste one or more transcript models (up to 25). The format is detected automatically; coordinates must match the selected assembly.&#10;&#10;GTF / GFF2 · tab-separated, 1-based · exon rows grouped by transcript_id&#10;chr17  mydata  exon  7668421  7669690  .  -  .  gene_id &quot;TP53&quot;; transcript_id &quot;iso1&quot;;&#10;chr17  mydata  exon  7670609  7670715  .  -  .  gene_id &quot;TP53&quot;; transcript_id &quot;iso1&quot;;&#10;&#10;GFF3 · tab-separated, 1-based · exon rows grouped by Parent&#10;chr17  mydata  exon  7668421  7669690  .  -  .  Parent=iso1&#10;&#10;BED12 · one model per line, 0-based start · blockCount, blockSizes, blockStarts&#10;chr17  7676193  7676622  iso1  0  -  7676193  7676622  0  3  79,22,102,  0,188,327,&#10;&#10;Exon list · 1-based, one model per line: name  chrom:start-end,start-end,…  (strand)&#10;iso1 chr17:7676194-7676272,7676382-7676403,7676521-7676622 (-)&#10;&#10;Junction list · 1-based intron per line; consecutive lines form one model, &gt;name starts a new one&#10;&gt;iso2&#10;chr17:7675237-7676193:-&#10;chr17:7676273-7676381:-"></textarea>
+          <div class="ja-iso-input-tools">
+            <label class="ja-iso-file">
+              <input type="file" id="ja-iso-file" name="file" accept=".gtf,.gff,.gff3,.bed,.txt,.tsv,.gz,text/plain">
+              <span>Upload file…</span>
+            </label>
+            <span id="ja-iso-file-name" class="ja-muted"></span>
+            <button type="button" id="ja-iso-clear" class="ja-btn-ghost">Clear</button>
+            <span class="ja-iso-limit ja-muted">≤ 25 models · ≤ 2 MB · .gz accepted</span>
+          </div>
+          <div class="ja-examples">
+            <span class="ja-examples-label">Try</span>
+            <div id="ja-iso-examples" class="ja-example-chips"></div>
+          </div>
+        </div>
+        <div class="ja-iso-options">
+          <label>Species &amp; assembly
+            <select name="assembly">
+              {% for build in assemblies %}
+                <option value="{{ build }}">{% if build == "GRCh38" %}Human · GRCh38 (hg38){% elif build == "GRCm39" %}Mouse · GRCm39 (mm39){% else %}Mouse · GRCm38 (mm10){% endif %}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Format
+            <select name="format">
+              <option value="auto">Detect automatically</option>
+              <option value="gtf">GTF / GFF2</option>
+              <option value="gff3">GFF3</option>
+              <option value="bed">BED (0-based)</option>
+              <option value="text">Coordinates (1-based)</option>
+            </select>
+          </label>
+          <label>Primary cohort<select name="cohort"></select></label>
+          <label>Compare with<select name="compare"></select></label>
+          <label>Reads / run ≥<input name="min_reads" type="number" value="4" min="1" max="1000000" required></label>
+          <label title="Long-read models are often a few bases off. An intron not observed exactly is moved to the best-supported observed junction within this distance.">Snap to observed junctions within
+            <select name="tolerance">
+              <option value="0">Exact only</option>
+              <option value="2">± 2 bp</option>
+              <option value="5">± 5 bp</option>
+              <option value="10">± 10 bp</option>
+            </select>
+          </label>
+          <button class="ja-primary ja-iso-run" type="submit">Analyse models →</button>
+        </div>
+      </div>
+    </form>
+
+    <div id="ja-iso-message" role="status" aria-live="polite"></div>
+    <section id="ja-iso-batch" class="ja-card-surface ja-iso-batch" hidden></section>
+    <section id="ja-iso-detail" hidden></section>
+  </div>
+</main>
+{% endblock %}

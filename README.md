@@ -63,7 +63,7 @@ with open("support.tsv", "w", encoding="utf-8", newline="") as handle:
 
 ## Installation and data release
 
-Python 3.11+ and DuckDB 1.4.4+ are required. The web extra uses Django 5.2 and Matplotlib 3.8+ for transcript figures. In an environment with those dependencies and setuptools/wheel already present, run from this project directory.
+Python 3.11+ and DuckDB 1.4.4+ are required. The web extra uses Django 5.2+ and Matplotlib 3.8+ for transcript figures. In an environment with those dependencies and setuptools/wheel already present, run from this project directory.
 
 ```zsh
 python -m pip install --no-index --no-deps --no-build-isolation -e '.[web]'
@@ -113,6 +113,10 @@ After each catalog build, run `junctionatlas --config NEW.toml index-cds` to ind
 After building a new catalog, run `junctionatlas --config NEW.toml index-studies` to add the optional local discovery index. It reads the matching Snaptron TSVs and writes `catalog.discovery.json` alongside `catalog.duckdb`. The index contains study abstracts and example sample attributes, GTEx organ labels and CCLE cell-line aliases. Study titles and accessions remain searchable without it. Search results show eligible records by sequencing strategy and allow switching to the other strategy.
 
 Run `junctionatlas --config NEW.toml index-samples` to add the optional sample index `catalog.samples.duckdb`. It reads `samples.tsv` of the compilations present in the catalog (srav3h, srav1m, ccle and gtexv2), checks their SHA-256 against the catalog, and publishes atomically. The index holds a run title, curated attributes, sex and age, plus CCLE cell-line facts (disease, site, stage, sex, age, ethnicity and provider) keyed by the catalog's cell-line label. Archive bookkeeping and placeholder values such as NA or missing are dropped, and attributes are capped at 600 characters. GTEx records show the tissue, Hardy scale, RIN and center. The server attaches the index read-only only when it matches the catalog. Without it, `runs` returns null for these fields and `sample_index` is false.
+
+## Isoform check
+
+`/isoform/` (and `JunctionAtlas.isoform(text, query, fmt="auto", tolerance=0, limit=25)`) compares transcript models with the reference and the compilations. Input is GTF/GFF2, GFF3, BED12 or BED6 (0-based), an exon list (`name chr17:7668421-7669690,7670609-7670715 (-)`) or junction lines (`chr17:7675237-7676193:-`, grouped into one model; `>name` starts another), as text or an upload of at most 2 MB, optionally gzipped. Gaps under 25 bp are merged as alignment gaps; a missing strand is inferred from annotated sites and observed junctions; `tolerance` (0–20 bp) snaps unobserved introns to the best-supported observed junction. Each model gets a SQANTI-style class (FSM, ISM, NIC, NNC, fusion, genic, antisense, intergenic, mono-exon, junction-set), the closest reference transcript and a list of differences, and per cohort: per-intron qualifying runs and studies, runs carrying every novel junction (`novel_runs`), runs carrying the full chain (`all_runs`), a histogram of introns detected per eligible run, and studies (tissues for GTEx) ranked by those runs. The endpoint is `POST api/v1/isoform/` with `text` or `file`, `format`, `tolerance` and the usual cohort parameters. Co-detection in one run is consistent with, but does not phase, the junctions of a model.
 
 ## Django integration
 

@@ -160,7 +160,7 @@ class CatalogBuildTest(unittest.TestCase):
                 [('An RNA "study"',)],
             )
             self.assertEqual(
-                db.sql("SELECT count(*) FROM junction_files").fetchone(), (15,)
+                db.execute("SELECT count(*) FROM junction_files").fetchone(), (15,)
             )
 
     def test_unmapped_read_preserves_existing_catalog(self):

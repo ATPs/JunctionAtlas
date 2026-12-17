@@ -9,9 +9,13 @@
       </a>
       <span id="ja-reference" class="ja-ref-pill">Splice junction discovery</span>
       <div class="ja-head-right">
-        {% if request.path == help_url %}
-          <a class="ja-help-btn" href="{{ root }}">← Return to search</a>
-        {% else %}
+        {% if request.path != root %}
+          <a class="ja-help-btn" href="{{ root }}">← Junction search</a>
+        {% endif %}
+        {% if request.path != isoform_url %}
+          <a class="ja-help-btn" href="{{ isoform_url }}">Isoform check</a>
+        {% endif %}
+        {% if request.path != help_url %}
           <a class="ja-help-btn" href="{{ help_url }}">Help &amp; API</a>
         {% endif %}
       </div>

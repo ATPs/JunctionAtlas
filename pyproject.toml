@@ -8,10 +8,10 @@ version = "0.1.0"
 description = "Investigate splice junctions against local Snaptron Parquet collections"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["duckdb>=1.4.4,<2"]
+dependencies = ["duckdb>=1.4.4"]
 
 [project.optional-dependencies]
-web = ["Django>=5.2,<6", "matplotlib>=3.8,<4"]
+web = ["Django>=5.2", "matplotlib>=3.8"]
 liftover = ["numpy>=1.26", "pyarrow>=15"]
 
 [project.scripts]

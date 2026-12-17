@@ -12,6 +12,7 @@
       <a href="#mouse">Mouse assemblies</a>
       <a href="#overview">Reading the tracks</a>
       <a href="#isoforms">Transcript figures</a>
+      <a href="#isoform-check">Isoform check</a>
       <a href="#novel">Novel candidates</a>
       <a href="#junctions">Junction evidence</a>
       <a href="#cohorts">Finding samples</a>
@@ -56,6 +57,24 @@
       <p><strong>Proportional</strong> places features by genomic distance. <strong>Compressed introns</strong> caps each long gap that is intronic across the displayed models. Exons stay aligned across rows. Changing the selected transcripts can change the shared gaps. Use proportional mode for measurements. Transcription direction displays 5′ to 3′, reversing the genomic axis for minus-strand genes.</p>
       <p>Drag across the preview to zoom on either scale. <strong>Undo zoom</strong> returns to the previous interval. <strong>Fit gene</strong> restores the full locus. Toggle <strong>Show CDS</strong> or set intron thickness from 0.25 to 3 points. Downloads retain the zoom, selected transcripts and styling.</p>
       <p>Set the final width in inches and font size in points. Adjust row spacing, title, colors, exon numbers, arrows and axis. For a narrow panel, reduce the number of rows or shorten the title. The preview uses the same drawing settings as the exports. PDF and SVG retain vector shapes. PNG uses the chosen DPI. If a large PNG exceeds the pixel budget, reduce DPI or export a vector file.</p>
+      <h2 id="isoform-check">Checking new transcript models</h2>
+      <p><a href="{{ isoform_url }}">Isoform check</a> takes transcript models you assembled, for example from long reads, and asks two questions: how new is each model compared with GENCODE, and in which runs, studies, tissues or cell lines are its junctions found? Paste text or upload a file of up to 2 MB (gzip accepted) with at most 25 models. Use the Python API for larger sets.</p>
+      <table>
+        <thead><tr><th>Format</th><th>Example</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>GTF / GFF2</td><td><code>chr17 src exon 7668421 7669690 . - . transcript_id "iso1";</code></td><td>Exons are grouped by <code>transcript_id</code>. CDS rows are used only when a transcript has no exon rows.</td></tr>
+          <tr><td>GFF3</td><td><code>chr17 src exon 7668421 7669690 . - . Parent=iso1</code></td><td>Exons are grouped by <code>Parent</code>. Names come from the mRNA or transcript row.</td></tr>
+          <tr><td>BED12, BED6</td><td><code>chr17 7676193 7676622 iso1 0 - … 3 79,22,102, 0,188,327,</code></td><td>0-based, half-open. Without blocks, BED lines sharing a name are the exons of one model.</td></tr>
+          <tr><td>Exon list</td><td><code>iso1 chr17:7668421-7669690,7670609-7670715 (-)</code></td><td>1-based inclusive exons, one model per line. Do not use thousands separators.</td></tr>
+          <tr><td>Junction list</td><td><code>chr17:7675237-7676193:-</code> (one per line)</td><td>Consecutive junction lines form one model; start a new one with <code>&gt;name</code>. Terminal exons are unknown.</td></tr>
+        </tbody>
+      </table>
+      <p>Chromosome names such as <code>17</code>, <code>chr17</code> and <code>MT</code> are normalised. Gaps shorter than 25 bp are treated as alignment gaps, not introns. If the strand is missing, it is inferred from annotated splice sites and observed junctions. Long-read models are often a few bases off; <strong>Snap to observed junctions</strong> moves an intron that is not observed exactly to the best-supported observed junction within ±2, 5 or 10 bp and reports the shift.</p>
+      <h3>How new is the model?</h3>
+      <p>Classes follow SQANTI conventions against the selected GENCODE release. <strong>FSM</strong>: the whole intron chain matches a reference transcript. <strong>ISM</strong>: a consecutive part of a reference chain. <strong>NIC</strong>: every splice site is annotated but combined in a new way, as in exon skipping. <strong>NNC</strong>: at least one splice site is new. Other classes are fusion, genic without shared sites, antisense, intergenic, mono-exonic and junction set (overlapping junctions checked one by one). The closest reference transcript shares the most introns, then the most splice sites and exonic bases. The differences list names skipped exons, alternative donors and acceptors with their shift in transcript direction, new or borrowed exons (with a reading-frame hint), retained introns and changed ends. Each intron also shows its reference status, motif and Snaptron annotation flag.</p>
+      <h3>Where is it found?</h3>
+      <p>Every intron is counted like an exact junction search: runs with at least the chosen number of reads among eligible runs. A run that contains <strong>every novel junction</strong> of the model is the most direct support for what makes the model new; a run with the <strong>full intron chain</strong> contains all of its junctions. The histogram shows how many of the model's introns each run detects, and the table lists studies (tissues for GTEx) with the share of their runs that carry the novel junctions or the full chain. Select an intron to open its full evidence, sample descriptions and splice-site usage in the junction browser.</p>
+      <p>Short reads cannot link distant junctions on one molecule. A run with every junction is consistent with the model but does not prove it. Transcript starts and ends, retained introns and single-exon models cannot be confirmed from junction counts. Long chains are rarely complete in one run, even for well-expressed reference transcripts, because of uneven coverage.</p>
       <h2 id="novel">Finding junctions outside the catalog</h2>
       <p>Open <a href="{{ root }}?q=STMN2&amp;tab=novel">Novel candidates</a> to see observed pairs absent from the selected stranded GENCODE introns. The bars count all qualifying candidates. The arcs show the current page. Select a bar to filter the table and arcs, then select an arc or row for evidence.</p>
       <ul>
