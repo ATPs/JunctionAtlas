@@ -97,19 +97,23 @@ field('compare').addEventListener('change', () => {
   }
 });
 
+function applyExample(ex) {
+  clearFile();
+  field('text').value = ex.text;
+  field('format').value = ex.format;
+  if (field('assembly').value !== 'GRCh38' && [...field('assembly').options].some(o => o.value === 'GRCh38')) {
+    field('assembly').value = 'GRCh38';
+    fillCohorts(field('cohort').value, field('compare').value);
+  }
+}
+
 $('iso-examples').replaceChildren(
   ...EXAMPLES.map(ex => el('button', {
     type: 'button',
     className: 'ja-eg-chip',
     title: 'Human GRCh38 example',
     onClick: () => {
-      clearFile();
-      field('text').value = ex.text;
-      field('format').value = ex.format;
-      if (field('assembly').value !== 'GRCh38' && [...field('assembly').options].some(o => o.value === 'GRCh38')) {
-        field('assembly').value = 'GRCh38';
-        fillCohorts('bulk', 'gtex');
-      }
+      applyExample(ex);
       form.requestSubmit();
     },
   }, ex.label)),
@@ -194,14 +198,18 @@ function shareState() {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  const data = new FormData(form);
   const file = $('iso-file').files[0];
+  if (!file && !field('text').value.trim()) {
+    if ([...field('assembly').options].some(o => o.value === 'GRCh38')) {
+      applyExample(EXAMPLES[0]);
+    } else {
+      renderFailure($('iso-message'), new Error('Paste a model or upload a file.'));
+      return;
+    }
+  }
+  const data = new FormData(form);
   if (file) data.delete('text');
   else data.delete('file');
-  if (!file && !String(data.get('text') || '').trim()) {
-    renderFailure($('iso-message'), new Error('Paste a model or upload a file.'));
-    return;
-  }
   $('iso-message').replaceChildren(el('div', {className: 'ja-alert ja-alert-loading'}, 'Comparing with the reference and counting supporting runs…'));
   form.querySelector('.ja-iso-run').disabled = true;
   try {
