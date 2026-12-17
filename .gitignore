@@ -13,3 +13,7 @@ __pycache__/
 !.env.example
 /junctionatlas.toml
 *.duckdb*
+
+# Local agent notes and machine-specific settings
+.local/
+AGENTS.md

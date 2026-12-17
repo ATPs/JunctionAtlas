@@ -436,6 +436,8 @@ export function cohortFilters(query) {
     .filter(k => query[k]).map(k => [k, query[k]]));
 }
 
+let paletteCount = 0;
+
 export function plotPalette(colors, labels, redraw, defaults = {...colors}) {
   const inputs = Object.entries(labels).map(([name, label]) => {
     const input = el('input', {type: 'color', value: colors[name]});
@@ -446,9 +448,13 @@ export function plotPalette(colors, labels, redraw, defaults = {...colors}) {
     });
     return {name, input, control: el('label', null, label, input)};
   });
-  return el('details', {className: 'ja-plot-style'},
-    el('summary', null, 'Plot colors'),
-    el('div', {className: 'ja-palette'}, ...inputs.map(item => item.control),
+  const panel = el('div', {
+    id: `ja-plot-palette-${++paletteCount}`,
+    className: 'ja-palette ja-plot-palette',
+    popover: 'auto',
+    role: 'group',
+    'aria-label': 'Plot colors',
+  }, ...inputs.map(item => item.control),
       el('button', {
         type: 'button', className: 'ja-btn-ghost', onClick: () => {
           for (const {name, input} of inputs) {
@@ -457,8 +463,34 @@ export function plotPalette(colors, labels, redraw, defaults = {...colors}) {
           redraw();
         },
       }, 'Reset colors'),
-    ),
   );
+  const button = el('button', {
+    type: 'button', className: 'ja-btn-ghost', popovertarget: panel.id,
+  }, 'Plot colors');
+  const wrapper = el('div', {className: 'ja-plot-style'}, button, panel);
+
+  panel.addEventListener('toggle', () => {
+    if (!panel.matches(':popover-open')) return;
+    const anchor = button.getBoundingClientRect();
+    const edge = 8;
+    const viewportWidth = document.documentElement.clientWidth;
+    const left = Math.max(edge, Math.min(anchor.left, viewportWidth - panel.offsetWidth - edge));
+    const below = innerHeight - anchor.bottom - edge;
+    const above = anchor.top - edge;
+    const placeAbove = panel.scrollHeight > below && above > below;
+    const height = Math.max(1, placeAbove ? above : below);
+    panel.style.maxHeight = `${height}px`;
+    panel.style.left = `${left + scrollX}px`;
+    panel.style.top = `${scrollY + (placeAbove ? anchor.top - panel.offsetHeight : anchor.bottom)}px`;
+  });
+
+  wrapper.addEventListener('pointerleave', event => {
+    if (event.pointerType !== 'mouse' || !panel.matches(':popover-open')) return;
+    // Opening the browser's color picker can move the pointer out of the page.
+    if (!event.relatedTarget && inputs.some(({input}) => document.activeElement === input)) return;
+    panel.hidePopover();
+  });
+  return wrapper;
 }
 
 export function labelCohorts(json, params, names) {

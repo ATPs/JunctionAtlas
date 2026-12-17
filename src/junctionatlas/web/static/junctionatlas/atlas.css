@@ -1081,25 +1081,35 @@
   max-width: 100%;
 }
 
-.ja .ja-plot-style {
-  padding: 5px 9px;
+.ja .ja-plot-style button:has(+ :popover-open) {
+  background: var(--green-soft);
+}
+
+.ja .ja-plot-palette {
+  position: absolute;
+  inset: auto;
+  width: min(264px, calc(100vw - 24px));
+  margin: 0;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+  overflow-y: auto;
 }
 
-.ja .ja-plot-style summary {
-  cursor: pointer;
-  font-weight: 600;
+.ja .ja-plot-palette:not(:popover-open) {
+  display: none;
 }
 
-.ja .ja-plot-style .ja-palette {
+.ja .ja-plot-palette:popover-open {
+  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
-  margin-top: 8px;
 }
 
-.ja .ja-plot-style input[type="color"] {
+.ja .ja-plot-palette input[type="color"] {
   width: 100%;
   min-width: 0;
   cursor: pointer;
