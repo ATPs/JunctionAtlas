@@ -195,6 +195,22 @@ class UsageTests(Fixture):
         self.assertGreaterEqual(len(rows), 2)
         self.assertIn("chr1:100-200:-", rows[1])
 
+    def test_project_samples_lists_and_filters_runs_for_study_and_tissue(self):
+        study_res = self.atlas.project_samples("bulk", "study", "SRPA", page=1, size=10)
+        self.assertEqual(study_res["total"], 2)
+        self.assertEqual({r["run"] for r in study_res["rows"]}, {"SRR1", "SRR2"})
+        filtered = self.atlas.project_samples("bulk", "study", "SRPA", text="SRR2")
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(filtered["rows"][0]["run"], "SRR2")
+        gtex_res = self.atlas.project_samples("gtex", "tissue", "Brain - Cortex")
+        self.assertEqual(gtex_res["total"], 2)
+        ccle_res = self.atlas.project_samples("ccle", "cell_line", "K562_BLOOD")
+        self.assertEqual(ccle_res["total"], 1)
+        with self.assertRaises(QueryError):
+            self.atlas.project_samples("bulk", "tissue", "Brain - Cortex")
+        with self.assertRaises(QueryError):
+            self.atlas.project_samples("bulk", "study", "")
+
 
 class SortTests(Fixture):
     REGION = dict(mode="contained", rank="all", compare="gtex", size=50)

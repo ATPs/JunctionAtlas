@@ -170,6 +170,110 @@ class JunctionAtlas:
         with self._connection() as (db, _):
             return catalog_options(db, self.config, query, field)
 
+    def project_samples(self, cohort, field, value, page=1, size=25, text=""):
+        """Paginated eligible runs and sample metadata for one study, tissue or cell line."""
+        q = Query("project", cohort=cohort, compare="")
+        if field not in ("study", "tissue", "cell_line") or (field == "tissue") != (
+            q.cohort == "gtex"
+        ):
+            raise QueryError("Choose a filter available for this cohort.")
+        if not isinstance(value, str) or not value.strip() or len(value) > 256:
+            raise QueryError("Select a study, tissue or cell line.")
+        if not 1 <= page <= 100000 or not 1 <= size <= 100:
+            raise QueryError("Invalid sample page or page size.")
+        if len(text) > 160:
+            raise QueryError("Search text is too long.")
+        value = value.strip()
+        text = text.strip()
+        with self._connection() as (c, _):
+            dataset = source.dataset_for(self.config, q)
+            if dataset == "srav1m" and field != "study":
+                raise QueryError("Mouse samples can be selected by study.")
+            where, args = source.cohort_filter(q, dataset)
+            where = f"{where} AND junction_count>0 AND {field}=?"
+            args = [*args, value]
+            with samples.attached(c, self.config) as indexed:
+                cols = [
+                    "s.rail_id",
+                    "s.run",
+                    "s.sample_id",
+                    "s.donor",
+                    "s.study",
+                    "s.tissue",
+                    "s.cell_line",
+                    "s.junction_count",
+                ]
+                joins = []
+                join_args = []
+                for column in ("title", "attributes", "sex", "age"):
+                    cols.append(
+                        f"si.{column} AS {column}"
+                        if indexed
+                        else f"NULL::VARCHAR AS {column}"
+                    )
+                if indexed:
+                    joins.append(
+                        f"LEFT JOIN {samples.ALIAS}.sample_info si "
+                        "ON si.dataset=? AND si.rail_id=s.rail_id"
+                    )
+                    join_args.append(dataset)
+                for column in samples.CELL_LINE_FIELDS:
+                    cols.append(
+                        f"cl.{column} AS cl_{column}"
+                        if indexed
+                        else f"NULL::VARCHAR AS cl_{column}"
+                    )
+                cols.append(
+                    "cl.cell_line IS NOT NULL AS cl_found"
+                    if indexed
+                    else "false AS cl_found"
+                )
+                if indexed:
+                    joins.append(
+                        f"LEFT JOIN {samples.ALIAS}.cell_lines cl ON cl.cell_line=s.cell_line"
+                    )
+                text_cond = ""
+                text_args = []
+                if text:
+                    needle = text.casefold()
+                    fields = ["s.run", "s.sample_id", "s.donor", "s.tissue", "s.cell_line"]
+                    if indexed:
+                        fields.extend(["si.title", "si.attributes", "cl.disease", "cl.site"])
+                    checks = " OR ".join(
+                        f"instr(lower(coalesce({col}, '')), ?) > 0" for col in fields
+                    )
+                    text_cond = f" WHERE ({checks})"
+                    text_args = [needle] * len(fields)
+                sql = (
+                    f"WITH base AS (SELECT * FROM samples WHERE {where}) "
+                    f"SELECT {','.join(cols)}, count(*) OVER() AS total "
+                    f"FROM base s {' '.join(joins)}"
+                    f"{text_cond} "
+                    "ORDER BY s.junction_count DESC, s.rail_id LIMIT ? OFFSET ?"
+                )
+                rows = locus.rows(
+                    c,
+                    sql,
+                    [*args, *join_args, *text_args, size, (page - 1) * size],
+                )
+            total = rows[0]["total"] if rows else 0
+            for r in rows:
+                r.pop("total", None)
+                found = r.pop("cl_found")
+                facts = {k: r.pop(f"cl_{k}") for k in samples.CELL_LINE_FIELDS}
+                r["cell_line_info"] = facts if found else None
+            return dict(
+                cohort=q.cohort,
+                dataset=dataset,
+                field=field,
+                value=value,
+                total=total,
+                page=page,
+                size=size,
+                sample_index=indexed,
+                rows=rows,
+            )
+
     def options(self, q, field, prefix=""):
         with self._connection() as (c, _):
             return source.options(c, self.config, q, field, prefix)

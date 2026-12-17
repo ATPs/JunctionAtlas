@@ -12,6 +12,9 @@
         {% if request.path != root %}
           <a class="ja-help-btn" href="{{ root }}">← Junction search</a>
         {% endif %}
+        {% if browse_url and request.path != browse_url %}
+          <a class="ja-help-btn" href="{{ browse_url }}">Browse</a>
+        {% endif %}
         {% if request.path != isoform_url %}
           <a class="ja-help-btn" href="{{ isoform_url }}">Isoform check</a>
         {% endif %}

@@ -1,0 +1,89 @@
+{% extends shell %}
+{% load static %}
+{% block page_title %}Browse projects · JunctionAtlas{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}?v={{ asset_v }}">
+{% include "junctionatlas/importmap.html" %}
+<script type="module" src="{% static 'junctionatlas/browse.js' %}?v={{ asset_v }}"></script>
+{% endblock %}
+{% block content %}
+<main class="ja" id="ja" data-root="{{ root }}" data-browse="{{ browse_url }}" data-isoform="{{ isoform_url }}">
+  {% include "junctionatlas/header.html" %}
+  <div class="ja-width ja-body">
+    <form id="ja-browse-form" class="ja-card-surface ja-browse-form" autocomplete="off">
+      <div class="ja-browse-intro">
+        <div>
+          <h1>Browse projects &amp; cohorts</h1>
+          <p class="ja-muted">
+            Explore SRA studies, GTEx tissues, and CCLE cell lines directly. Preview sample metadata, open splicing results for any gene or region, or compare two projects side by side.
+          </p>
+        </div>
+        <div class="ja-browse-gene-box">
+          <label class="ja-combobox-wrap">Target gene or region when opening results
+            <div class="ja-input-wrap">
+              <input
+                id="ja-browse-gene"
+                name="q"
+                maxlength="160"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
+                aria-controls="ja-browse-suggest"
+                placeholder="STMN2, TP53, MAPT or chr8:79613938-79615701 (+)"
+              >
+              <div id="ja-browse-suggest" class="ja-suggest-menu" role="listbox" hidden></div>
+            </div>
+          </label>
+          <div id="ja-browse-gene-chips" class="ja-example-chips"></div>
+        </div>
+      </div>
+
+      <div class="ja-browse-controls">
+        <label class="ja-field-assembly">Species &amp; assembly
+          <select name="assembly">
+            {% for build in assemblies %}
+              <option value="{{ build }}">{% if build == "GRCh38" %}Human · GRCh38 (hg38){% elif build == "GRCm39" %}Mouse · GRCm39 (mm39){% else %}Mouse · GRCm38 (mm10){% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Collection
+          <select name="collection"></select>
+        </label>
+        <label class="ja-grow">Filter projects by keyword, accession (SRP / PRJNA / GSE), tissue or cell line
+          <input type="search" name="text" maxlength="160" placeholder="e.g. TDP-43, brain, leukemia, SRP156452, GSE…">
+        </label>
+        <label class="ja-inline-label">Per page
+          <select name="size">
+            <option value="12">12</option>
+            <option value="24" selected>24</option>
+            <option value="48">48</option>
+          </select>
+        </label>
+        <button type="submit" class="ja-primary">Search</button>
+        <button type="button" id="ja-browse-clear" class="ja-btn-ghost">Reset</button>
+      </div>
+
+      <div class="ja-examples">
+        <span class="ja-examples-label">Topics</span>
+        <div id="ja-browse-topics" class="ja-example-chips"></div>
+      </div>
+    </form>
+
+    <section id="ja-browse-tray" class="ja-card-surface ja-browse-tray" hidden></section>
+    <div id="ja-browse-message" role="status" aria-live="polite"></div>
+
+    <section id="ja-browse-samples" class="ja-card-surface ja-browse-samples" hidden></section>
+
+    <section class="ja-card-surface ja-browse-results">
+      <div class="ja-bar">
+        <div>
+          <h2 id="ja-browse-title">Projects</h2>
+          <p id="ja-browse-summary" class="ja-muted" role="status"></p>
+        </div>
+      </div>
+      <div id="ja-browse-grid" class="ja-browse-grid"></div>
+      <div id="ja-browse-pages"></div>
+    </section>
+  </div>
+</main>
+{% endblock %}

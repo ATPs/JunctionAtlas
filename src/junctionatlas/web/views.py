@@ -91,6 +91,7 @@ def _page(request, template):
             ),
             "assemblies": assemblies,
             "root": reverse(f"{namespace}:index"),
+            "browse_url": reverse(f"{namespace}:browse_page"),
             "help_url": reverse(f"{namespace}:help"),
             "isoform_url": reverse(f"{namespace}:isoform"),
             "asset_v": _asset_version(),
@@ -101,6 +102,11 @@ def _page(request, template):
 @require_GET
 def index(request):
     return _page(request, "junctionatlas/index.html")
+
+
+@require_GET
+def browse_page(request):
+    return _page(request, "junctionatlas/browse.html")
 
 
 @require_GET
@@ -276,11 +282,32 @@ def browse(request):
             log.exception("BioProject enrichment unavailable")
     try:
         page = int(params.get("page", 1))
+        size = int(params.get("size", 12))
     except ValueError:
-        raise QueryError("Invalid search page.") from None
-    data = search_options(entries, params.get("text", "").strip(), projects, page)
+        raise QueryError("Invalid search page or size.") from None
+    if not 1 <= size <= 48:
+        raise QueryError("Page size must be between 1 and 48.")
+    data = search_options(entries, params.get("text", "").strip(), projects, page, size)
     data["enriched"] = bool(projects)
     return data
+
+
+@endpoint
+def project_samples(request):
+    params = request.GET
+    try:
+        page = int(params.get("page", 1))
+        size = int(params.get("size", 25))
+    except ValueError:
+        raise QueryError("Invalid sample page or size.") from None
+    return atlas(params).project_samples(
+        params.get("cohort", "bulk"),
+        params.get("field", "study"),
+        params.get("value", ""),
+        page=page,
+        size=size,
+        text=params.get("text", ""),
+    )
 
 
 @endpoint

@@ -4,10 +4,12 @@ from . import views
 app_name = "junctionatlas"
 urlpatterns = [
     path("", views.index, name="index"),
+    path("browse/", views.browse_page, name="browse_page"),
     path("help/", views.help_page, name="help"),
     path("isoform/", views.isoform_page, name="isoform"),
     path("api/v1/isoform/", views.isoform, name="isoform_api"),
     path("api/v1/browse/", views.browse, name="browse"),
+    path("api/v1/project-samples/", views.project_samples, name="project_samples"),
     path("api/v1/transcripts/", views.transcripts, name="transcripts"),
     path("api/v1/figure/", views.figure, name="figure"),
     path("api/v1/srav1m/liftover/<int:identifier>/", views.mapping, name="mapping"),
