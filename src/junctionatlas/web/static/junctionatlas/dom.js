@@ -439,15 +439,38 @@ export function cohortFilters(query) {
 let paletteCount = 0;
 
 export function plotPalette(colors, labels, redraw, defaults = {...colors}) {
+  const isDefault = () => Object.keys(labels).every(
+    name => String(colors[name]).toLowerCase() === String(defaults[name]).toLowerCase(),
+  );
+  const swatches = new Map();
+  let resetBtn;
+  const syncState = () => {
+    for (const [name, dot] of swatches) dot.style.background = colors[name];
+    if (resetBtn) resetBtn.disabled = isDefault();
+  };
   const inputs = Object.entries(labels).map(([name, label]) => {
     const input = el('input', {type: 'color', value: colors[name]});
     input.value = colors[name];
     input.addEventListener('input', () => {
       colors[name] = input.value;
+      syncState();
       redraw();
     });
+    swatches.set(name, el('span', {className: 'ja-color-swatch', style: {background: colors[name]}}));
     return {name, input, control: el('label', null, label, input)};
   });
+  resetBtn = el('button', {
+    type: 'button',
+    className: 'ja-btn-ghost',
+    disabled: isDefault(),
+    onClick: () => {
+      for (const {name, input} of inputs) {
+        colors[name] = input.value = defaults[name];
+      }
+      syncState();
+      redraw();
+    },
+  }, 'Reset colors');
   const panel = el('div', {
     id: `ja-plot-palette-${++paletteCount}`,
     className: 'ja-palette ja-plot-palette',
@@ -455,40 +478,52 @@ export function plotPalette(colors, labels, redraw, defaults = {...colors}) {
     role: 'group',
     'aria-label': 'Plot colors',
   }, ...inputs.map(item => item.control),
-      el('button', {
-        type: 'button', className: 'ja-btn-ghost', onClick: () => {
-          for (const {name, input} of inputs) {
-            colors[name] = input.value = defaults[name];
-          }
-          redraw();
-        },
-      }, 'Reset colors'),
+    el('div', {className: 'ja-plot-palette-foot'},
+      resetBtn,
+      el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => panel.hidePopover()}, 'Done'),
+    ),
   );
   const button = el('button', {
-    type: 'button', className: 'ja-btn-ghost', popovertarget: panel.id,
-  }, 'Plot colors');
+    type: 'button',
+    className: 'ja-btn-ghost ja-plot-colors-btn',
+    popovertarget: panel.id,
+    'aria-expanded': 'false',
+  },
+    el('span', {className: 'ja-color-swatches', 'aria-hidden': 'true'}, ...swatches.values()),
+    'Plot colors',
+  );
   const wrapper = el('div', {className: 'ja-plot-style'}, button, panel);
 
-  panel.addEventListener('toggle', () => {
-    if (!panel.matches(':popover-open')) return;
+  function positionPanel() {
+    if (!panel.isConnected || !panel.matches(':popover-open')) {
+      window.removeEventListener('resize', positionPanel);
+      return;
+    }
+    panel.style.maxHeight = '';
     const anchor = button.getBoundingClientRect();
     const edge = 8;
+    const gap = 6;
     const viewportWidth = document.documentElement.clientWidth;
     const left = Math.max(edge, Math.min(anchor.left, viewportWidth - panel.offsetWidth - edge));
-    const below = innerHeight - anchor.bottom - edge;
-    const above = anchor.top - edge;
+    const below = innerHeight - anchor.bottom - gap - edge;
+    const above = anchor.top - gap - edge;
     const placeAbove = panel.scrollHeight > below && above > below;
     const height = Math.max(1, placeAbove ? above : below);
     panel.style.maxHeight = `${height}px`;
     panel.style.left = `${left + scrollX}px`;
-    panel.style.top = `${scrollY + (placeAbove ? anchor.top - panel.offsetHeight : anchor.bottom)}px`;
-  });
+    panel.style.top = `${scrollY + (placeAbove ? anchor.top - gap - panel.offsetHeight : anchor.bottom + gap)}px`;
+  }
 
-  wrapper.addEventListener('pointerleave', event => {
-    if (event.pointerType !== 'mouse' || !panel.matches(':popover-open')) return;
-    // Opening the browser's color picker can move the pointer out of the page.
-    if (!event.relatedTarget && inputs.some(({input}) => document.activeElement === input)) return;
-    panel.hidePopover();
+  panel.addEventListener('toggle', () => {
+    const open = panel.matches(':popover-open');
+    button.setAttribute('aria-expanded', String(open));
+    if (open) {
+      syncState();
+      positionPanel();
+      window.addEventListener('resize', positionPanel);
+    } else {
+      window.removeEventListener('resize', positionPanel);
+    }
   });
   return wrapper;
 }

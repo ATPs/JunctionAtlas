@@ -126,7 +126,8 @@ function renderGroups(data) {
   const browse = $('browse-runs');
   browse.href = browseUrl(q.cohort, kind, project, extra);
   browse.textContent = editable ? 'Edit run groups' : 'Browse runs';
-  rootEl.querySelector('.ja-head a[data-browse-link]').href = browse.href;
+  const headBrowse = rootEl.querySelector('.ja-head a[data-browse-link]');
+  if (headBrowse) headBrowse.href = browse.href;
   const either = q.rank === 'either' && ['overview', 'junctions'].includes(currentTab);
   $('min-runs-label').textContent = either ? 'Either group ≥' : 'Primary runs ≥';
   const summary = $('group-summary');
@@ -488,6 +489,16 @@ form.onsubmit = event => {
   submit(false, nextMode === 'exact' ? 'evidence' : 'overview');
 };
 
+function syncRankOptions() {
+  const rankSel = field('rank');
+  const hasCompare = Boolean(field('compare').value);
+  const cohortVal = field('cohort').value;
+  const eitherOpt = rankSel.querySelector('[value="either"]');
+  if (eitherOpt) eitherOpt.disabled = !hasCompare;
+  const recurringOpt = rankSel.querySelector('[value="recurring"]');
+  if (recurringOpt) recurringOpt.disabled = cohortVal === 'gtex' || cohortVal === 'ccle';
+}
+
 for (const key of ['cohort', 'compare', 'min_runs', 'min_reads', 'rank']) {
   field(key).onchange = () => {
     if (key === 'cohort' || key === 'compare') {
@@ -498,6 +509,7 @@ for (const key of ['cohort', 'compare', 'min_runs', 'min_reads', 'rank']) {
         field('rank').value = 'balanced';
       }
       if (!field('compare').value && field('rank').value === 'either') field('rank').value = 'prevalent';
+      syncRankOptions();
       finder.restore(values);
     }
     submit(key !== 'rank');
@@ -505,6 +517,11 @@ for (const key of ['cohort', 'compare', 'min_runs', 'min_reads', 'rank']) {
 }
 
 $('reset').onclick = () => {
+  if (field('compare').value && field('compare').value === field('cohort').value) {
+    field('compare').value = '';
+    if (field('rank').value === 'either') field('rank').value = 'balanced';
+  }
+  syncRankOptions();
   finder.restore();
   submit(true);
 };
@@ -546,6 +563,7 @@ function restore() {
   if ($('page-size') && p.size) {
     $('page-size').value = String(p.size);
   }
+  syncRankOptions();
   finder.restore(p);
   if (!p.q) {
     p.q = field('q').value = builds[p.assembly].gene;
@@ -1180,6 +1198,8 @@ function locusFigure(d) {
     render();
   })();
 
+  const formatWeight = v => `${Number(v).toFixed(2).replace(/\.00$/, '.0')}×`;
+  const weightReadout = el('strong', {className: 'ja-mono'}, formatWeight(evidenceWeight));
   return el(
     'section',
     {className: 'ja-card-surface ja-locus-figure'},
@@ -1195,10 +1215,17 @@ function locusFigure(d) {
       el('label', {className: 'ja-check ja-toolbar-check'}, el('input', {
         type: 'checkbox', checked: evidenceCDS, onChange: e => { evidenceCDS = e.target.checked; render(); },
       }), 'Thick CDS'),
-      el('label', null, 'Arc weight', el('input', {
-        type: 'range', min: '0.5', max: '2.5', step: '0.25', value: evidenceWeight,
-        onInput: e => { evidenceWeight = Number(e.target.value); render(); },
-      })),
+      el('label', {className: 'ja-range-label'},
+        el('span', null, 'Arc weight ', weightReadout),
+        el('input', {
+          type: 'range', min: '0.5', max: '2.5', step: '0.25', value: evidenceWeight,
+          onInput: e => {
+            evidenceWeight = Number(e.target.value);
+            weightReadout.textContent = formatWeight(evidenceWeight);
+            render();
+          },
+        }),
+      ),
       plotPalette(evidenceColors, {
         exon: 'Exons', cds: 'CDS', boundary: 'Flanking exons', pair: 'Reference arc', outside: 'Outside reference arc',
       }, render, EVIDENCE_COLORS),
@@ -1325,6 +1352,9 @@ async function loadEvidence() {
         refBadge(row.reference),
         el('span', {className: 'ja-badge ja-badge-subtle'}, `${fmtSpan(row.lo, row.hi)} intron`),
         el('span', {className: 'ja-badge ja-badge-subtle'}, `≥${fmt(state.query.min_reads)} reads / run`),
+        row.tracks.length === 2
+          ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono', title: 'Difference in detection, primary minus comparison'}, `Δ ${deltaLabel(row.tracks)}`)
+          : null,
       ),
       el('h2', {className: 'ja-mono ja-evidence-coord'}, `${row.chrom}:${pos(row)}`),
       el('div', {className: 'ja-site-chips'}, ...siteChips),

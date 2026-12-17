@@ -194,7 +194,7 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount, b
       card.append(el('a', {
         className: 'ja-pill-link',
         href: browseUrl(cohort(), kind.value, row.label),
-      }, 'Browse runs'));
+      }, cohort() === 'gtex' ? 'Browse records' : 'Browse runs'));
     }
 
     if (row.other) {
@@ -320,7 +320,7 @@ export function sampleFinder({$, names, field, request, submit, onFilterCount, b
       info.textContent = 'Use Edit run groups above to change the selected records, or clear all filters to search the full cohorts.';
       return;
     }
-    const order = cohort() === 'ccle' ? ['cancer_type', 'cell_line'] : fields;
+    const order = cohort() === 'ccle' ? ['cancer_type', 'cell_line', 'study'] : fields;
     for (const key of order) {
       if (selected[key + suffix()]) kind.add(new Option(labels[key], key));
     }

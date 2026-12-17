@@ -2,15 +2,18 @@
 import {el, fmtSpan} from './dom.js';
 
 export function fitWindow(view, bounds) {
-  const span = Math.min(bounds.hi - bounds.lo, view.hi - view.lo);
-  const lo = Math.max(bounds.lo, Math.min(bounds.hi - span, Math.round(view.lo)));
-  return {lo, hi: lo + Math.round(span)};
+  const minLo = Math.round(bounds.lo);
+  const maxHi = Math.round(bounds.hi);
+  const maxSpan = Math.max(1, maxHi - minLo);
+  const span = Math.max(1, Math.min(maxSpan, Math.round(view.hi - view.lo)));
+  const lo = Math.max(minLo, Math.min(maxHi - span, Math.round(view.lo)));
+  return {lo, hi: lo + span};
 }
 
-export function viewportControls(container, getWindow, setWindow, getBounds, fitLabel = 'Fit') {
+export function viewportControls(container, getWindow, setWindow, getBounds, fitLabel = 'Fit', isReversed = null) {
   let mode = 'pan';
   const pan = el('button', {
-    type: 'button', 'aria-pressed': 'true', title: 'Drag to move along the genome',
+    type: 'button', 'aria-pressed': 'true', title: 'Drag to move along the genome (Shift+drag for box zoom)',
     onClick: () => setMode('pan'),
   }, 'Pan');
   const select = el('button', {
@@ -31,7 +34,8 @@ export function viewportControls(container, getWindow, setWindow, getBounds, fit
     if (!bounds) return;
     const view = getWindow() || bounds;
     const span = view.hi - view.lo;
-    const mid = (view.lo + view.hi) / 2 + span * offset;
+    const dir = isReversed?.() ? -1 : 1;
+    const mid = (view.lo + view.hi) / 2 + span * offset * dir;
     const half = Math.max(1, span * factor) / 2;
     setWindow(fitWindow({lo: mid - half, hi: mid + half}, bounds));
   }
@@ -78,6 +82,9 @@ export function regionSelection(element, getMapping, onRegion) {
   selection.setAttribute('aria-hidden', 'true');
   const label = document.createElement('span');
   selection.append(label);
+  const panHud = document.createElement('div');
+  panHud.className = 'ja-drag-pan-hud';
+  panHud.setAttribute('aria-hidden', 'true');
   let drag;
   let moved = false;
 
@@ -90,6 +97,7 @@ export function regionSelection(element, getMapping, onRegion) {
   function finish() {
     window.removeEventListener('keydown', onKey);
     selection.remove();
+    panHud.remove();
     delete element.dataset.dragging;
     drag = null;
   }
@@ -118,20 +126,38 @@ export function regionSelection(element, getMapping, onRegion) {
     if (!bounds.width) return;
     const origin = (event.clientX - bounds.left) / bounds.width;
     if (origin < mapping.left || origin > mapping.right) return;
-    const mode = element.closest('[data-drag-mode]')?.dataset.dragMode || 'zoom';
-    drag = {origin, mapping, bounds, mode, pointer: event.pointerId, target: event.target};
+    const configured = element.closest('[data-drag-mode]')?.dataset.dragMode || 'zoom';
+    const mode = event.shiftKey ? 'zoom' : configured;
+    drag = {origin, mapping, bounds, mode, pointer: event.pointerId};
     window.addEventListener('keydown', onKey);
   });
   element.addEventListener('pointermove', event => {
     if (!drag || drag.pointer !== event.pointerId) return;
     const area = region(event);
     if (!moved && area.width < 6) return;
-    if (!moved) drag.target.setPointerCapture(event.pointerId);
+    if (!moved) {
+      try {
+        element.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic or detached pointers may not support capture.
+      }
+    }
     moved = true;
     element.dataset.dragging = drag.mode;
-    if (drag.mode === 'pan') return;
-    if (!selection.isConnected) document.body.append(selection);
     const bounds = element.getBoundingClientRect();
+    if (drag.mode === 'pan') {
+      const {mapping, origin} = drag;
+      const shift = coordinateAt(mapping, origin) - coordinateAt(mapping, (event.clientX - drag.bounds.left) / drag.bounds.width);
+      const nextLo = Math.max(1, Math.round(mapping.start + shift));
+      const nextHi = Math.max(nextLo, Math.round(mapping.end + shift));
+      if (!panHud.isConnected) document.body.append(panHud);
+      const top = Math.max(8, Math.min(innerHeight - 38, bounds.top + 8));
+      const center = Math.max(110, Math.min(innerWidth - 110, bounds.left + bounds.width / 2));
+      Object.assign(panHud.style, {left: `${center}px`, top: `${top}px`});
+      panHud.textContent = `Pan → ${nextLo.toLocaleString('en-US')} – ${nextHi.toLocaleString('en-US')} (${fmtSpan(nextLo, nextHi)})`;
+      return;
+    }
+    if (!selection.isConnected) document.body.append(selection);
     const top = Math.max(0, bounds.top);
     Object.assign(selection.style, {
       left: `${area.left}px`,

@@ -51,7 +51,7 @@ export function transcriptStudio({$, api, request}) {
     changeRegion(target);
   }
   regionSelection(image, () => mapping, navigate);
-  $('transcript-viewport').prepend(viewportControls(previewWrap, () => region, navigate, bounds, 'Fit gene'));
+  $('transcript-viewport').prepend(viewportControls(previewWrap, () => region, navigate, bounds, 'Fit gene', () => Boolean(mapping?.reverse)));
   $('undo-region').onclick = () => changeRegion(zoomHistory.pop());
 
   function sorted() {

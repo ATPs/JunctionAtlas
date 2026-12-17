@@ -347,6 +347,7 @@ function trayLaunchHref(tab = 'overview') {
   if (b) {
     params.compare = b.cohort;
     params[`${b.field}2`] = [...b.items.keys()].join('|');
+    if (tab === 'overview') params.rank = 'either';
   } else {
     const defaultCmp = field('assembly').value === 'GRCh38' ? (a.cohort === 'gtex' ? 'bulk' : 'gtex') : (a.cohort === 'smartseq' ? 'bulk' : 'smartseq');
     params.compare = defaultCmp;
@@ -414,11 +415,13 @@ function syncCardButtons() {
 
 function updateOpenLinks() {
   const geneLabel = targetGene();
+  const {cohort} = parseCollection();
+  const unit = cohort === 'gtex' ? 'records' : 'runs';
   for (const a of $('browse-grid').querySelectorAll('a[data-open-item]')) {
     const tab = a.dataset.openTab || 'overview';
     const override = a.dataset.overrideCohort || null;
     a.href = singleProjectHref({label: a.dataset.openItem}, tab, override);
-    if (tab === 'overview' && !override) a.textContent = `All runs · ${geneLabel} →`;
+    if (tab === 'overview' && !override) a.textContent = `All ${unit} · ${geneLabel} →`;
   }
   const trayMain = $('browse-tray').querySelector('[data-launch="tray-overview"]');
   if (trayMain) {
@@ -556,7 +559,7 @@ function renderCard(item) {
         className: 'ja-btn-soft ja-btn-sm',
         href: singleProjectHref(item, 'overview'),
         dataset: {openItem: item.label, openTab: 'overview'},
-      }, `All runs · ${geneLabel} →`)
+      }, `All ${cohort === 'gtex' ? 'records' : 'runs'} · ${geneLabel} →`)
     : item.other > 0
       ? el('a', {
           className: 'ja-primary ja-btn-sm',

@@ -97,7 +97,10 @@
         <p id="ja-run-warning" class="ja-alert ja-alert-warn" role="status" hidden></p>
         <div class="ja-run-launch">
           <p id="ja-run-status" role="status" aria-live="polite"></p>
-          <a id="ja-run-launch" class="ja-primary" hidden></a>
+          <div class="ja-action-group">
+            <button id="ja-run-swap" type="button" class="ja-btn-ghost" title="Swap groups A and B" hidden>Swap A ↔ B</button>
+            <a id="ja-run-launch" class="ja-primary" hidden></a>
+          </div>
         </div>
       </div>
       <div class="ja-run-control-bar">
@@ -119,7 +122,7 @@
           </label>
         </div>
         <div class="ja-run-page-actions">
-          <span>Add unassigned runs on this page</span>
+          <span id="ja-run-page-label">Add unassigned runs on this page</span>
           <button id="ja-run-page-a" type="button" class="ja-btn-ghost ja-assign" data-run-group="a">Add page to A</button>
           <button id="ja-run-page-b" type="button" class="ja-btn-ghost ja-assign" data-run-group="b">Add page to B</button>
         </div>

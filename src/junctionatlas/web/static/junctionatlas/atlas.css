@@ -1083,15 +1083,40 @@
 
 .ja .ja-plot-style button:has(+ :popover-open) {
   background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green-hover);
+}
+
+.ja .ja-plot-colors-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ja-color-swatches {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ja-color-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px rgba(15, 36, 46, 0.16);
+}
+
+.ja-color-swatch + .ja-color-swatch {
+  margin-left: -3px;
 }
 
 .ja .ja-plot-palette {
   position: absolute;
   inset: auto;
-  width: min(264px, calc(100vw - 24px));
+  width: min(272px, calc(100vw - 24px));
   margin: 0;
   padding: 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
@@ -1107,6 +1132,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
+  gap: 10px 12px;
 }
 
 .ja .ja-plot-palette input[type="color"] {
@@ -1114,6 +1140,22 @@
   min-width: 0;
   cursor: pointer;
   padding: 2px;
+}
+
+.ja-plot-palette-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.ja .ja-plot-palette-foot button {
+  flex: 1 1 0;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
 }
 
 .ja .ja-zoom-group button {
@@ -2218,6 +2260,20 @@
   padding: 4px 9px;
   border-radius: 5px;
   background: #102733;
+  color: #ffffff;
+  font: 12px var(--mono);
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+}
+
+.ja-drag-pan-hud {
+  position: fixed;
+  z-index: 2000;
+  transform: translateX(-50%);
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: rgba(16, 39, 51, 0.92);
   color: #ffffff;
   font: 12px var(--mono);
   white-space: nowrap;

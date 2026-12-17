@@ -67,8 +67,10 @@ export class ProjectRuns {
     this.sort = $('run-sort');
     this.status = $('run-status');
     this.launch = $('run-launch');
+    this.swap = $('run-swap');
     this.tally = $('run-tally');
     $('run-review').addEventListener('click', () => this.reveal(true));
+    if (this.swap) this.swap.addEventListener('click', () => this.swapGroups());
     this.table = $('run-rows');
     this.pager = $('run-pages');
     this.summary = $('run-summary');
@@ -91,7 +93,10 @@ export class ProjectRuns {
       this.searchTimer = setTimeout(() => this.loadPage(1), 230);
     });
     this.search.addEventListener('keydown', event => {
-      if (event.key === 'Enter') this.loadPage(1);
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.loadPage(1);
+      }
     });
     this.sort.addEventListener('change', () => this.loadPage(1));
     for (const key of GROUPS) {
@@ -105,6 +110,7 @@ export class ProjectRuns {
       type: 'text', maxLength: 40, placeholder: 'Group ' + letter,
       'aria-label': 'Group ' + letter + ' name (optional)',
       onInput: event => {
+        if (!this.current) return;
         this.current.groups[key].name = event.target.value;
         this.updateLinks();
         this.onChange();
@@ -166,7 +172,10 @@ export class ProjectRuns {
         if (ids.length !== valid.length || valid.length > LIMIT) invalid = true;
         draft.groups[group] = {
           name: (params?.get('name_' + group) || '').slice(0, 40),
-          selected: new Map(valid.slice(0, LIMIT).map(id => [id, prior?.groups[group].selected.get(id) || null])),
+          selected: new Map(valid.slice(0, LIMIT).map(id => [
+            id,
+            prior?.groups[group].selected.get(id) || prior?.groups[group === 'a' ? 'b' : 'a'].selected.get(id) || null,
+          ])),
         };
       }
       draft.text = (params?.get('run_text') || '').slice(0, 160);
@@ -220,6 +229,8 @@ export class ProjectRuns {
     const isGtex = project.cohort === 'gtex';
     $('run-search').parentElement.firstChild.textContent = isGtex ? 'Filter records ' : 'Filter runs ';
     $('run-sort').parentElement.firstChild.textContent = isGtex ? 'Sort records ' : 'Sort runs ';
+    const pageLabel = $('run-page-label');
+    if (pageLabel) pageLabel.textContent = isGtex ? 'Add unassigned records on this page' : 'Add unassigned runs on this page';
   }
 
   incorporateProject(project) {
@@ -262,6 +273,7 @@ export class ProjectRuns {
     this.all.textContent = (this.current.cohort === 'gtex' ? 'Open all records for ' : 'Open all runs for ') + gene;
     const keys = GROUPS.filter(key => this.current.groups[key].selected.size);
     const verified = key => ![...this.current.groups[key].selected.values()].includes(null);
+    if (this.swap) this.swap.hidden = !keys.length;
     this.launch.hidden = !keys.length || !keys.every(verified);
     if (!this.launch.hidden) {
       this.launch.href = this.groupHref(keys);
@@ -323,6 +335,9 @@ export class ProjectRuns {
     }));
     if (this.current !== project || this.validation !== validation) return;
     const failed = outcomes.some(Boolean);
+    outcomes.forEach((problem, index) => {
+      if (problem) this.groupViews[GROUPS[index]].details.open = true;
+    });
     const failure = 'Some saved IDs could not be verified. Remove unavailable records or check them again.';
     this.setStatus(failed ? wordList(note, failure, ...outcomes) : wordList(note, 'Saved run groups restored.'), failed);
     this.renderGroups();
@@ -381,6 +396,17 @@ export class ProjectRuns {
     this.updateRowButtons();
   }
 
+  swapGroups() {
+    if (!this.current) return;
+    const {a, b} = this.current.groups;
+    this.current.groups.a = b;
+    this.current.groups.b = a;
+    for (const key of GROUPS) {
+      this.groupViews[key].name.value = this.current.groups[key].name;
+    }
+    this.selectionChanged('Swapped groups A and B.');
+  }
+
   selectionChanged(note) {
     this.setStatus(note);
     this.renderGroups();
@@ -429,6 +455,12 @@ export class ProjectRuns {
 
   updateRowButtons() {
     const {groups} = this.current;
+    for (const row of this.table.querySelectorAll('tbody tr[data-rail-id]')) {
+      const id = row.dataset.railId;
+      const owner = GROUPS.find(key => groups[key].selected.has(id));
+      if (owner) row.dataset.assigned = owner;
+      else delete row.dataset.assigned;
+    }
     for (const button of this.table.querySelectorAll('[data-assign-id]')) {
       const {assignId, runGroup} = button.dataset;
       button.setAttribute('aria-pressed', String(groups[runGroup].selected.has(assignId)));
@@ -501,12 +533,17 @@ export class ProjectRuns {
   }
 
   renderRow(row, isGtex) {
+    const {cohort} = this.current;
     const id = railId(row.rail_id);
     const label = runLabel(row, id);
     const identifier = runAccession(row) ? srcLink(runAccession(row)) : el('strong', {className: 'ja-mono'}, label);
     const ids = wordList(row.sample_id !== label && row.sample_id, row.donor !== label && row.donor, 'rail ' + id);
-    const context = isGtex ? row.tissue : wordList(row.cell_line || row.study, row.cancer_type);
-    return el('tr', {role: 'row'},
+    const context = isGtex
+      ? row.tissue
+      : cohort === 'ccle'
+        ? wordList(row.cell_line, row.cancer_type)
+        : wordList(row.study, row.cell_line);
+    return el('tr', {role: 'row', dataset: id !== null ? {railId: id} : undefined},
       el('td', {className: 'ja-run-identifier', role: 'cell'},
         identifier, el('small', null, ids),
       ),
