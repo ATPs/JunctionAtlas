@@ -166,7 +166,9 @@ def run_query(params):
 @endpoint
 def search(request):
     params = request.GET
-    return atlas(params).search(Query.from_params(params))
+    return atlas(params).search(
+        Query.from_params(params), profile=params.get("profile")
+    )
 
 
 def isoform(request):
@@ -303,12 +305,13 @@ def project_samples(request):
     return atlas(params).project_samples(
         params.get("cohort", "bulk"),
         params.get("field", "study"),
-        params.get("value", ""),
+        params.get("value"),
         page=page,
         size=size,
         text=params.get("text", ""),
         sort=params.get("sort", ""),
         rail_ids=params.get("rail_ids", ""),
+        values=params.get("values"),
     )
 
 

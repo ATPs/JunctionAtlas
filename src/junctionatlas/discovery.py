@@ -124,8 +124,8 @@ def catalog_options(db, config, query, field):
     if not field:
         raise QueryError("Choose a filter available for this cohort.")
     dataset = dataset_for(config, query)
-    with samples.attached(db, config, enabled=query.cohort == "ccle") as indexed:
-        relation, where, params, _ = cohort_scope(db, query, dataset, indexed, field)
+    with samples.attached(db, config, enabled=query.cohort == "ccle") as sample_db:
+        relation, where, params, _ = cohort_scope(db, query, dataset, sample_db, field)
         entries = rows(
             db,
             f"""

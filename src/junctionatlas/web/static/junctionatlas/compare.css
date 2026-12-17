@@ -1,0 +1,379 @@
+#ja-compare-panel {
+  --group-a: #186493;
+  --group-b: #ad4922;
+  --matrix: #09675f;
+}
+
+.ja-compare-summary:has(.ja-pair-plot) {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(330px, 1fr);
+  gap: 24px;
+}
+
+.ja-compare-focus,
+.ja-pair-plot {
+  min-width: 0;
+}
+
+.ja-pair-plot + .ja-compare-focus {
+  border-left: 1px solid var(--border);
+  padding-left: 22px;
+}
+
+.ja-compare-title,
+.ja-pair-legend,
+.ja-heat-controls,
+.ja-heat-key,
+.ja-heat-caption,
+.ja-heat-scale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.ja-compare-title,
+.ja-heat-key {
+  justify-content: space-between;
+}
+
+.ja-pair-legend {
+  margin: 6px 0 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ja-pair-legend strong::before,
+.ja-dot-a,
+.ja-dot-b {
+  width: 10px;
+  height: 10px;
+  display: inline-block;
+  background: var(--group-a);
+  border-radius: 50%;
+}
+
+.ja-pair-legend strong::before {
+  content: "";
+  margin-right: 7px;
+}
+
+.ja-pair-legend strong + strong::before,
+.ja-dot-b {
+  border-radius: 1px;
+  background: var(--group-b);
+  transform: rotate(45deg);
+}
+
+.ja-pair-chart,
+.ja-heat-scroll {
+  overflow: auto;
+  max-height: min(60vh, 640px);
+  scroll-margin-top: calc(var(--ja-tabs-h) + 10px);
+}
+
+.ja-pair-chart {
+  max-height: 334px;
+  margin-bottom: 8px;
+}
+
+.ja .ja-pair-row,
+.ja-pair-head {
+  display: grid;
+  grid-template-columns: 216px 64px minmax(100px, 1fr) 64px 85px;
+  min-width: 595px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 8px;
+  width: 100%;
+  text-align: right;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid #edf2f4;
+  font-size: 12px;
+}
+
+.ja-pair-head,
+.ja-heat-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--canvas);
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.ja .ja-pair-row[aria-pressed="true"] {
+  background: var(--green-soft);
+  box-shadow: inset 3px 0 var(--green);
+}
+
+.ja-pair-label,
+.ja-pair-head > :first-child {
+  text-align: left;
+}
+
+.ja-pair-label small {
+  display: inline-block;
+  width: 23px;
+  color: var(--muted);
+}
+
+.ja-pair-axis,
+.ja-usage-pair > :first-child {
+  display: flex;
+  justify-content: space-between;
+}
+
+.ja-pair-track {
+  position: relative;
+  background: var(--border);
+  height: 2px;
+  margin: 0 7px;
+}
+
+.ja-pair-track i {
+  position: absolute;
+  height: 3px;
+  background: #829ba9;
+  top: -1px;
+}
+
+.ja-pair-track span {
+  position: absolute;
+  margin-left: -5px;
+  top: -7px;
+}
+
+.ja-pair-track .ja-dot-b {
+  top: -1px;
+}
+
+.ja-favors-a, .ja-usage-rate b, .ja-heat-table tr[data-group="0"] b {
+  color: var(--group-a);
+}
+
+.ja-favors-b, .ja-usage-rate:last-child b, .ja-heat-table tr[data-group="1"] b {
+  color: var(--group-b);
+}
+
+.ja-compare-usage {
+  font-size: 13px;
+  margin-top: 14px;
+}
+
+.ja-usage-pair {
+  margin: 12px 0;
+}
+
+.ja-usage-rate,
+.ja-heat-rate {
+  display: grid;
+  grid-template-columns: 16px 1fr 62px 105px;
+  gap: 6px;
+  align-items: center;
+  text-align: right;
+  margin: 4px 0;
+  font-size: 12px;
+}
+
+.ja-rate-bar {
+  background: #eaf0f3;
+  border-radius: 2px;
+  height: 9px;
+}
+
+.ja-rate-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--matrix);
+}
+
+.ja-usage-rate .ja-rate-bar i {
+  background: var(--group-a);
+}
+
+.ja-usage-rate:last-child .ja-rate-bar i {
+  background: var(--group-b);
+}
+
+.ja-heat-controls {
+  align-items: flex-end;
+  max-width: 100%;
+}
+
+.ja-heat-controls label {
+  flex: 1 1 auto;
+}
+
+.ja-heat-key {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+
+.ja-heat-scale {
+  gap: 7px;
+  font-size: 12px;
+}
+
+.ja-heat-scale span {
+  width: 100px;
+  height: 10px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #eff3f5, var(--matrix));
+}
+
+.ja-heat-readout {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.5;
+  height: 3.4em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.ja-heat-table {
+  border-collapse: separate;
+  border-spacing: 2px;
+  width: 100%;
+  font-size: 12px;
+  text-align: center;
+  table-layout: auto;
+}
+
+.ja-heat-table th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 18%;
+  text-align: left;
+  padding: 4px 8px;
+  min-width: 185px;
+}
+
+.ja-heat-table thead th:first-child {
+  background: var(--canvas);
+  z-index: 3;
+}
+
+.ja-heat-table thead td {
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.ja-heat-table th a {
+  color: var(--green-hover);
+  text-decoration: none;
+}
+
+.ja-heat-table th a:hover {
+  text-decoration: underline;
+}
+
+.ja-heat-table tbody th {
+  background: #f6f9fa;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ja-heat-table th b {
+  margin-right: 7px;
+}
+
+.ja-heat-table th small {
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 450;
+}
+
+.ja-heat-table th span small {
+  margin-left: 6px;
+}
+
+.ja-heat-table th > small {
+  float: right;
+  padding-left: 5px;
+}
+
+.ja-heat-table th:last-child {
+  width: 20%;
+  min-width: 175px;
+}
+
+.ja-heat-rate {
+  grid-template-columns: 1fr minmax(55px, auto);
+  padding: 0 8px;
+}
+
+.ja .ja-heat-table button {
+  width: 100%;
+  padding: 6px 3px;
+  min-width: 25px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  font-size: 12px;
+}
+
+.ja .ja-heat-table button[aria-pressed="true"] {
+  background: var(--ink);
+  color: white;
+}
+
+.ja-heat-cell {
+  position: relative;
+  height: 28px;
+  cursor: pointer;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--matrix) var(--level), #eff3f5);
+}
+
+.ja-heat-cell[data-selected="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+.ja-heat-cell:hover {
+  outline: 2px solid var(--alt);
+  z-index: 1;
+}
+
+.ja-heat-cell span {
+  position: absolute;
+  clip-path: inset(50%);
+  height: 1px;
+  width: 1px;
+  overflow: hidden;
+}
+
+@media (max-width: 1080px) {
+  .ja-compare-summary:has(.ja-pair-plot) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ja-pair-plot + .ja-compare-focus {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding: 15px 0 0;
+  }
+}
+
+@media (max-width: 620px) {
+  .ja-heat-table th:first-child {
+    min-width: 112px;
+    max-width: 135px;
+    padding-inline: 4px;
+  }
+
+  .ja-heat-controls label {
+    flex: 1 1 140px;
+  }
+
+  .ja-heat-readout {
+    height: 4.8em;
+  }
+
+  .ja-usage-rate {
+    grid-template-columns: 12px 1fr 50px 90px;
+  }
+}

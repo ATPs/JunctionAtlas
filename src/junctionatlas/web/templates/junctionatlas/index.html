@@ -3,6 +3,7 @@
 {% block page_title %}JunctionAtlas · Splice junction discovery{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}?v={{ asset_v }}">
+<link rel="stylesheet" href="{% static 'junctionatlas/compare.css' %}?v={{ asset_v }}">
 {% include "junctionatlas/importmap.html" %}
 <script type="module" src="{% static 'junctionatlas/atlas.js' %}?v={{ asset_v }}"></script>
 {% endblock %}
@@ -76,6 +77,7 @@
 
       <nav class="ja-tabs" aria-label="Results">
         <button type="button" data-tab="overview">Overview</button>
+        <button type="button" data-tab="compare">Compare</button>
         <button type="button" data-tab="transcripts">Transcripts <span class="ja-tab-badge" hidden></span></button>
         <button type="button" data-tab="junctions">Junction list <span class="ja-tab-badge" hidden></span></button>
         <button type="button" data-tab="novel">Novel candidates <span class="ja-tab-badge ja-tab-badge-novel" hidden></span></button>
@@ -86,8 +88,8 @@
 
       <div id="ja-observation-controls" class="ja-controls-surface">
         <div class="ja-controls">
-          <label>Primary cohort<select form="ja-form" name="cohort"></select></label>
-          <label>Compare with<select form="ja-form" name="compare"></select></label>
+          <label><span id="ja-source-label">Collection</span><select form="ja-form" name="cohort"></select></label>
+          <label>Group B source (optional)<select form="ja-form" name="compare"></select></label>
           <label>Reads / run ≥<input form="ja-form" name="min_reads" type="number" value="4" min="1" max="4294967295" required></label>
           <label><span id="ja-min-runs-label">Primary runs ≥</span><input form="ja-form" name="min_runs" type="number" value="1" min="1" max="4294967295" required></label>
           <label class="ja-grow">Discovery order
@@ -104,7 +106,7 @@
         <div id="ja-fields"></div>
         <div class="ja-selection">
           <button type="button" class="ja-btn-soft" data-go="studies">Filter samples…</button>
-          <a class="ja-pill-link" id="ja-browse-runs" href="{{ browse_url }}">Browse runs</a>
+          <a class="ja-pill-link" id="ja-browse-runs" href="{{ browse_url }}">Choose projects &amp; runs</a>
           <div id="ja-applied" class="ja-applied-list"></div>
           <button type="button" class="ja-link" id="ja-reset" hidden>Clear all filters</button>
         </div>
@@ -143,6 +145,8 @@
         <div id="ja-brief" class="ja-brief-card"></div>
         <section id="ja-recs" class="ja-card-surface" hidden></section>
       </div>
+
+      <div data-panel="compare" id="ja-compare-panel" hidden></div>
 
       <div data-panel="transcripts" hidden>
         {% include "junctionatlas/transcripts.html" %}
@@ -245,7 +249,7 @@
           <div class="ja-bar">
             <div>
               <h2>Find samples</h2>
-              <p class="ja-muted">Filter by SRA study, GTEx tissue, CCLE cancer type or cell line. Choose “Browse runs” to create groups within a project.</p>
+              <p class="ja-muted">Filter by study, tissue, cancer type or cell line. Choose projects and runs to build your own groups across studies.</p>
             </div>
             <a class="ja-pill-link" href="{{ help_url }}#cohorts">Cohort guide</a>
           </div>

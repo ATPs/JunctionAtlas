@@ -25,6 +25,7 @@ import {
   topStudyCell,
 } from './dom.js';
 import {sampleFinder} from './finder.js';
+import {comparisonView} from './compare.js';
 import {novelBrowser} from './novel.js';
 import {junctionFigure, junctionBounds, EVIDENCE_COLORS, runsTable, tissueTable, usageStrip} from './evidence.js';
 import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
@@ -86,6 +87,7 @@ async function request(path, params, slot = path) {
     throw new Error('This session may have expired. Reload the page and sign in again.');
   }
   const json = await res.json();
+  controller.signal.throwIfAborted();
   if (!res.ok) throw Object.assign(new Error(json.error || 'Query failed.'), {choices: json.choices, code: json.code});
   labelCohorts(json, params, names);
   return json;
@@ -110,26 +112,36 @@ function renderGroups(data) {
   const kind = projectFields.find(key => q[key]) || data.cohorts[0].group_field;
   const project = q[kind] && !q[kind].includes('|') ? q[kind] : '';
   const manual = q.rail_ids || q.rail_ids2;
-  const editable = q.rail_ids && project && (!q.rail_ids2 || (q.compare === q.cohort && q[kind + '2'] === project));
+  const editable = q.rail_ids && q[kind] && (!q.rail_ids2 || (q.compare === q.cohort && q[kind + '2']));
+  const groupedProjects = !manual && (q.compare || q[kind]?.includes('|')) && data.cohorts.every(group =>
+    Object.keys(group.filters).length === 1 && (!group.filters.cell_line || group.cohort === 'ccle'));
   const extra = {};
   if (editable) {
-    for (const key of ['rail_ids', 'rail_ids2', 'name_a', 'name_b']) {
+    for (const key of ['rail_ids', 'rail_ids2', 'name_a', 'name_b', kind, kind + '2']) {
       if (q[key]) extra[key] = q[key];
     }
     if (q.origin === 'b') {
       extra.rail_ids2 = extra.rail_ids;
+      extra[kind + '2'] = extra[kind];
+      delete extra[kind];
       if (extra.name_a) extra.name_b = extra.name_a;
       delete extra.name_a;
       delete extra.rail_ids;
     }
+  } else if (groupedProjects) {
+    data.cohorts.forEach((group, i) => {
+      const [key, values] = Object.entries(group.filters)[0];
+      extra[i ? 'projects_b' : 'projects_a'] = group.cohort + ':' + key + '|' + values.join('|');
+    });
   }
   const browse = $('browse-runs');
-  browse.href = browseUrl(q.cohort, kind, project, extra);
-  browse.textContent = editable ? 'Edit run groups' : 'Browse runs';
+  const sameProject = !q.rail_ids2 || q[kind + '2'] === project;
+  browse.href = browseUrl(q.cohort, kind, sameProject && !groupedProjects ? project : '', extra);
+  browse.textContent = editable ? 'Edit run groups' : groupedProjects ? 'Edit project groups' : 'Choose projects & runs';
   const headBrowse = rootEl.querySelector('.ja-head a[data-browse-link]');
   if (headBrowse) headBrowse.href = browse.href;
-  const either = q.rank === 'either' && ['overview', 'junctions'].includes(currentTab);
-  $('min-runs-label').textContent = either ? 'Either group ≥' : 'Primary runs ≥';
+  const either = q.rank === 'either' && ['overview', 'junctions', 'compare'].includes(currentTab);
+  $('min-runs-label').textContent = either ? 'Either group ≥' : q.cohort === 'gtex' ? 'Records ≥' : 'Runs ≥';
   const summary = $('group-summary');
   summary.hidden = !manual && !either;
   summary.replaceChildren();
@@ -145,8 +157,7 @@ function renderGroups(data) {
   }
   if (either && data.cohorts.length === 2 && q.mode !== 'exact') {
     summary.append(el('span', {className: 'ja-muted'},
-      'Default order uses the largest absolute difference in detection. Δ is primary minus comparison in percentage points. ',
-      'These rates describe support without testing significance.'));
+      'Ranked by absolute detection difference (A − B). Rates are descriptive and can vary with sequencing depth.'));
   }
 }
 
@@ -194,7 +205,7 @@ function setAssembly(assembly) {
   const spec = builds[select.value];
   const options = mouse ? {bulk: names.bulk, smartseq: names.smartseq} : names;
   populateSelect(field('cohort'), options, 'bulk');
-  populateSelect(field('compare'), {'': 'None', ...options}, spec.compare);
+  populateSelect(field('compare'), {'': 'None', ...options}, '');
   $('reference').textContent = spec.label;
   $('projection').hidden = select.value !== 'GRCm39';
   renderExamples(spec);
@@ -373,6 +384,11 @@ function url(values, replace = false) {
 
 function showTab(tab, remember = true, lookup = null) {
   if (![...tabs].some(b => b.dataset.tab === tab && !b.disabled)) tab = 'overview';
+  queries.get('comparison-usage')?.abort();
+  if (tab === 'compare' && remember && (!state.profiles || (active && !state.shown.some(row => row.key === active.key)))) {
+    navigate({tab, pin: active?.key || ''});
+    return;
+  }
   currentTab = tab;
   if (state?.cohorts) renderGroups(state);
   for (const button of tabs) {
@@ -383,6 +399,8 @@ function showTab(tab, remember = true, lookup = null) {
     panel.hidden = panel.dataset.panel !== tab;
   });
   $('observation-controls').hidden = tab === 'transcripts';
+  field('compare').closest('label').hidden = !field('compare').value && tab !== 'studies';
+  $('source-label').textContent = field('compare').value || tab === 'studies' ? 'Group A source' : 'Collection';
   for (const key of ['min_runs', 'rank', 'min_reads']) {
     field(key).closest('label').hidden =
       tab === 'studies' || (tab === 'novel' && key === 'rank') || (tab === 'evidence' && key !== 'min_reads');
@@ -393,6 +411,16 @@ function showTab(tab, remember = true, lookup = null) {
   if (tab === 'transcripts') studio(state, active);
   if (tab === 'studies') finder.start(lookup);
   if (tab === 'overview') draw();
+  if (tab === 'compare') comparisonView($('compare-panel'), state, active, {
+    browseUrl,
+    choose: row => select(row, true, false),
+    inspect: () => {
+      showTab('evidence');
+      tabBar.scrollIntoView({block: 'start'});
+    },
+    changeProfile: profile => navigate({profile, pin: active?.key || ''}),
+    usage: () => request('detail', exact(), 'comparison-usage'),
+  });
   if (tab === 'novel') novel(state, active);
   if (tab === 'evidence' && active) loadEvidence();
 }
@@ -463,6 +491,9 @@ function submit(keep = false, tab = currentTab) {
   if (!form.reportValidity()) return;
   closeSuggestions();
   const p = Object.fromEntries(new FormData(form));
+  if (state?.query.profile && p.cohort === state.query.cohort && p.compare === state.query.compare) {
+    p.profile = state.query.profile;
+  }
   p.q = p.q.trim();
   if (!p.q.includes(':') && p.mode !== 'auto') {
     p.mode = 'auto';
@@ -486,7 +517,7 @@ form.onsubmit = event => {
   event.preventDefault();
   const qVal = field('q').value.trim();
   const nextMode = !qVal.includes(':') ? 'auto' : field('mode').value;
-  submit(false, nextMode === 'exact' ? 'evidence' : 'overview');
+  submit(false, currentTab === 'compare' ? 'compare' : nextMode === 'exact' ? 'evidence' : 'overview');
 };
 
 function syncRankOptions() {
@@ -509,6 +540,7 @@ for (const key of ['cohort', 'compare', 'min_runs', 'min_reads', 'rank']) {
         field('rank').value = 'balanced';
       }
       if (!field('compare').value && field('rank').value === 'either') field('rank').value = 'prevalent';
+      if (key === 'compare' && field(key).value && !state.query.compare) field('rank').value = 'either';
       syncRankOptions();
       finder.restore(values);
     }
@@ -517,10 +549,8 @@ for (const key of ['cohort', 'compare', 'min_runs', 'min_reads', 'rank']) {
 }
 
 $('reset').onclick = () => {
-  if (field('compare').value && field('compare').value === field('cohort').value) {
-    field('compare').value = '';
-    if (field('rank').value === 'either') field('rank').value = 'balanced';
-  }
+  field('compare').value = '';
+  if (field('rank').value === 'either') field('rank').value = 'balanced';
   syncRankOptions();
   finder.restore();
   submit(true);
@@ -555,7 +585,8 @@ function restore() {
     const elField = field(k);
     if (elField && elField.tagName && k !== 'assembly') elField.value = v;
   }
-  if (!rawParams.has('compare') || p.compare === 'auto') {
+  if (!rawParams.has('compare')) p.compare = '';
+  if (p.compare === 'auto') {
     const defaultCompare = builds[p.assembly].compare;
     p.compare = field('cohort').value === defaultCompare ? 'bulk' : defaultCompare;
     field('compare').value = p.compare;
@@ -630,9 +661,9 @@ function renderLocusHeader(data) {
       const threshold = `≥${fmt(data.query.min_runs)} ${unit}${data.query.min_runs === 1 ? '' : 's'}`;
       kpis.replaceChildren(...[
         ['Either group', data.total, 'View junctions →'],
-        ['Primary only', c.primary_only, threshold],
+        ['A only', c.primary_only, threshold],
         ['Both groups', c.shared, threshold + ' each'],
-        ['Comparison only', c.comparison_only, threshold],
+        ['B only', c.comparison_only, threshold],
       ].map(([label, n, note], i) => el(
         i ? 'div' : 'button',
         i ? {className: 'ja-kpi ja-kpi-static'} : {type: 'button', className: 'ja-kpi', onClick: () => showTab('junctions')},
@@ -744,7 +775,11 @@ async function load(p) {
   );
   $('runs').hidden = true;
   try {
-    const result = await request('search', p);
+    const params = {...p};
+    if (p.tab === 'compare') params.profile ||= 'auto';
+    else delete params.profile;
+    const result = await request('search', params);
+    if (p.profile) result.query.profile = p.profile;
     state = result;
     view = null;
     $('message').replaceChildren();
@@ -789,7 +824,7 @@ async function load(p) {
     table();
     renderPager($('pages'), state.total, q.page, q.size, page => navigate({page, pin: ''}));
     const pinned = state.shown.find(d => d.key === q.pin) || state.rows.find(d => d.key === q.pin);
-    select(pinned || state.rows[0] || state.shown[0], false);
+    select(pinned || (p.tab === 'compare' && state.shown[0]) || state.rows[0] || state.shown[0], false);
     showTab(p.tab || (q.mode === 'exact' ? 'evidence' : 'overview'), false);
   } catch (e) {
     delete $('results').dataset.loading;

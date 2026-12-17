@@ -6,6 +6,7 @@ import json
 from . import samples
 from .query import (
     COHORTS,
+    MAX_SELECTED_RUNS,
     QueryError,
     RegionTooLarge,
     Unavailable,
@@ -22,6 +23,9 @@ SITE_WINDOW = 2_000_000
 GENE_MAX_JUNCTIONS = 50_000
 GENE_MAX_OBSERVATIONS = 40_000_000
 READ_PARTITIONS = ("1", "2", "3", "gt3")
+PROFILE_FIELDS = ("auto", "study", "tissue", "cancer_type", "cell_line", "run")
+PROFILE_MAX_GROUPS = 150
+PROFILE_MAX_NON_SRA_GROUPS = 2_000
 
 
 def projection_manifest(cfg, dataset, stamp):
@@ -186,7 +190,7 @@ def comparison_items(config, q):
     return [q, second]
 
 
-def cohort_scope(c, q, dataset, indexed, field=None, value=None):
+def cohort_scope(c, q, dataset, sample_db, field=None, value=None):
     """Return a sample relation, a scoped predicate, its bindings and the display group."""
     if field is not None:
         validate_filter(q.cohort, field)
@@ -194,7 +198,7 @@ def cohort_scope(c, q, dataset, indexed, field=None, value=None):
             raise QueryError("Mouse samples can be selected by study.")
     filters = q.filters()
     selected = filters.pop("rail_ids", [])
-    ccle = q.cohort == "ccle" and samples.has_cancer_types(c, indexed)
+    ccle = q.cohort == "ccle" and samples.has_cancer_types(c, sample_db)
     if not ccle and ("cancer_type" in filters or field == "cancer_type"):
         raise Unavailable(
             "CCLE cancer types are unavailable without the sample metadata index."
@@ -203,7 +207,7 @@ def cohort_scope(c, q, dataset, indexed, field=None, value=None):
     group_field = "tissue" if q.cohort == "gtex" else "study"
     if ccle:
         relation = f"""(SELECT s.*, {samples.CANCER_TYPE_SQL} AS cancer_type
-            FROM samples s LEFT JOIN {samples.ALIAS}.cell_lines cl USING(cell_line))"""
+            FROM samples s LEFT JOIN {sample_db}.cell_lines cl USING(cell_line))"""
         group_field = "cancer_type"
     params = [dataset]
     cond = ["dataset=?"]
@@ -240,8 +244,8 @@ def options(c, config, q, field, prefix):
     if not field or len(prefix) > 160:
         raise QueryError("Invalid metadata filter.")
     ds = dataset_for(config, q)
-    with samples.attached(c, config, enabled=q.cohort == "ccle") as indexed:
-        relation, cond, args, _ = cohort_scope(c, q, ds, indexed, field)
+    with samples.attached(c, config, enabled=q.cohort == "ccle") as sample_db:
+        relation, cond, args, _ = cohort_scope(c, q, ds, sample_db, field)
         return rows(
             c,
             f"""SELECT {field} AS label,count(*) AS n FROM {relation}
@@ -253,8 +257,8 @@ def options(c, config, q, field, prefix):
 
 def load_samples(c, config, q, i):
     ds = dataset_for(config, q)
-    with samples.attached(c, config, enabled=q.cohort == "ccle") as indexed:
-        relation, cond, args, group_field = cohort_scope(c, q, ds, indexed)
+    with samples.attached(c, config, enabled=q.cohort == "ccle") as sample_db:
+        relation, cond, args, group_field = cohort_scope(c, q, ds, sample_db)
         cancer_type = (
             "cancer_type"
             if group_field == "cancer_type"
@@ -556,3 +560,105 @@ def groups(c, i, cohort, ids, limit=30, offset=0, union=False):
        ORDER BY {order},d.label LIMIT ? OFFSET ?""",
         [ids, field == "study", cohort["dataset"], tissue, limit, offset],
     )
+
+
+def profile(c, config, i, cohort, field, ids):
+    """Matrix of qualifying junction evidence among eligible runs in each group."""
+    filters = cohort["filters"]
+    if field == "auto":
+        if filters.get("rail_ids") or any(
+            len(filters.get(key, ())) == 1 for key in ("study", "cell_line", "tissue")
+        ):
+            field = "run"
+        elif filters.get("cell_line") or len(filters.get("cancer_type", ())) == 1:
+            field = "cell_line"
+        else:
+            field = cohort["group_field"]
+    result = dict(field=field, total=0, rows=[])
+    if field == "run":
+        if not (
+            filters.get("rail_ids")
+            or any(len(values) == 1 for values in filters.values())
+            or (filters and cohort["eligible"] <= MAX_SELECTED_RUNS)
+        ):
+            return result | {"error": "Select a smaller group or choose specific runs."}
+        group = "rail_id"
+        ceiling = MAX_SELECTED_RUNS
+    else:
+        try:
+            validate_filter(cohort["cohort"], field)
+        except QueryError:
+            return result | {"error": "This grouping is unavailable for the cohort."}
+        if (field == "cancer_type" and cohort["group_field"] != field) or (
+            field == "cell_line" and cohort["dataset"] == "srav1m"
+        ):
+            return result | {"error": "This grouping is unavailable for the cohort."}
+        group = field
+        ceiling = (
+            PROFILE_MAX_NON_SRA_GROUPS
+            if cohort["cohort"] in ("gtex", "ccle")
+            else PROFILE_MAX_GROUPS
+        )
+    # Rank groups by distinct supporting runs before expanding their per-junction cells.
+    data = rows(
+        c,
+        f"""WITH eligible AS (
+            SELECT {group} AS label, count(*) AS eligible FROM s{i}
+            WHERE junction_count>0 GROUP BY 1
+        ), qualifying AS (
+            SELECT {group} AS label, id, rail_id, reads FROM hit{i}
+            WHERE id IN (SELECT unnest(?::UINTEGER[]))
+        ), support AS (
+            SELECT label, count(DISTINCT rail_id) AS supporting_runs
+            FROM qualifying GROUP BY 1
+        ), selected AS (
+            SELECT e.label, e.eligible, coalesce(s.supporting_runs, 0) AS supporting_runs,
+                count(*) OVER () AS total
+            FROM eligible e LEFT JOIN support s ON e.label IS NOT DISTINCT FROM s.label
+            ORDER BY supporting_runs DESC, e.eligible DESC, e.label NULLS LAST LIMIT ?
+        ), counts AS (
+            SELECT q.label, q.id, count(DISTINCT q.rail_id) AS hits, sum(q.reads)::BIGINT AS reads
+            FROM qualifying q SEMI JOIN selected s ON q.label IS NOT DISTINCT FROM s.label
+            GROUP BY 1, 2
+        ), cells AS (
+            SELECT label, list(struct_pack(id := id, hits := hits, reads := reads)) AS cells
+            FROM counts GROUP BY 1
+        )
+        SELECT s.label, s.eligible, s.total, c.cells
+        FROM selected s LEFT JOIN cells c ON s.label IS NOT DISTINCT FROM c.label
+        ORDER BY s.supporting_runs DESC, s.eligible DESC, s.label NULLS LAST""",
+        [[identifier for identifier in ids if identifier is not None], ceiling],
+    )
+    if data:
+        result["total"] = data[0]["total"]
+    run_metadata = {}
+    if field == "run" and data:
+        with samples.attached(c, config) as sample_db:
+            title = "si.title" if sample_db else "NULL::VARCHAR AS title"
+            join = (
+                f"LEFT JOIN {sample_db}.sample_info si ON si.dataset=? AND si.rail_id=s.rail_id"
+                if sample_db
+                else ""
+            )
+            args = [cohort["dataset"]] if sample_db else []
+            run_metadata = {
+                row["rail_id"]: row
+                for row in rows(
+                    c,
+                    f"""SELECT s.rail_id,s.run,s.sample_id,s.study,s.tissue,s.cell_line,
+                        s.cancer_type,{title} FROM s{i} s {join}
+                        WHERE s.rail_id IN (SELECT unnest(?::UINTEGER[]))""",
+                    [*args, [row["label"] for row in data]],
+                )
+            }
+    for row in data:
+        row.pop("total")
+        cells = {cell["id"]: cell for cell in row.pop("cells") or ()}
+        row["hits"] = [cells[j]["hits"] if j in cells else 0 for j in ids]
+        row["reads"] = [cells[j]["reads"] if j in cells else 0 for j in ids]
+        if field == "run":
+            rail_id = row["label"]
+            row.update(run_metadata[rail_id])
+            row["label"] = row["run"] or row["sample_id"] or f"Run {rail_id}"
+    result["rows"] = data
+    return result

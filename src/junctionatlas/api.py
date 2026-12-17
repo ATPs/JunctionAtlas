@@ -18,6 +18,7 @@ from .query import (
     resolve_config,
     junction_key,
     parse_sort,
+    validate_filter,
 )
 from .ranking import rank, sort_rows, RULE
 
@@ -175,25 +176,48 @@ class JunctionAtlas:
             return catalog_options(db, self.config, query, field)
 
     def project_samples(
-        self, cohort, field, value, page=1, size=25, text="", sort="", rail_ids=""
+        self,
+        cohort,
+        field,
+        value=None,
+        page=1,
+        size=25,
+        text="",
+        sort="",
+        rail_ids="",
+        *,
+        values=None,
     ):
-        """Paginated eligible runs and sample metadata for one project or group."""
-        q = Query("project", cohort=cohort, compare="", rail_ids=rail_ids)
-        if not isinstance(value, str) or not value.strip() or len(value) > 256:
-            raise QueryError("Select a study, tissue, cancer type or cell line.")
+        """Paginate eligible samples from one group or restore runs across groups."""
+        filters = {}
+        if values is not None:
+            if value is not None or not rail_ids:
+                raise QueryError(
+                    "Select run IDs and use only one group selection parameter."
+                )
+            if not isinstance(values, str) or len(values) > 512:
+                raise QueryError("Group selections are limited to 512 characters.")
+            if not all(item.strip() for item in values.split("|")):
+                raise QueryError("Select a study, tissue, cancer type or cell line.")
+            validate_filter(cohort, field)
+            filters[field] = values
+        else:
+            if not isinstance(value, str) or not value.strip() or len(value) > 256:
+                raise QueryError("Select a study, tissue, cancer type or cell line.")
+            value = value.strip()
+        q = Query("project", cohort=cohort, compare="", rail_ids=rail_ids, **filters)
         if not 1 <= page <= 100000 or not 1 <= size <= 100:
             raise QueryError("Invalid sample page or page size.")
         if len(text) > 160:
             raise QueryError("Search text is too long.")
-        value = value.strip()
         terms = re.findall(r'"([^"]+)"|([^"\s]+)', text)
         sort_key, desc = parse_sort(sort or "-junction_count", PROJECT_SAMPLE_SORTS)
         direction = "DESC" if desc else "ASC"
         with self._connection() as (c, _):
             dataset = source.dataset_for(self.config, q)
-            with samples.attached(c, self.config) as indexed:
+            with samples.attached(c, self.config) as sample_db:
                 relation, where, args, group_field = source.cohort_scope(
-                    c, q, dataset, indexed, field, value
+                    c, q, dataset, sample_db, field, value
                 )
                 cols = [
                     "s.rail_id",
@@ -213,29 +237,29 @@ class JunctionAtlas:
                 for column in ("title", "attributes", "sex", "age"):
                     cols.append(
                         f"si.{column} AS {column}"
-                        if indexed
+                        if sample_db
                         else f"NULL::VARCHAR AS {column}"
                     )
-                if indexed:
+                if sample_db:
                     joins.append(
-                        f"LEFT JOIN {samples.ALIAS}.sample_info si "
+                        f"LEFT JOIN {sample_db}.sample_info si "
                         "ON si.dataset=? AND si.rail_id=s.rail_id"
                     )
                     join_args.append(dataset)
                 for column in samples.CELL_LINE_FIELDS:
                     cols.append(
                         f"cl.{column} AS cl_{column}"
-                        if indexed
+                        if sample_db
                         else f"NULL::VARCHAR AS cl_{column}"
                     )
                 cols.append(
                     "cl.cell_line IS NOT NULL AS cl_found"
-                    if indexed
+                    if sample_db
                     else "false AS cl_found"
                 )
-                if indexed:
+                if sample_db:
                     joins.append(
-                        f"LEFT JOIN {samples.ALIAS}.cell_lines cl ON cl.cell_line=s.cell_line"
+                        f"LEFT JOIN {sample_db}.cell_lines cl ON cl.cell_line=s.cell_line"
                     )
                 text_cond = ""
                 text_args = []
@@ -249,7 +273,7 @@ class JunctionAtlas:
                         "s.cell_line",
                         "s.rail_id::VARCHAR",
                     ]
-                    if indexed:
+                    if sample_db:
                         fields.extend(["si.title", "si.attributes", "si.sex", "si.age"])
                         fields.extend(
                             f"cl.{column}" for column in samples.CELL_LINE_FIELDS
@@ -295,7 +319,7 @@ class JunctionAtlas:
                 found = r.pop("cl_found")
                 facts = {k: r.pop(f"cl_{k}") for k in samples.CELL_LINE_FIELDS}
                 r["cell_line_info"] = facts if found else None
-            return dict(
+            result = dict(
                 cohort=q.cohort,
                 dataset=dataset,
                 field=field,
@@ -304,9 +328,12 @@ class JunctionAtlas:
                 total=total,
                 page=page,
                 size=size,
-                sample_index=indexed,
+                sample_index=bool(sample_db),
                 rows=rows,
             )
+            if values is not None:
+                result["values"] = q.filters()[field]
+            return result
 
     def options(self, q, field, prefix=""):
         with self._connection() as (c, _):
@@ -398,7 +425,12 @@ class JunctionAtlas:
         # The table order is a presentation choice. The arc selection above is final.
         return result, sort_rows(ordered, q.sort)
 
-    def search(self, q):
+    def search(self, q, *, profile=None):
+        """Search junctions, optionally including group profiles for the shown junctions."""
+        if profile is not None and profile not in source.PROFILE_FIELDS:
+            raise QueryError(
+                "Invalid profile field. Use " + ", ".join(source.PROFILE_FIELDS) + "."
+            )
         with self._connection() as (c, info):
             result, ordered = self._landscape(c, info, q)
             result["models"] = locus.models(c, result["location"], q.transcript)
@@ -426,6 +458,18 @@ class JunctionAtlas:
                     result["recommendations"] = source.groups(
                         c, 0, result["cohorts"][0], ids, 5, union=True
                     )
+            if profile is not None:
+                result["profiles"] = [
+                    source.profile(
+                        c,
+                        self.config,
+                        i,
+                        cohort,
+                        profile,
+                        [r["tracks"][i]["id"] for r in result["shown"]],
+                    )
+                    for i, cohort in enumerate(result["cohorts"])
+                ]
             return result
 
     def _top_studies(self, c, result):
@@ -580,9 +624,9 @@ class JunctionAtlas:
                 raise QueryError("Select one strand.")
             row = next(iter(records.values()))
             has_usage = self._run_usage(c, q, row, track)
-            with samples.attached(c, self.config) as indexed:
+            with samples.attached(c, self.config) as sample_db:
                 sql, args = self._run_sql(
-                    result, track, group, sort, has_usage, indexed
+                    result, track, group, sort, has_usage, sample_db
                 )
                 page = locus.rows(
                     c, sql + " LIMIT ? OFFSET ?", [*args, q.size, (q.page - 1) * q.size]
@@ -591,10 +635,10 @@ class JunctionAtlas:
                 found = r.pop("cl_found")
                 facts = {k: r.pop(f"cl_{k}") for k in samples.CELL_LINE_FIELDS}
                 r["cell_line_info"] = facts if found else None
-            return dict(**result, rows=page, sample_index=indexed)
+            return dict(**result, rows=page, sample_index=bool(sample_db))
 
     @staticmethod
-    def _run_sql(result, i, group, sort="", usage=False, indexed=False, flat=False):
+    def _run_sql(result, i, group, sort="", usage=False, sample_db=None, flat=False):
         """Qualifying runs with optional splice-site usage and sample metadata.
 
         ``flat`` keeps only scalar columns for delimited export.
@@ -635,11 +679,11 @@ class JunctionAtlas:
         )
         for column in wanted:
             columns.append(
-                f"si.{column} AS {column}" if indexed else f"NULL::VARCHAR AS {column}"
+                f"si.{column} AS {column}" if sample_db else f"NULL::VARCHAR AS {column}"
             )
-        if indexed:
+        if sample_db:
             joins.append(
-                f"LEFT JOIN {samples.ALIAS}.sample_info si "
+                f"LEFT JOIN {sample_db}.sample_info si "
                 "ON si.dataset=? AND si.rail_id=h.rail_id"
             )
             args.append(dataset)
@@ -647,17 +691,17 @@ class JunctionAtlas:
             for column in samples.CELL_LINE_FIELDS:
                 columns.append(
                     f"cl.{column} AS cl_{column}"
-                    if indexed
+                    if sample_db
                     else f"NULL::VARCHAR AS cl_{column}"
                 )
             columns.append(
                 "cl.cell_line IS NOT NULL AS cl_found"
-                if indexed
+                if sample_db
                 else "false AS cl_found"
             )
-            if indexed:
+            if sample_db:
                 joins.append(
-                    f"LEFT JOIN {samples.ALIAS}.cell_lines cl ON cl.cell_line=h.cell_line"
+                    f"LEFT JOIN {sample_db}.cell_lines cl ON cl.cell_line=h.cell_line"
                 )
         inner = f"SELECT {','.join(columns)},count(*) OVER() AS total FROM hit{i} h {' '.join(joins)}"
         if group is not None:
@@ -744,9 +788,9 @@ class JunctionAtlas:
                         [group or None],
                     ).fetchone()[0]
                 has_usage = self._run_usage(c, q, ordered[0], track)
-                with samples.attached(c, self.config) as indexed:
+                with samples.attached(c, self.config) as sample_db:
                     sql, args = self._run_sql(
-                        result, track, group, sort, has_usage, indexed, flat=True
+                        result, track, group, sort, has_usage, sample_db, flat=True
                     )
                     cursor = c.execute(sql, args)
                     yield line(

@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+from uuid import uuid4
 
 import duckdb
 
@@ -21,7 +22,6 @@ from .build import _copy_db
 
 SCHEMA_VERSION = "1"
 DATASETS = ("srav3h", "srav1m", "ccle", "gtexv2")
-ALIAS = "ja_samples"
 CELL_LINE_FIELDS = (
     "disease",
     "site",
@@ -389,49 +389,44 @@ def build_samples(config: dict) -> Path:
 
 @contextmanager
 def attached(connection, config, *, enabled=True):
-    """Attach the sample index read-only as ``ja_samples``; yield whether it is usable.
+    """Yield the alias of the read-only sample index when it is usable.
 
-    A missing, stale or unreadable index is not an error: callers fall back to NULLs.
+    DuckDB shares attachments across connections to the same catalog. Each
+    attachment gets its own alias so concurrent requests can close independently.
     """
     if not enabled:
-        yield False
+        yield None
         return
     index = index_path(config)
-    ready = False
-    if index.is_file():
+    if not index.is_file():
+        yield None
+        return
+    alias = f"ja_samples_{uuid4().hex}"
+    try:
         try:
-            connection.execute(f"DETACH DATABASE IF EXISTS {ALIAS}")
             literal = str(index).replace("'", "''")
-            connection.execute(f"ATTACH '{literal}' AS {ALIAS} (READ_ONLY)")
+            connection.execute(f"ATTACH '{literal}' AS {alias} (READ_ONLY)")
             stored = dict(
                 connection.execute(
-                    f"SELECT key, value FROM {ALIAS}.index_info"
+                    f"SELECT key, value FROM {alias}.index_info"
                 ).fetchall()
             )
             datasets = [k[7:] for k in stored if k.startswith("sha256:")]
             ready = stored == _identity(connection, datasets)
         except (duckdb.Error, OSError, KeyError):
-            pass
-        if not ready:
-            _detach(connection)
-    try:
-        yield ready
+            ready = False
+        yield alias if ready else None
     finally:
-        if ready:
-            _detach(connection)
+        try:
+            connection.execute(f"DETACH DATABASE IF EXISTS {alias}")
+        except duckdb.Error:
+            pass
 
 
-def _detach(connection):
-    try:
-        connection.execute(f"DETACH DATABASE IF EXISTS {ALIAS}")
-    except duckdb.Error:
-        pass
-
-
-def has_cancer_types(connection, indexed):
+def has_cancer_types(connection, sample_db):
     return bool(
-        indexed
+        sample_db
         and connection.execute(
-            f"SELECT 1 FROM {ALIAS}.index_info WHERE key='sha256:ccle'"
+            f"SELECT 1 FROM {sample_db}.index_info WHERE key='sha256:ccle'"
         ).fetchone()
     )

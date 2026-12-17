@@ -14,7 +14,7 @@ import duckdb
 import fixture_catalog as fx
 from junctionatlas import JunctionAtlas, Query, QueryError, source
 from junctionatlas.ranking import rank, sort_rows
-from junctionatlas.samples import build_samples, parse_attributes, render_attributes
+from junctionatlas.samples import attached, build_samples, parse_attributes, render_attributes
 
 EXACT = dict(mode="exact", compare="gtex")
 
@@ -509,6 +509,27 @@ class TopStudyTests(Fixture):
 
 
 class SampleIndexTests(Fixture):
+    def test_overlapping_catalog_connections_keep_their_sample_attachments(self):
+        index = build_samples(self.config)
+        self.addCleanup(index.unlink, missing_ok=True)
+        with (
+            self.atlas._connection() as (first, _),
+            attached(first, self.config) as first_alias,
+        ):
+            with (
+                self.atlas._connection() as (second, _),
+                attached(second, self.config) as second_alias,
+            ):
+                self.assertNotEqual(first_alias, second_alias)
+                self.assertEqual(
+                    second.execute(f"SELECT count(*) FROM {second_alias}.sample_info").fetchone(),
+                    (12,),
+                )
+            self.assertEqual(
+                first.execute(f"SELECT count(*) FROM {first_alias}.sample_info").fetchone(),
+                (12,),
+            )
+
     def test_runs_work_without_the_index_and_fields_are_null(self):
         data = self.atlas.runs(Query("chr1:100-200:-", mode="exact", compare=""))
         self.assertIs(data["sample_index"], False)
@@ -778,6 +799,20 @@ class ViewTests(Fixture):
             if r["track"] == "0"
         ]
         self.assertEqual(lengths, sorted(lengths, reverse=True))
+
+    def test_search_profiles_and_project_sample_union_parameters(self):
+        params = dict(q="chr1:100-200:-", mode="exact", compare="", study="SRPA")
+        response = self.get("search", **params, profile="auto")
+        self.assertEqual(response.status_code, 200)
+        profile = json.loads(response.content)["profiles"][0]
+        self.assertEqual((profile["field"], profile["total"]), ("run", 2))
+        self.assertEqual(self.get("search", **params, profile="bad").status_code, 400)
+        response = self.get("project_samples", values="SRPA|SRPB", rail_ids="2,4")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {(r["rail_id"], r["study"]) for r in json.loads(response.content)["rows"]},
+            {(2, "SRPA"), (4, "SRPB")},
+        )
 
 
 @unittest.skipUnless(

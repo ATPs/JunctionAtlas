@@ -72,11 +72,13 @@ let currentPage = 1;
 let browseTimer;
 let suggestItems = [];
 let suggestIndex = -1;
-// Compare tray: each track stores {cohort, field, items: Map<label, {label, title, n}>}
-const tray = [
-  {cohort: null, field: null, items: new Map()},
-  {cohort: null, field: null, items: new Map()},
-];
+const SCOPE_LENGTH = 512;
+const tray = [emptyTraySlot(), emptyTraySlot()];
+let trayStatus = '';
+
+function emptyTraySlot() {
+  return {cohort: null, field: null, items: new Set()};
+}
 
 async function request(path, params, slot = path) {
   queries.get(slot)?.abort();
@@ -119,10 +121,9 @@ function buildAtlasHref(options) {
 function singleProjectHref(item, tab = 'overview', overrideCohort = null) {
   const {cohort: curCohort, field: filterField} = parseCollection();
   const cohort = overrideCohort || curCohort;
-  const defaultCmp = field('assembly').value === 'GRCh38' ? (cohort === 'gtex' ? 'bulk' : 'gtex') : (cohort === 'smartseq' ? 'bulk' : 'smartseq');
   const params = {
     cohort,
-    compare: defaultCmp,
+    compare: '',
     [item.field || filterField]: item.label,
     tab,
   };
@@ -304,53 +305,91 @@ function renderTopics() {
 
 // ---------------------------------------------------------------- comparison tray
 
+function updateTray(note = '') {
+  trayStatus = note;
+  renderTray();
+  syncCardButtons();
+  syncUrl();
+}
+
 function toggleTray(trackIdx, item) {
   const {cohort, field: filterField} = parseCollection();
   const slot = tray[trackIdx];
-  if (slot.items.has(item.label) && slot.cohort === cohort && slot.field === filterField) {
-    slot.items.delete(item.label);
-    if (!slot.items.size) {
-      slot.cohort = null;
-      slot.field = null;
-    }
-  } else {
-    if (slot.cohort !== cohort || slot.field !== filterField) {
-      slot.items.clear();
-      slot.cohort = cohort;
-      slot.field = filterField;
-    }
-    slot.items.set(item.label, {label: item.label, title: item.title, n: item.n});
+  const otherIdx = 1 - trackIdx;
+  const other = tray[otherIdx];
+  const letter = trackIdx ? 'B' : 'A';
+  const sameScope = slot.cohort === cohort && slot.field === filterField;
+  if (sameScope && slot.items.has(item.label)) {
+    removeTrayItem(trackIdx, item.label);
+    return;
   }
-  renderTray();
-  syncCardButtons();
+  if (slot.items.size && !sameScope) {
+    updateTray('Group ' + letter + ' already contains projects from another collection. Clear it or add the project to the other group.');
+    return;
+  }
+  if ([...slot.items, item.label].join('|').length > SCOPE_LENGTH) {
+    updateTray('Project labels in group ' + letter + ' may total at most 512 characters.');
+    return;
+  }
+  slot.cohort = cohort;
+  slot.field = filterField;
+  slot.items.add(item.label);
+  const moved = other.cohort === cohort && other.field === filterField && other.items.delete(item.label);
+  if (!other.items.size) tray[otherIdx] = emptyTraySlot();
+  updateTray(moved ? 'Moved ' + item.label + ' to group ' + letter + '.' : '');
+}
+
+function removeTrayItem(index, label) {
+  tray[index].items.delete(label);
+  if (!tray[index].items.size) tray[index] = emptyTraySlot();
+  updateTray();
 }
 
 function clearTray() {
-  for (const slot of tray) {
-    slot.cohort = null;
-    slot.field = null;
-    slot.items.clear();
+  tray[0] = emptyTraySlot();
+  tray[1] = emptyTraySlot();
+  updateTray();
+}
+
+function restoreTray(params) {
+  trayStatus = '';
+  for (const [i, key] of ['projects_a', 'projects_b'].entries()) {
+    const raw = params.get(key);
+    tray[i] = emptyTraySlot();
+    if (!raw) continue;
+    const [collection, ...labels] = raw.split('|');
+    const [cohort, filterField] = collection.split(':');
+    const assembly = field('assembly').value;
+    const valid = BUILDS[assembly].collections.some(([value]) => value === collection)
+      || (assembly === 'GRCh38' && collection === 'ccle:study');
+    const other = tray[0];
+    if (!valid || !labels.length || labels.some(label => !label) || new Set(labels).size !== labels.length
+      || labels.join('|').length > SCOPE_LENGTH
+      || (i && other.cohort === cohort && other.field === filterField && labels.some(label => other.items.has(label)))) {
+      trayStatus = 'A saved whole-project group could not be restored. Check its collection and project labels.';
+      continue;
+    }
+    tray[i] = {cohort, field: filterField, items: new Set(labels)};
   }
   renderTray();
-  syncCardButtons();
 }
 
 function trayLaunchHref(tab = 'overview') {
   const a = tray[0].items.size ? tray[0] : tray[1];
   const b = tray[0].items.size && tray[1].items.size ? tray[1] : null;
-  if (!a || !a.items.size) return '#';
   const params = {
     cohort: a.cohort,
-    [a.field]: [...a.items.keys()].join('|'),
-    tab,
+    compare: b?.cohort || '',
+    [a.field]: [...a.items].join('|'),
+    tab: tab === 'overview' && (b || a.items.size > 1) ? 'compare' : tab,
   };
   if (b) {
-    params.compare = b.cohort;
-    params[`${b.field}2`] = [...b.items.keys()].join('|');
+    params[`${b.field}2`] = [...b.items].join('|');
     if (tab === 'overview') params.rank = 'either';
-  } else {
-    const defaultCmp = field('assembly').value === 'GRCh38' ? (a.cohort === 'gtex' ? 'bulk' : 'gtex') : (a.cohort === 'smartseq' ? 'bulk' : 'smartseq');
-    params.compare = defaultCmp;
+  }
+  if (params.tab === 'compare' && (!b || a.field === b.field)) {
+    params.profile = a.field;
+    if (!b) params.rank = 'prevalent';
   }
   return buildAtlasHref(params);
 }
@@ -358,27 +397,22 @@ function trayLaunchHref(tab = 'overview') {
 function renderTray() {
   const box = $('browse-tray');
   const totalCount = tray[0].items.size + tray[1].items.size;
-  box.hidden = !totalCount;
-  if (!totalCount) {
+  box.hidden = !totalCount && !trayStatus;
+  if (box.hidden) {
     box.replaceChildren();
     return;
   }
   const slotView = (slot, idx, heading) => {
-    const chips = [...slot.items.values()].map(item =>
+    const chips = [...slot.items].map(label =>
       el(
         'span',
         {className: 'ja-applied-chip'},
-        el('span', {className: 'ja-mono'}, item.label),
+        el('span', {className: 'ja-mono'}, label),
         el('button', {
           type: 'button',
           className: 'ja-chip-remove',
-          'aria-label': `Remove ${item.label}`,
-          onClick: () => {
-            slot.items.delete(item.label);
-            if (!slot.items.size) { slot.cohort = null; slot.field = null; }
-            renderTray();
-            syncCardButtons();
-          },
+          'aria-label': `Remove ${label} from ${heading}`,
+          onClick: () => removeTrayItem(idx, label),
         }, '×'),
       ),
     );
@@ -386,20 +420,34 @@ function renderTray() {
       'div',
       {className: 'ja-tray-slot'},
       el('span', {className: 'ja-tray-label'}, heading, slot.cohort ? ` (${COHORT_NAMES[slot.cohort]})` : ''),
-      chips.length ? el('div', {className: 'ja-applied-list'}, ...chips) : el('span', {className: 'ja-muted'}, 'Optional — pick any project below'),
+      chips.length ? el('div', {className: 'ja-applied-list'}, ...chips) : el('span', {className: 'ja-muted'}, 'Choose projects below'),
     );
   };
-  const geneLabel = targetGene();
   box.replaceChildren(
-    el('div', {className: 'ja-tray-slots'}, slotView(tray[0], 0, 'Primary cohort'), slotView(tray[1], 1, 'Compare with')),
-    el(
+    el('h2', {className: 'ja-tray-heading'}, 'Whole-project groups'),
+    el('div', {className: 'ja-tray-slots'}, slotView(tray[0], 0, 'Group A'), slotView(tray[1], 1, 'Group B')),
+    trayStatus ? el('p', {className: 'ja-muted', role: 'status'}, trayStatus) : null,
+    totalCount ? el(
       'div',
       {className: 'ja-action-group'},
-      el('a', {className: 'ja-primary ja-browse-launch', href: trayLaunchHref('overview'), dataset: {launch: 'tray-overview'}}, `Open ${geneLabel} results →`),
+      el('a', {className: 'ja-primary ja-browse-launch', href: trayLaunchHref('overview'), dataset: {launch: 'tray-overview'}}, trayLaunchLabel()),
       el('a', {className: 'ja-btn-soft ja-browse-launch', href: trayLaunchHref('novel'), dataset: {launch: 'tray-novel'}}, 'Novel candidates →'),
+      el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => {
+        [tray[0], tray[1]] = [tray[1], tray[0]];
+        updateTray('Swapped whole-project groups A and B.');
+      }}, 'Swap A ↔ B'),
       el('button', {type: 'button', className: 'ja-btn-ghost', onClick: clearTray}, 'Clear selection'),
-    ),
+    ) : null,
   );
+}
+
+function trayLaunchLabel() {
+  if (tray.every(slot => slot.items.size)) return `Compare A & B for ${targetGene()} →`;
+  const index = tray[0].items.size ? 0 : 1;
+  const group = index ? 'B' : 'A';
+  return tray[index].items.size > 1
+    ? `View group ${group} project heatmap for ${targetGene()} →`
+    : `Open group ${group} for ${targetGene()} →`;
 }
 
 function syncCardButtons() {
@@ -409,8 +457,16 @@ function syncCardButtons() {
     const label = btn.dataset.pinLabel;
     const active = tray[idx].cohort === cohort && tray[idx].field === filterField && tray[idx].items.has(label);
     btn.setAttribute('aria-pressed', String(active));
-    btn.textContent = idx === 0 ? (active ? '✓ Primary' : '+ Primary') : (active ? '✓ Compare' : '+ Compare');
+    btn.textContent = (active ? '✓ ' : '+ ') + (idx ? 'Group B' : 'Group A');
   }
+}
+
+function updateProfileLink() {
+  const {cohort, field: profile} = parseCollection();
+  const label = {study: 'study', tissue: 'tissue', cancer_type: 'cancer type', cell_line: 'cell line'}[profile];
+  const link = $('browse-profile');
+  link.href = buildAtlasHref({cohort, compare: '', rank: 'prevalent', tab: 'compare', profile});
+  link.textContent = `View ${label} heatmap for ${targetGene()} →`;
 }
 
 function updateOpenLinks() {
@@ -426,11 +482,12 @@ function updateOpenLinks() {
   const trayMain = $('browse-tray').querySelector('[data-launch="tray-overview"]');
   if (trayMain) {
     trayMain.href = trayLaunchHref('overview');
-    trayMain.textContent = `Open ${geneLabel} results →`;
+    trayMain.textContent = trayLaunchLabel();
   }
   const trayNovel = $('browse-tray').querySelector('[data-launch="tray-novel"]');
   if (trayNovel) trayNovel.href = trayLaunchHref('novel');
   runs.updateLinks();
+  updateProfileLink();
 }
 
 // ---------------------------------------------------------------- project list
@@ -448,28 +505,23 @@ const runs = new ProjectRuns({
   onClose: closeProject,
 });
 
-function projectFor(item) {
+function collectionFor() {
   return {
     ...parseCollection(),
     assembly: field('assembly').value,
     collection: field('collection').selectedOptions[0]?.textContent || 'Projects',
-    label: item.label,
-    title: item.title,
   };
 }
 
-function setDraftNotice(closed) {
-  const notice = $('browse-draft-status');
-  const count = closed ? runs.selectionCount(closed) : 0;
-  notice.hidden = !count;
-  notice.textContent = count ? 'Kept ' + fmt(count) + ' selected in ' + closed.label + '. Open it again to continue.' : '';
+function projectFor(item) {
+  return {...collectionFor(), label: item.label, title: item.title};
 }
 
 function closeProject() {
   const closed = runs.current;
   runs.close();
+  runs.renderGroups();
   syncRunButtons();
-  setDraftNotice(closed);
   syncUrl(true);
   const button = [...$('browse-grid').querySelectorAll('[data-open-runs]')].find(node => node.dataset.openRuns === closed?.label);
   const target = button || $('browse-title');
@@ -480,14 +532,16 @@ function closeProject() {
 function selectProject(item) {
   const project = projectFor(item);
   const changed = !runs.isCurrent(project);
-  const prior = changed ? runs.current : null;
   runs.open(project, {focus: true});
-  if (changed) setDraftNotice(prior);
   syncRunButtons();
   syncUrl(changed);
 }
 
 function syncRunButtons() {
+  const total = runs.selectionCount();
+  const review = $('browse-review');
+  review.hidden = !total;
+  review.textContent = 'Review ' + (parseCollection().cohort === 'gtex' ? 'record' : 'run') + ' groups (' + fmt(total) + ') ↑';
   for (const button of $('browse-grid').querySelectorAll('[data-open-runs]')) {
     const project = projectFor({label: button.dataset.openRuns});
     const count = runs.selectionCount(project);
@@ -508,6 +562,10 @@ function syncUrl(push = false) {
   if (currentPage > 1) params.set('page', currentPage);
   if (field('size').value !== '24') params.set('size', field('size').value);
   runs.writeParams(params);
+  for (const [i, key] of ['projects_a', 'projects_b'].entries()) {
+    const {cohort, field: filterField, items} = tray[i];
+    if (items.size) params.set(key, [`${cohort}:${filterField}`, ...items].join('|'));
+  }
   const search = '?' + params;
   if (search !== location.search) history[push ? 'pushState' : 'replaceState'](null, '', search);
 }
@@ -621,7 +679,7 @@ function renderCard(item) {
               dataset: {pinTrack: '0', pinLabel: item.label},
               'aria-pressed': 'false',
               onClick: () => toggleTray(0, item),
-            }, '+ Primary')
+            }, '+ Group A')
           : null,
         item.n > 0
           ? el('button', {
@@ -630,7 +688,7 @@ function renderCard(item) {
               dataset: {pinTrack: '1', pinLabel: item.label},
               'aria-pressed': 'false',
               onClick: () => toggleTray(1, item),
-            }, '+ Compare')
+            }, '+ Group B')
           : null,
       ),
     ),
@@ -693,7 +751,11 @@ field('assembly').addEventListener('change', () => {
   const isDefault = Object.values(BUILDS).some(b => b.defaultGene.toLowerCase() === prevGene.toLowerCase());
   setupAssembly(field('assembly').value, field('collection').value);
   if (!prevGene || isDefault) geneInput.value = BUILDS[field('assembly').value].defaultGene;
-  clearTray();
+  const changed = tray.some(slot => slot.items.size);
+  tray[0] = emptyTraySlot();
+  tray[1] = emptyTraySlot();
+  trayStatus = changed ? 'Whole-project groups cleared after changing assembly.' : '';
+  renderTray();
   changeCollection();
 });
 
@@ -703,12 +765,14 @@ field('collection').addEventListener('change', () => {
 });
 
 function changeCollection() {
-  setDraftNotice(runs.current);
-  runs.close();
+  runs.setCollection(collectionFor());
+  syncRunButtons();
+  updateOpenLinks();
   loadProjects(1, {push: true});
 }
 
 field('size').addEventListener('change', () => loadProjects(1));
+$('browse-review').addEventListener('click', () => runs.revealGroups());
 field('text').addEventListener('input', () => {
   clearTimeout(browseTimer);
   browseTimer = setTimeout(() => loadProjects(1), 260);
@@ -731,17 +795,15 @@ document.addEventListener('keydown', e => {
 
 function restoreBrowse() {
   const p = new URLSearchParams(location.search);
-  const prevAssembly = field('assembly').value;
   setupAssembly(p.get('assembly'), p.get('collection'));
-  if (prevAssembly !== field('assembly').value) clearTray();
   field('text').value = p.get('text') || '';
   const size = p.get('size');
   field('size').value = [...field('size').options].some(o => o.value === size) ? size : '24';
   geneInput.value = p.get('q') || (BUILDS[field('assembly').value] || BUILDS.GRCh38).defaultGene;
   const project = p.get('project')?.trim().slice(0, 256);
-  setDraftNotice(runs.current);
-  if (project) runs.open(projectFor({label: project}), {params: p});
-  else runs.close();
+  restoreTray(p);
+  runs.setCollection(collectionFor(), {params: p, project: project ? projectFor({label: project}) : null});
+  syncRunButtons();
   const requestedPage = Number(p.get('page'));
   const page = Number.isInteger(requestedPage) && requestedPage >= 1 ? requestedPage : 1;
   updateOpenLinks();

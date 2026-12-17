@@ -18,16 +18,44 @@
   background: var(--green-hover);
 }
 
-.ja-browse-samples {
+.ja-browse-samples,
+.ja-run-workspace {
   --group-a-ink: #245979;
   --group-a-fill: #e9f3fa;
   --group-a-border: #b9d2e2;
   --group-b-ink: #833e28;
   --group-b-fill: #fcf0e9;
   --group-b-border: #eccbbd;
+  scroll-margin-top: 74px;
+}
+
+.ja-browse-samples {
   border: 1px solid var(--border);
   border-top: 3px solid var(--green);
-  scroll-margin-top: 74px;
+}
+
+.ja #ja-browse-profile {
+  margin-inline-start: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ja-browse-tray .ja-tray-heading,
+.ja-browse-tray > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.ja-browse-tray .ja-tray-heading {
+  font-size: 16px;
+}
+
+.ja-tray-slot,
+.ja-tray-slot .ja-applied-chip {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ja-project-head,
@@ -86,7 +114,7 @@
   background: #f4f8f8;
 }
 
-.ja .ja-run-workspace-head h3 {
+.ja .ja-run-workspace-head h2 {
   font-size: 16px;
   margin: 0;
 }
@@ -109,13 +137,13 @@
   margin: 12px 0 0;
 }
 
-.ja-browse-samples [data-run-group="a"] {
+.ja [data-run-group="a"] {
   --group-ink: var(--group-a-ink);
   --group-fill: var(--group-a-fill);
   --group-border: var(--group-a-border);
 }
 
-.ja-browse-samples [data-run-group="b"] {
+.ja [data-run-group="b"] {
   --group-ink: var(--group-b-ink);
   --group-fill: var(--group-b-fill);
   --group-border: var(--group-b-border);
@@ -141,7 +169,7 @@
   gap: 4px 10px;
 }
 
-.ja .ja-run-group h4 {
+.ja .ja-run-group h3 {
   margin: 0;
   color: var(--group-ink);
   font-size: 14px;

@@ -96,6 +96,120 @@ class RunGroupTests(unittest.TestCase):
         with self.assertRaisesRegex(QueryError, "Invalid sort"):
             self.atlas.project_samples("bulk", "study", "SRPA", sort="reads")
 
+    def test_project_samples_restores_runs_from_the_selected_study_union(self):
+        settings = dict(values="SRPA|SRPB", rail_ids="0,4", size=1, sort="run")
+        first = self.atlas.project_samples("bulk", "study", **settings)
+        second = self.atlas.project_samples("bulk", "study", page=2, **settings)
+        self.assertEqual(first["values"], ["SRPA", "SRPB"])
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(second["total"], 2)
+        self.assertEqual(
+            [
+                (r["rail_id"], r["study"])
+                for page in (first, second)
+                for r in page["rows"]
+            ],
+            [(0, "SRPA"), (4, "SRPB")],
+        )
+        self.assertEqual(
+            self.atlas.project_samples("bulk", "study", "SRPA|SRPB")["total"], 0
+        )
+        for bad_values in ("SRPA|", "x" * 513):
+            with self.subTest(values=bad_values), self.assertRaises(QueryError):
+                self.atlas.project_samples(
+                    "bulk", "study", **(settings | {"values": bad_values})
+                )
+        with self.assertRaises(QueryError):
+            self.atlas.project_samples("bulk", "study", values="SRPA|SRPB")
+        with self.assertRaises(QueryError):
+            self.atlas.project_samples("bulk", "study", "SRPA", **settings)
+        with self.assertRaisesRegex(QueryError, "unavailable"):
+            self.atlas.project_samples(
+                "bulk", "study", **(settings | {"rail_ids": "0,5,6"})
+            )
+
+    def test_profiles_keep_denominators_below_threshold_and_without_hits(self):
+        query = self.exact(compare="gtex", min_reads=5)
+        self.assertNotIn("profiles", self.atlas.search(query))
+        study, tissue = self.atlas.search(query, profile="auto")["profiles"]
+        self.assertEqual((study["field"], study["total"]), ("study", 4))
+        self.assertEqual(
+            [(r["label"], r["eligible"], r["hits"], r["reads"]) for r in study["rows"]],
+            [
+                ("SRPA", 3, [1], [20]),
+                ("SRPB", 2, [1], [10]),
+                ("SRPD", 2, [0], [0]),
+                ("SRPC", 1, [0], [0]),
+            ],
+        )
+        self.assertEqual((tissue["field"], tissue["total"]), ("tissue", 2))
+        self.assertEqual(
+            [(r["label"], r["eligible"], r["hits"], r["reads"]) for r in tissue["rows"]],
+            [("Brain - Cortex", 2, [1], [20]), ("Liver", 1, [0], [0])],
+        )
+        lower = self.atlas.search(replace(query, min_reads=4), profile="study")[
+            "profiles"
+        ][0]["rows"][0]
+        self.assertEqual((lower["label"], lower["hits"], lower["reads"]), ("SRPA", [2], [24]))
+        unsupported, _ = self.atlas.search(query, profile="run")["profiles"]
+        self.assertIn("error", unsupported)
+        self.assertEqual(unsupported["rows"], [])
+        with self.assertRaises(QueryError):
+            self.atlas.search(query, profile="study,run")
+
+    def test_profiles_rank_by_unique_runs_and_report_total_after_truncating(self):
+        # SRPA has two junction observations in one run. SRPB has them in two runs.
+        query = Query(
+            "chr1:100-250:-", mode="contained", compare="", rank="either", min_reads=5
+        )
+        with patch("junctionatlas.source.PROFILE_MAX_GROUPS", 1):
+            result = self.atlas.search(query, profile="study")
+        self.assertEqual({r["hi"] for r in result["shown"]}, {200, 250})
+        profile = result["profiles"][0]
+        self.assertEqual(profile["total"], 4)
+        self.assertEqual([r["label"] for r in profile["rows"]], ["SRPB"])
+
+    def test_run_profiles_include_comparison_only_junctions_in_shown_order(self):
+        query = Query(
+            "chr1:100-300",
+            mode="contained",
+            compare="bulk",
+            rank="either",
+            min_reads=5,
+            study="SRPA",
+            rail_ids="0,1,2",
+            study2="SRPB",
+            rail_ids2="3,4",
+        )
+        result = self.atlas.search(query, profile="auto")
+        expected_reads = {
+            0: {},
+            1: {fx.J["J"]: 20, fx.J["left250"]: 5},
+            2: {},
+            3: {fx.J["left250"]: 30, fx.J["g300"]: 10},
+            4: {fx.J["J"]: 10, fx.J["Jplus"]: 99, fx.J["plus300"]: 5},
+        }
+        for i, profile in enumerate(result["profiles"]):
+            self.assertEqual((profile["field"], profile["total"]), ("run", (3, 2)[i]))
+            self.assertEqual(
+                {r["rail_id"] for r in profile["rows"]}, ({0, 1, 2}, {3, 4})[i]
+            )
+            ids = [r["tracks"][i]["id"] for r in result["shown"]]
+            for row in profile["rows"]:
+                rail_id = row["rail_id"]
+                reads = [expected_reads[rail_id].get(j, 0) for j in ids]
+                self.assertEqual(row["hits"], [int(n > 0) for n in reads])
+                self.assertEqual(row["reads"], reads)
+                self.assertEqual(
+                    (row["label"], row["sample_id"]), (f"SRR{rail_id}", f"SRS{rail_id}")
+                )
+                self.assertEqual((row["eligible"], row["study"]), (1, ("SRPA", "SRPB")[i]))
+        plus = next(
+            i for i, r in enumerate(result["shown"]) if r["hi"] == 300 and r["strand"] == "+"
+        )
+        self.assertTrue(all(row["hits"][plus] == 0 for row in result["profiles"][0]["rows"]))
+        self.assertEqual(sum(row["hits"][plus] for row in result["profiles"][1]["rows"]), 1)
+
     def test_cancer_type_uses_site_disease_and_preserves_study_provenance(self):
         index = build_samples(self.config)
         self.addCleanup(index.unlink, missing_ok=True)
@@ -109,6 +223,23 @@ class RunGroupTests(unittest.TestCase):
         self.assertEqual(search["rows"][0]["tracks"][0]["studies"], 2)
         self.assertEqual(search["rows"][0]["tracks"][0]["group_count"], 1)
         self.assertEqual(search["cohorts"][0]["group_count"], 1)
+        profile = self.atlas.search(query, profile="auto")["profiles"][0]
+        self.assertEqual(profile["field"], "cell_line")
+        self.assertEqual(
+            [(r["label"], r["hits"]) for r in profile["rows"]],
+            [("K562_BLOOD", [1]), ("KNOWN", [1])],
+        )
+        run = self.atlas.search(replace(query, cell_line="K562_BLOOD"), profile="auto")[
+            "profiles"
+        ][0]
+        self.assertEqual(run["field"], "run")
+        self.assertEqual(
+            [
+                (r["run"], r["title"], r["cell_line"], r["cancer_type"])
+                for r in run["rows"]
+            ],
+            [("SRR4", "K562 cells", "K562_BLOOD", label)],
+        )
         self.assertEqual(search["rows"][0]["tracks"][0]["repeated"], 0)
         detail = self.atlas.detail(query)
         self.assertEqual(

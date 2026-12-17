@@ -67,11 +67,31 @@
       <div class="ja-examples">
         <span class="ja-examples-label">Topics</span>
         <div id="ja-browse-topics" class="ja-example-chips"></div>
+        <a id="ja-browse-profile" class="ja-btn-soft ja-btn-sm"></a>
       </div>
     </form>
 
     <section id="ja-browse-tray" class="ja-card-surface ja-browse-tray" hidden></section>
     <div id="ja-browse-message" role="status" aria-live="polite"></div>
+
+    <section id="ja-run-workspace" class="ja-card-surface ja-run-workspace" aria-labelledby="ja-run-heading" hidden>
+      <div class="ja-run-workspace-head">
+        <div>
+          <h2 id="ja-run-heading" tabindex="-1">Build run groups</h2>
+          <p id="ja-run-instructions">Assign runs to A or B from any project in this collection. Select the same group again to remove a run.</p>
+        </div>
+        <span class="ja-run-limit">Up to 150 per group</span>
+      </div>
+      <div id="ja-run-groups" class="ja-run-groups"></div>
+      <p id="ja-run-warning" class="ja-alert ja-alert-warn" role="status" hidden></p>
+      <div class="ja-run-launch">
+        <p id="ja-run-status" role="status" aria-live="polite"></p>
+        <div class="ja-action-group">
+          <button id="ja-run-swap" type="button" class="ja-btn-ghost" title="Swap groups A and B" hidden>Swap A ↔ B</button>
+          <a id="ja-run-launch" class="ja-primary" hidden></a>
+        </div>
+      </div>
+    </section>
 
     <section id="ja-browse-samples" class="ja-card-surface ja-browse-samples" aria-labelledby="ja-project-heading" hidden>
       <div class="ja-project-head">
@@ -83,24 +103,6 @@
         <div class="ja-project-actions">
           <a id="ja-project-all" class="ja-btn-ghost"></a>
           <button id="ja-project-close" type="button" class="ja-btn-ghost">Back to projects</button>
-        </div>
-      </div>
-      <div class="ja-run-workspace">
-        <div class="ja-run-workspace-head">
-          <div>
-            <h3>Build run groups</h3>
-            <p>Use the metadata to assign runs to A or B. Selecting the same group again removes the run. Multiple runs can come from the same sample.</p>
-          </div>
-          <span class="ja-run-limit">Up to 150 per group</span>
-        </div>
-        <div id="ja-run-groups" class="ja-run-groups"></div>
-        <p id="ja-run-warning" class="ja-alert ja-alert-warn" role="status" hidden></p>
-        <div class="ja-run-launch">
-          <p id="ja-run-status" role="status" aria-live="polite"></p>
-          <div class="ja-action-group">
-            <button id="ja-run-swap" type="button" class="ja-btn-ghost" title="Swap groups A and B" hidden>Swap A ↔ B</button>
-            <a id="ja-run-launch" class="ja-primary" hidden></a>
-          </div>
         </div>
       </div>
       <div class="ja-run-control-bar">
@@ -141,8 +143,8 @@
         <div>
           <h2 id="ja-browse-title" tabindex="-1">Projects</h2>
           <p id="ja-browse-summary" class="ja-muted" role="status"></p>
-          <p id="ja-browse-draft-status" class="ja-muted" role="status" hidden></p>
         </div>
+        <button id="ja-browse-review" type="button" class="ja-btn-ghost" hidden>Review run groups ↑</button>
       </div>
       <div id="ja-browse-grid" class="ja-browse-grid"></div>
       <div id="ja-browse-pages"></div>

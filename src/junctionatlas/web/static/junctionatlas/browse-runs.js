@@ -3,18 +3,33 @@ import {el, fmt, renderFailure, renderPager, srcLink} from './dom.js';
 const $ = id => document.getElementById('ja-' + id);
 const GROUPS = ['a', 'b'];
 const LIMIT = 150;
+const SCOPE_LENGTH = 512;
 const PAGE_SIZE = 25;
 const DEFAULT_SORT = '-junction_count';
 const ID_PARAM = {a: 'rail_ids', b: 'rail_ids2'};
 const groupLetter = key => key.toUpperCase();
 
-function projectKey({assembly, cohort, field, label}) {
-  return JSON.stringify([assembly, cohort, field, label]);
+function collectionKey({assembly, cohort, field}) {
+  return JSON.stringify([assembly, cohort, field]);
+}
+
+function newGroups() {
+  return Object.fromEntries(GROUPS.map(key => [key, {name: '', scopes: [], selected: new Map()}]));
+}
+
+function scopeParam(field, key) {
+  return field + (key === 'b' ? '2' : '');
+}
+
+function groupScopes({scopes, selected}) {
+  const sources = [...selected.values()];
+  const labels = sources.flatMap(entry => entry ? [entry.project] : scopes);
+  return [...new Set(labels)];
 }
 
 function railId(value) {
   const id = String(value ?? '').trim();
-  return /^\d+$/.test(id) ? id.replace(/^0+(?=\d)/, '') : null;
+  return /^[0-9]{1,10}$/.test(id) && Number(id) <= 4294967295 ? String(Number(id)) : null;
 }
 
 function runAccession(row) {
@@ -61,6 +76,8 @@ export class ProjectRuns {
     this.atlasHref = atlasHref;
     this.targetGene = targetGene;
     this.drafts = new Map();
+    this.projectViews = new Map();
+    this.workspace = $('run-workspace');
     this.current = null;
     this.panel = $('browse-samples');
     this.search = $('run-search');
@@ -69,7 +86,7 @@ export class ProjectRuns {
     this.launch = $('run-launch');
     this.swap = $('run-swap');
     this.tally = $('run-tally');
-    $('run-review').addEventListener('click', () => this.reveal(true));
+    $('run-review').addEventListener('click', () => this.revealGroups());
     if (this.swap) this.swap.addEventListener('click', () => this.swapGroups());
     this.table = $('run-rows');
     this.pager = $('run-pages');
@@ -110,8 +127,7 @@ export class ProjectRuns {
       type: 'text', maxLength: 40, placeholder: 'Group ' + letter,
       'aria-label': 'Group ' + letter + ' name (optional)',
       onInput: event => {
-        if (!this.current) return;
-        this.current.groups[key].name = event.target.value;
+        this.groups[key].name = event.target.value;
         this.updateLinks();
         this.onChange();
       },
@@ -119,13 +135,13 @@ export class ProjectRuns {
     const count = el('strong', {className: 'ja-run-group-count'});
     const summary = el('summary', null, 'Review selected');
     const list = el('ul', {className: 'ja-run-review-list'});
-    const empty = el('p', null, 'Assign runs below to see them here.');
+    const empty = el('p', null, 'Inspect a project and assign runs to see them here.');
     const details = el('details', {className: 'ja-run-review'}, summary, empty, list);
     const clear = el('button', {
       type: 'button', className: 'ja-btn-ghost',
       'aria-label': 'Clear group ' + letter,
       onClick: () => {
-        this.current.groups[key].selected.clear();
+        this.groups[key].selected.clear();
         this.selectionChanged('Group ' + letter + ' cleared.');
         summary.focus();
       },
@@ -134,7 +150,7 @@ export class ProjectRuns {
     const heading = 'ja-run-group-heading-' + key;
     const box = el('section', {className: 'ja-run-group', dataset: {runGroup: key}, 'aria-labelledby': heading},
       el('div', {className: 'ja-run-group-head'},
-        el('h4', {id: heading}, 'Group ' + letter),
+        el('h3', {id: heading}, 'Group ' + letter),
         count,
       ),
       el('label', {className: 'ja-run-group-name'}, 'Name (optional)', name),
@@ -143,13 +159,50 @@ export class ProjectRuns {
     return {box, name, count, summary, list, empty, clear, open, details};
   }
 
-  selectionCount(project = this.current) {
-    const draft = project && this.drafts.get(projectKey(project));
-    return draft ? GROUPS.reduce((n, key) => n + draft.groups[key].selected.size, 0) : 0;
+  selectionCount(project = null) {
+    return GROUPS.reduce((count, key) => {
+      const selections = this.groups[key].selected;
+      if (!project) return count + selections.size;
+      return count + [...selections.values()].filter(entry => entry?.project === project.label).length;
+    }, 0);
   }
 
   isCurrent(project) {
-    return this.current && projectKey(this.current) === projectKey(project);
+    return this.current?.label === project.label && collectionKey(this.current) === collectionKey(project);
+  }
+
+  setCollection(collection, {params = null, project = null} = {}) {
+    this.close();
+    this.validation = null;
+    this.abort('review');
+    this.collection = collection;
+    const id = collectionKey(collection);
+    this.groups = params ? newGroups() : this.drafts.get(id) || newGroups();
+    this.drafts.set(id, this.groups);
+    const notices = [];
+    for (const key of GROUPS) {
+      const group = this.groups[key];
+      if (params) {
+        const rawIds = params.get(ID_PARAM[key]);
+        const ids = rawIds ? rawIds.split(',').map(railId) : [];
+        if (ids.includes(null) || ids.length > LIMIT || new Set(ids).size !== ids.length) {
+          notices.push('Group ' + groupLetter(key) + ' could not be restored. Provide up to 150 unique unsigned run IDs.');
+        } else {
+          group.selected = new Map(ids.map(id => [id, null]));
+          const rawScope = params.get(scopeParam(collection.field, key)) ?? project?.label ?? '';
+          group.scopes = [...new Set(rawScope.split('|').map(label => label.trim()).filter(Boolean))];
+        }
+        group.name = (params.get('name_' + key) || '').slice(0, 40);
+      }
+      const view = this.groupViews[key];
+      view.name.value = group.name;
+      view.details.open = false;
+    }
+    if (project) this.open(project, {params, focus: true});
+    this.setStatus(notices.join(' '));
+    this.renderGroups();
+    this.validateSaved(notices.join(' '));
+    if (!project && notices.length) this.revealGroups();
   }
 
   open(project, {params = null, focus = false} = {}) {
@@ -158,62 +211,40 @@ export class ProjectRuns {
       return;
     }
     this.close();
-    const key = projectKey(project);
-    const prior = this.drafts.get(key);
-    let draft = prior;
-    let invalid = false;
-    if (params || !draft) {
-      draft = {text: '', sort: DEFAULT_SORT, page: 1, groups: {}};
-      for (const group of GROUPS) {
-        const raw = params?.get(ID_PARAM[group]);
-        const ids = raw ? raw.split(',').map(railId) : [];
-        const used = draft.groups.a?.selected;
-        const valid = [...new Set(ids)].filter(id => id !== null && !used?.has(id));
-        if (ids.length !== valid.length || valid.length > LIMIT) invalid = true;
-        draft.groups[group] = {
-          name: (params?.get('name_' + group) || '').slice(0, 40),
-          selected: new Map(valid.slice(0, LIMIT).map(id => [
-            id,
-            prior?.groups[group].selected.get(id) || prior?.groups[group === 'a' ? 'b' : 'a'].selected.get(id) || null,
-          ])),
-        };
-      }
-      draft.text = (params?.get('run_text') || '').slice(0, 160);
-      const sort = params?.get('run_sort');
-      if ([...this.sort.options].some(option => option.value === sort)) draft.sort = sort;
-      const page = Number(params?.get('run_page'));
-      if (Number.isInteger(page) && page > 0 && page <= 100000) draft.page = page;
-      this.drafts.set(key, draft);
+    const key = JSON.stringify([collectionKey(project), project.label]);
+    const prior = this.projectViews.get(key);
+    const draft = {text: '', sort: DEFAULT_SORT, page: 1, ...prior, ...project, title: project.title || prior?.title};
+    if (params) {
+      draft.text = (params.get('run_text') || '').slice(0, 160);
+      const sort = params.get('run_sort');
+      draft.sort = [...this.sort.options].some(option => option.value === sort) ? sort : DEFAULT_SORT;
+      const page = Number(params.get('run_page'));
+      draft.page = Number.isInteger(page) && page > 0 && page <= 100000 ? page : 1;
     }
-    Object.assign(draft, {...project, title: project.title || prior?.title});
+    this.projectViews.set(key, draft);
     this.current = draft;
     this.search.value = draft.text;
     this.sort.value = draft.sort;
-    for (const group of GROUPS) {
-      this.groupViews[group].name.value = draft.groups[group].name;
-      this.groupViews[group].details.open = false;
-    }
     this.setProjectHead();
     this.panel.hidden = false;
     this.renderGroups();
-    const note = invalid ? 'The link contained repeated or invalid IDs, or more than 150 runs in a group. Review the restored groups.' : '';
-    this.setStatus(note);
-    this.validateSaved(note);
     this.loadPage(draft.page, {sync: false});
-    this.reveal(focus || !!params?.get('project'));
+    this.reveal(focus);
   }
 
   reveal(focus) {
     if (!focus) return;
-    $('project-heading').focus({preventScroll: true});
-    this.panel.scrollIntoView({block: 'start'});
+    this.revealGroups();
+  }
+
+  revealGroups() {
+    $('run-heading').focus({preventScroll: true});
+    this.workspace.scrollIntoView({block: 'start'});
   }
 
   close() {
     clearTimeout(this.searchTimer);
-    this.validation = null;
     this.abort('project-samples');
-    for (const key of GROUPS) this.abort('review-' + key);
     this.current = null;
     this.rows = [];
     this.panel.hidden = true;
@@ -241,40 +272,51 @@ export class ProjectRuns {
 
   writeParams(params) {
     const project = this.current;
-    if (!project) return;
-    params.set('project', project.label);
-    if (project.text) params.set('run_text', project.text);
-    if (project.sort !== DEFAULT_SORT) params.set('run_sort', project.sort);
-    if (project.page > 1) params.set('run_page', project.page);
+    if (project) {
+      params.set('project', project.label);
+      if (project.text) params.set('run_text', project.text);
+      if (project.sort !== DEFAULT_SORT) params.set('run_sort', project.sort);
+      if (project.page > 1) params.set('run_page', project.page);
+    }
     for (const key of GROUPS) {
-      const {selected, name} = project.groups[key];
-      if (selected.size) params.set(ID_PARAM[key], [...selected.keys()].join(','));
-      if (name.trim()) params.set('name_' + key, name.trim());
+      const group = this.groups[key];
+      if (group.selected.size) {
+        params.set(ID_PARAM[key], [...group.selected.keys()].join(','));
+        params.set(scopeParam(this.collection.field, key), groupScopes(group).join('|'));
+      }
+      if (group.name.trim()) params.set('name_' + key, group.name.trim());
     }
   }
 
   groupHref(keys) {
-    const {cohort, field, label, groups} = this.current;
-    const params = {cohort, compare: '', [field]: label, rank: 'prevalent', tab: 'overview'};
+    const {cohort, field} = this.collection;
+    const compare = keys.length === 2;
+    const params = {cohort, compare: compare ? cohort : '', rank: compare ? 'either' : 'prevalent', tab: compare ? 'compare' : 'overview'};
     keys.forEach((key, index) => {
-      const {selected, name} = groups[key];
-      params[index ? 'rail_ids2' : 'rail_ids'] = [...selected.keys()].join(',');
-      params[index ? 'name_b' : 'name_a'] = name.trim() || 'Group ' + groupLetter(key);
+      const dest = GROUPS[index];
+      const group = this.groups[key];
+      params[ID_PARAM[dest]] = [...group.selected.keys()].join(',');
+      params['name_' + dest] = group.name.trim() || 'Group ' + groupLetter(key);
+      params[scopeParam(field, dest)] = groupScopes(group).join('|');
     });
-    if (keys.length === 2) Object.assign(params, {compare: cohort, [field + '2']: label, rank: 'either'});
-    else if (keys[0] === 'b') params.origin = 'b';
+    if (!compare && keys[0] === 'b') params.origin = 'b';
     return this.atlasHref(params);
   }
 
   updateLinks() {
-    if (!this.current) return;
+    if (!this.groups) return;
     const gene = this.targetGene();
-    this.all.href = this.projectHref(this.current);
-    this.all.textContent = (this.current.cohort === 'gtex' ? 'Open all records for ' : 'Open all runs for ') + gene;
-    const keys = GROUPS.filter(key => this.current.groups[key].selected.size);
-    const verified = key => ![...this.current.groups[key].selected.values()].includes(null);
-    if (this.swap) this.swap.hidden = !keys.length;
-    this.launch.hidden = !keys.length || !keys.every(verified);
+    if (this.current) {
+      this.all.href = this.projectHref(this.current);
+      this.all.textContent = (this.current.cohort === 'gtex' ? 'Open all records for ' : 'Open all runs for ') + gene;
+    }
+    const keys = GROUPS.filter(key => this.groups[key].selected.size);
+    const verified = key => {
+      const group = this.groups[key];
+      return ![...group.selected.values()].includes(null) && groupScopes(group).join('|').length <= SCOPE_LENGTH;
+    };
+    this.swap.hidden = !keys.length;
+    this.launch.hidden = !keys.length || !keys.every(verified) || this.overlap().length > 0;
     if (!this.launch.hidden) {
       this.launch.href = this.groupHref(keys);
       this.launch.textContent = keys.length === 2 ? 'Compare A & B for ' + gene + ' →' : 'Open group ' + groupLetter(keys[0]) + ' for ' + gene + ' →';
@@ -284,6 +326,10 @@ export class ProjectRuns {
       link.hidden = keys.length !== 2 || !verified(key);
       if (!link.hidden) link.href = this.groupHref([key]);
     }
+  }
+
+  overlap() {
+    return [...this.groups.a.selected.keys()].filter(id => this.groups.b.selected.has(id));
   }
 
   setStatus(message = '', retry = false) {
@@ -302,78 +348,93 @@ export class ProjectRuns {
   }
 
   async validateSaved(note = '') {
-    const project = this.current;
+    const groups = this.groups;
+    const {assembly, cohort, field} = this.collection;
     this.validation = null;
-    const pending = GROUPS.map(key => [key, [...project.groups[key].selected].filter(([, row]) => !row).map(([id]) => id)]);
+    this.abort('review');
+    const pending = GROUPS.map(key => [key, [...groups[key].selected].filter(([, entry]) => !entry).map(([id]) => id)]);
     if (!pending.some(([, ids]) => ids.length)) return;
     const validation = Symbol('validation');
     this.validation = validation;
     this.setStatus(wordList(note, 'Checking saved run IDs…'));
-    const outcomes = await Promise.all(pending.map(async ([key, ids]) => {
-      this.abort('review-' + key);
-      if (!ids.length) return null;
-      try {
-        const rows = [];
-        for (let offset = 0; offset < ids.length; offset += 100) {
-          const {rows: batch} = await this.request('project-samples', {
-            cohort: project.cohort, field: project.field, value: project.label,
-            rail_ids: ids.join(','), page: offset / 100 + 1, size: 100,
-          }, 'review-' + key);
-          if (this.current !== project || this.validation !== validation) return null;
-          rows.push(...batch);
-        }
-        const group = project.groups[key].selected;
-        for (const row of rows) {
-          const id = railId(row.rail_id);
-          if (group.has(id)) group.set(id, row);
-        }
-        if (ids.every(id => !group.has(id) || group.get(id))) return null;
-        return 'Group ' + groupLetter(key) + ' returned incomplete metadata.';
-      } catch (error) {
-        return 'Group ' + groupLetter(key) + ' — ' + error.message;
-      }
-    }));
-    if (this.current !== project || this.validation !== validation) return;
-    const failed = outcomes.some(Boolean);
-    outcomes.forEach((problem, index) => {
-      if (problem) this.groupViews[GROUPS[index]].details.open = true;
-    });
-    const failure = 'Some saved IDs could not be verified. Remove unavailable records or check them again.';
-    this.setStatus(failed ? wordList(note, failure, ...outcomes) : wordList(note, 'Saved run groups restored.'), failed);
     this.renderGroups();
+    const problems = [];
+    for (const [key, ids] of pending) {
+      if (!ids.length) continue;
+      const group = groups[key];
+      const scopes = groupScopes(group);
+      const values = scopes.join('|');
+      try {
+        if (!values || values.length > SCOPE_LENGTH) {
+          throw new Error('Provide project labels totaling at most 512 characters.');
+        }
+        const scope = scopes.length === 1 ? {value: scopes[0]} : {values};
+        for (let offset = 0; offset < ids.length; offset += 100) {
+          const chunk = ids.slice(offset, offset + 100);
+          const {rows} = await this.request('project-samples', {
+            assembly, cohort, field, ...scope, rail_ids: chunk.join(','), page: 1, size: 100,
+          }, 'review');
+          if (this.validation !== validation) return;
+          for (const row of rows) {
+            const id = railId(row.rail_id);
+            if (group.selected.has(id) && scopes.includes(row[field])) {
+              group.selected.set(id, {row, project: row[field]});
+            }
+          }
+        }
+        if (ids.some(id => !group.selected.get(id))) throw new Error('Incomplete project metadata.');
+      } catch (error) {
+        if (this.validation !== validation) return;
+        problems.push('Group ' + groupLetter(key) + ' — ' + error.message);
+        this.groupViews[key].details.open = true;
+      }
+    }
+    const failed = problems.length > 0;
+    const failure = 'Some saved IDs could not be verified. Remove unavailable records or check them again.';
+    this.setStatus(failed ? wordList(note, failure, ...problems) : wordList(note, 'Saved run groups restored.'), failed);
+    this.renderGroups();
+    this.onChange();
   }
 
   renderGroups() {
-    const {a, b} = this.current.groups;
-    const ids = (group, key) => new Set([...group.selected.values()].map(row => row?.[key]).filter(Boolean));
+    const {a, b} = this.groups;
+    this.workspace.hidden = !this.current && !this.selectionCount() && !this.status.textContent.trim();
+    const isGtex = this.collection.cohort === 'gtex';
+    $('run-heading').textContent = isGtex ? 'Build GTEx record groups' : 'Build run groups';
+    $('run-instructions').textContent = 'Assign ' + (isGtex ? 'records' : 'runs') + ' to A or B from any project in this collection. Select the same group again to remove a ' + pluralRuns(1, isGtex) + '.';
+    const ids = (group, key) => new Set([...group.selected.values()].map(entry => entry?.row[key]).filter(Boolean));
+    const overlap = this.overlap();
     const warnings = [];
+    if (overlap.length) {
+      warnings.push(fmt(overlap.length) + ' ' + pluralRuns(overlap.length, isGtex) + ' in both groups. Remove or reassign the shared IDs to compare A and B.');
+    }
     for (const [key, unit] of [['sample_id', 'sample'], ['donor', 'donor']]) {
       const first = ids(a, key);
       const shared = [...ids(b, key)].filter(id => first.has(id));
-      if (shared.length) warnings.push(`${shared.length} ${unit} ID${shared.length === 1 ? '' : 's'} in both groups`);
+      if (shared.length && !overlap.length) warnings.push(`${shared.length} ${unit} ID${shared.length === 1 ? '' : 's'} in both groups. Check for paired or repeated measurements.`);
     }
     $('run-warning').hidden = !warnings.length;
-    $('run-warning').textContent = warnings.length ? warnings.join(' · ') + '. Check whether these records are paired or repeated measurements.' : '';
+    $('run-warning').textContent = warnings.join(' ');
     this.tally.hidden = false;
     $('run-totals').textContent = `A · ${a.selected.size}   B · ${b.selected.size}`;
     $('run-review').textContent = warnings.length ? 'Review overlap ↑' : 'Review groups ↑';
     for (const key of GROUPS) {
-      const {selected} = this.current.groups[key];
+      const {selected} = this.groups[key];
       const {count, list, empty, summary, clear} = this.groupViews[key];
       const letter = groupLetter(key);
       const size = selected.size;
-      const runWord = pluralRuns(size, this.current.cohort === 'gtex');
-      count.textContent = fmt(size) + ' ' + runWord;
+      count.textContent = fmt(size) + ' ' + pluralRuns(size, isGtex);
       summary.textContent = 'Review ' + fmt(size) + ' selected';
       summary.setAttribute('aria-label', 'Review ' + fmt(size) + ' selected in group ' + letter);
       clear.disabled = !size;
       empty.hidden = Boolean(size);
       list.hidden = !size;
       const focused = list.contains(document.activeElement) ? document.activeElement.dataset.railId : null;
-      list.replaceChildren(...[...selected].map(([id, row]) => {
+      list.replaceChildren(...[...selected].map(([id, entry]) => {
+        const row = entry?.row;
         const accession = runLabel(row, id);
         const subtitle = row
-          ? wordList(row.sample_id !== accession && row.sample_id, row.title, 'rail ' + id)
+          ? wordList(entry.project, row.sample_id !== accession && row.sample_id, row.title, 'rail ' + id)
           : 'Saved rail ID';
         return el('li', null,
           el('div', null, el('strong', null, accession), el('small', null, subtitle)),
@@ -393,17 +454,14 @@ export class ProjectRuns {
       }
     }
     this.updateLinks();
-    this.updateRowButtons();
+    if (this.current) this.updateRowButtons();
   }
 
   swapGroups() {
-    if (!this.current) return;
-    const {a, b} = this.current.groups;
-    this.current.groups.a = b;
-    this.current.groups.b = a;
-    for (const key of GROUPS) {
-      this.groupViews[key].name.value = this.current.groups[key].name;
-    }
+    const {a, b} = this.groups;
+    this.groups.a = b;
+    this.groups.b = a;
+    for (const key of GROUPS) this.groupViews[key].name.value = this.groups[key].name;
     this.selectionChanged('Swapped groups A and B.');
   }
 
@@ -414,39 +472,45 @@ export class ProjectRuns {
     this.validateSaved(note);
   }
 
+  addRows(key, rows) {
+    const group = this.groups[key];
+    const project = this.current.label;
+    const letter = groupLetter(key);
+    if (group.selected.size + rows.length > LIMIT) {
+      const room = LIMIT - group.selected.size;
+      this.setStatus('Group ' + letter + ' has room for ' + fmt(room) + ' more. Add individual runs or remove some from the group first.');
+      return false;
+    }
+    const scope = new Set([...groupScopes(group), project]);
+    if ([...scope].join('|').length > SCOPE_LENGTH) {
+      this.setStatus('Project labels in group ' + letter + ' may total at most 512 characters. Remove a project’s runs before adding a new project.');
+      return false;
+    }
+    for (const [id, row] of rows) group.selected.set(id, {row, project});
+    return true;
+  }
+
   assignRow(key, id, row) {
-    const {groups} = this.current;
-    const selected = groups[key].selected;
+    const selected = this.groups[key].selected;
     const otherKey = key === 'a' ? 'b' : 'a';
-    const other = groups[otherKey].selected;
+    const other = this.groups[otherKey].selected;
     const letter = groupLetter(key);
     const label = runLabel(row, id);
     if (selected.delete(id)) {
       this.selectionChanged('Removed ' + label + ' from group ' + letter + '.');
       return;
     }
-    if (selected.size === LIMIT) {
-      this.setStatus('Group ' + letter + ' is full. Remove a run before adding another.');
-      return;
-    }
-    selected.set(id, row);
+    if (!this.addRows(key, [[id, row]])) return;
     const moved = other.delete(id);
     const action = moved ? 'Moved ' + label + ' from group ' + groupLetter(otherKey) : 'Added ' + label;
     this.selectionChanged(action + ' to group ' + letter + '.');
   }
 
   addPage(key) {
-    const {groups, cohort} = this.current;
-    const selected = groups[key].selected;
-    const rows = this.rows.filter(([id]) => GROUPS.every(group => !groups[group].selected.has(id)));
+    const rows = this.rows.filter(([id]) => GROUPS.every(group => !this.groups[group].selected.has(id)));
     const letter = groupLetter(key);
-    if (selected.size + rows.length > LIMIT) {
-      const room = LIMIT - selected.size;
-      this.setStatus('Group ' + letter + ' has room for ' + fmt(room) + ' more. Add individual runs or remove some from the group first.');
-      return;
-    }
-    for (const [id, row] of rows) selected.set(id, row);
-    this.selectionChanged('Added ' + fmt(rows.length) + ' ' + pluralRuns(rows.length, cohort === 'gtex') + ' to group ' + letter + '.');
+    if (!this.addRows(key, rows)) return;
+    this.selectionChanged('Added ' + fmt(rows.length) + ' ' + pluralRuns(rows.length, this.collection.cohort === 'gtex') + ' to group ' + letter + '.');
     if (this.pageButtons[key].disabled) {
       this.summary.tabIndex = -1;
       this.summary.focus({preventScroll: true});
@@ -454,7 +518,7 @@ export class ProjectRuns {
   }
 
   updateRowButtons() {
-    const {groups} = this.current;
+    const groups = this.groups;
     for (const row of this.table.querySelectorAll('tbody tr[data-rail-id]')) {
       const id = row.dataset.railId;
       const owner = GROUPS.find(key => groups[key].selected.has(id));
