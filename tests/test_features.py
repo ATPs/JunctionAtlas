@@ -180,6 +180,21 @@ class UsageTests(Fixture):
         )
         self.assertEqual([r["run"] for r in ordered], ["SRR1", "SRR2", "SRR4"])
 
+    def test_run_export_works_regardless_of_rank_or_primary_runs(self):
+        # Exporting runs for a reference junction while rank=uncatalogued and min_runs>primary must succeed.
+        q = Query(
+            "chr1:100-200:-",
+            mode="exact",
+            cohort="bulk",
+            compare="gtex",
+            rank="uncatalogued",
+            min_reads=1,
+            min_runs=100,
+        )
+        rows = list(self.atlas.export(q, kind="runs", fmt="tsv", track=1))
+        self.assertGreaterEqual(len(rows), 2)
+        self.assertIn("chr1:100-200:-", rows[1])
+
 
 class SortTests(Fixture):
     REGION = dict(mode="contained", rank="all", compare="gtex", size=50)

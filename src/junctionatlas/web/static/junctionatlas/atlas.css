@@ -3230,19 +3230,25 @@
   display: flex;
   align-items: stretch;
   gap: 3px;
-  height: 150px;
-  padding-bottom: 2px;
-  border-bottom: 1px solid var(--border-strong);
+  height: 176px;
+  padding: 6px 2px 22px;
+  overflow-x: auto;
 }
 
 .ja-iso-hist-col {
   flex: 1 1 0;
-  min-width: 8px;
+  min-width: 14px;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   align-items: center;
   position: relative;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.ja-iso-hist-wide .ja-iso-hist-col {
+  flex: 0 0 24px;
+  min-width: 24px;
 }
 
 .ja-iso-hist-bar {
@@ -3333,4 +3339,51 @@
   color: #7d8f97;
   opacity: 1;
   line-height: 1.5;
+}
+
+.ja #ja-iso-text.ja-drop-active {
+  border-color: var(--accent);
+  background: #f0f9f7;
+  box-shadow: 0 0 0 3px rgba(11, 114, 104, 0.14);
+}
+
+.ja-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e6f4f1;
+  color: #0b5d55;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ja-file-pill-x {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.ja-file-pill-x:hover {
+  color: #a63612;
+}
+
+.ja-seg-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sub);
+}
+
+.ja-filter-status {
+  margin: 0 0 8px;
+  font-weight: 500;
+  color: var(--accent);
 }

@@ -4,6 +4,7 @@ import {
   debounce,
   detectionCell,
   downloadGroup,
+  downloadSvg,
   el,
   fmt,
   fmtFrac,
@@ -30,6 +31,7 @@ const form = $('form');
 const field = name => form.elements.namedItem(name);
 const rootEl = document.getElementById('ja');
 const api = rootEl.dataset.root + 'api/v1/';
+const isoformUrl = rootEl.dataset.isoform || `${rootEl.dataset.root}isoform/`;
 const names = {
   bulk: 'SRA bulk',
   smartseq: 'SRA Smart-seq',
@@ -701,7 +703,7 @@ function table() {
   const filterTerm = ($('row-filter')?.value || '').trim().toLowerCase();
   const visibleRows = filterTerm
     ? state.rows.filter(d =>
-        `${d.key} ${pos(d)} ${d.reference}`.toLowerCase().includes(filterTerm),
+        `${d.key} ${pos(d)} ${d.reference} ${d.top_study?.label || ''} ${d.top_study?.title || ''}`.toLowerCase().includes(filterTerm),
       )
     : state.rows;
 
@@ -757,6 +759,9 @@ function table() {
   }
 
   $('rows').replaceChildren(
+    filterTerm
+      ? el('p', {className: 'ja-table-note ja-filter-status'}, `Showing ${fmt(visibleRows.length)} of ${fmt(state.rows.length)} rows on this page matching “${filterTerm}”.`)
+      : null,
     el('table', {className: 'ja-table'}, thead, tbody),
     el('p', {className: 'ja-table-note'}, 'Read totals, medians and distinct IDs summarize qualifying primary records. Select any intron to open its evidence.'),
   );
@@ -848,7 +853,7 @@ $('zoom').onclick = e => {
 };
 
 function exact() {
-  return {...state.query, q: active.key, mode: 'exact', strand: '', page: 1, size: 10, pin: '', transcript: ''};
+  return {...state.query, q: active.key, mode: 'exact', strand: '', page: 1, size: 10, pin: '', transcript: '', sort: ''};
 }
 
 function select(row, remember = true, redraw = remember) {
@@ -968,6 +973,17 @@ async function showProjection(element, id) {
 const geneModels = new Map();
 let figureMode = 'local';
 
+const EVIDENCE_SVG_CSS = `
+  svg { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #ffffff; }
+  .ja-svg-kicker { font-size: 11px; font-weight: 700; fill: #5e727c; text-transform: uppercase; letter-spacing: 0.04em; }
+  .ja-svg-tick { font-size: 11px; fill: #526873; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .ja-svg-track-title { font-size: 12.5px; font-weight: 700; fill: #152b36; }
+  .ja-svg-track-sub { font-size: 11.5px; fill: #5c717b; }
+  .ja-fig-end { font-size: 11px; font-weight: 600; fill: #203946; }
+  .ja-fig-label { font-size: 11.5px; fill: #3f5560; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .ja-fig-label-match { fill: #0b7268; font-weight: 700; }
+`;
+
 // Junction drawn against the reference transcripts of its gene; loads the model lazily.
 function locusFigure(d) {
   const row = d.junction;
@@ -977,6 +993,7 @@ function locusFigure(d) {
     genes.find(g => g.strand === row.strand && g.lo <= row.lo && g.hi >= row.hi)?.gene_id ||
     genes.find(g => g.lo <= row.hi && g.hi >= row.lo)?.gene_id ||
     null;
+  const modelKey = geneId ? `${state.query.assembly}:${geneId}` : null;
   const frame = el('div', {className: 'ja-figure-frame'}, el('p', {className: 'ja-loading-inline'}, 'Drawing reference transcripts…'));
   const note = el('span', {className: 'ja-muted'});
   let showAll = false;
@@ -985,6 +1002,15 @@ function locusFigure(d) {
     el('button', {type: 'button', className: 'ja-seg-btn', dataset: {mode: value}, 'aria-pressed': String(figureMode === value)}, label),
   );
   const allBtn = el('button', {type: 'button', className: 'ja-btn-ghost', hidden: true});
+  const svgBtn = el('button', {
+    type: 'button',
+    className: 'ja-btn-ghost',
+    title: 'Download this junction locus figure as SVG',
+    onClick: () => {
+      const slug = row.key.replace(/[^A-Za-z0-9_.-]+/g, '_');
+      downloadSvg(frame.querySelector('svg'), `junctionatlas-${slug}.svg`, EVIDENCE_SVG_CSS);
+    },
+  }, 'Download SVG');
 
   function render() {
     for (const btn of modeButtons) btn.setAttribute('aria-pressed', String(btn.dataset.mode === figureMode));
@@ -1018,8 +1044,8 @@ function locusFigure(d) {
     await new Promise(resolve => requestAnimationFrame(resolve));
     try {
       if (geneId) {
-        if (!geneModels.has(geneId)) geneModels.set(geneId, await request('transcripts', {q: geneId}, 'evidence-model'));
-        model = geneModels.get(geneId);
+        if (!geneModels.has(modelKey)) geneModels.set(modelKey, await request('transcripts', {q: geneId}, 'evidence-model'));
+        model = geneModels.get(modelKey);
       }
     } catch (error) {
       if (error.name === 'AbortError') return;
@@ -1037,7 +1063,7 @@ function locusFigure(d) {
       'div',
       {className: 'ja-bar'},
       el('div', null, el('h3', null, 'Where this junction sits'), note),
-      el('div', {className: 'ja-action-group'}, el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Figure extent'}, ...modeButtons), allBtn),
+      el('div', {className: 'ja-action-group'}, el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Figure extent'}, ...modeButtons), allBtn, svgBtn),
     ),
     frame,
     el(
@@ -1103,6 +1129,14 @@ async function loadEvidence() {
 
     const exactHref = `?${new URLSearchParams({...exact(), tab: 'evidence'})}`;
     const shareUrl = new URL(exactHref, window.location.href).href;
+    const isoHref = `${isoformUrl}?${new URLSearchParams({
+      assembly: state.query.assembly,
+      cohort: state.query.cohort,
+      compare: state.query.compare || '',
+      min_reads: state.query.min_reads,
+      format: 'text',
+      tx: row.key,
+    })}`;
 
     const siteChips = row.strand === '.'
       ? [el('span', {className: 'ja-badge ja-badge-muted'}, 'Unresolved strand')]
@@ -1187,6 +1221,7 @@ async function loadEvidence() {
             },
             'Copy link',
           ),
+          el('a', {className: 'ja-pill-link', href: isoHref, title: 'Open this junction in Isoform check'}, 'Isoform check ↗'),
           el('a', {className: 'ja-pill-link', href: exactHref}, 'Permalink'),
           downloadGroup(api, exact(), 'Export'),
         ),
@@ -1287,6 +1322,12 @@ async function loadEvidence() {
                   el(
                     'div',
                     {className: 'ja-card-actions'},
+                    el('button', {
+                      type: 'button',
+                      className: 'ja-link',
+                      dataset: {filterStudy: x.label, track: String(i)},
+                      title: 'Filter this cohort to this study and inspect the locus',
+                    }, 'Filter cohort'),
                     el('button', {type: 'button', className: 'ja-link', dataset: {look: x.label, track: String(i)}}, 'Study details'),
                     el('button', {type: 'button', className: 'ja-btn-soft', dataset: {inspect: String(i), group: String(j)}}, 'Inspect runs'),
                   ),
@@ -1315,6 +1356,15 @@ async function loadEvidence() {
     });
 
     panel.onclick = e => {
+      const filterBtn = e.target.closest('[data-filter-study]');
+      if (filterBtn) {
+        const trackIdx = Number(filterBtn.dataset.track);
+        const key = trackIdx ? 'study2' : 'study';
+        const next = {...state.query, [key]: filterBtn.dataset.filterStudy, page: 1, tab: 'overview'};
+        url(next);
+        restore();
+        return;
+      }
       const lookup = e.target.closest('[data-look]');
       if (lookup) {
         showTab('studies', true, {text: lookup.dataset.look, track: Number(lookup.dataset.track)});
@@ -1333,18 +1383,25 @@ async function loadEvidence() {
 }
 
 let runsSort = '';
+let runsScope = '';
+let runsFilter = '';
 
 async function showRuns(i, group, page, sort = '') {
   const container = $('runs');
+  const scope = `${active?.key || ''}|${i}|${group ?? ''}`;
+  const isNewScope = scope !== runsScope || container.hidden;
+  runsScope = scope;
+  if (isNewScope) runsFilter = '';
   container.hidden = false;
   runsSort = sort;
-  if (page === 1 && !sort) {
+  if (isNewScope) {
     container.replaceChildren(el('p', {className: 'ja-loading-inline'}, 'Retrieving contributing runs…'));
     container.scrollIntoView({block: 'start', behavior: 'smooth'});
   } else {
     container.dataset.loading = 'true';
   }
   const p = {...exact(), page, size: 25, track: i};
+  delete p.sort;
   if (group !== undefined) p.group = group;
   if (sort) p.sort = sort;
   const groupTitle = group === undefined ? 'All groups' : (group || 'Unlabeled tissue / group');
@@ -1353,7 +1410,24 @@ async function showRuns(i, group, page, sort = '') {
     delete container.dataset.loading;
     const total = d.rows[0]?.total || 0;
     const gtex = d.cohorts[i].dataset === 'gtexv2';
-    const table = runsTable(d, {sort, gtex, onSort: next => showRuns(i, group, 1, next)});
+    const tableWrap = el('div', {className: 'ja-scroll'});
+    const filterInput = el('input', {
+      type: 'search',
+      className: 'ja-inline-search',
+      value: runsFilter,
+      placeholder: 'Filter this page (sample, attribute, study)…',
+      'aria-label': 'Filter supporting runs on this page',
+    });
+    function drawRunsTable() {
+      tableWrap.replaceChildren(
+        runsTable(d, {sort, gtex, filterTerm: runsFilter, onSort: next => showRuns(i, group, 1, next)}),
+      );
+    }
+    filterInput.oninput = debounce(() => {
+      runsFilter = filterInput.value;
+      drawRunsTable();
+    }, 100);
+    drawRunsTable();
     container.replaceChildren(
       el(
         'div',
@@ -1373,11 +1447,12 @@ async function showRuns(i, group, page, sort = '') {
         el(
           'div',
           {className: 'ja-action-group'},
+          d.rows.length > 1 ? filterInput : null,
           downloadGroup(api, {...p, kind: 'runs'}, 'Export runs'),
           el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => { container.hidden = true; }}, 'Close'),
         ),
       ),
-      el('div', {className: 'ja-scroll'}, table),
+      tableWrap,
       el('div', {id: 'ja-more'}),
     );
     renderPager($('more'), total, page, p.size, n => showRuns(i, group, n, runsSort));

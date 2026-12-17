@@ -356,7 +356,7 @@ def _site_totals(c, cfg, ds, suffix, row, gene):
             gene_junctions <= GENE_MAX_JUNCTIONS
             and observations <= GENE_MAX_OBSERVATIONS
         )
-    window = min(lo, hi - SITE_WINDOW)
+    window = max(1, min(lo, hi - SITE_WINDOW))
     sql = """SELECT snaptron_id AS id, true AS l, false AS r, false AS g
              FROM read_parquet(?) WHERE chromosome=? AND strand=? AND start=?
              UNION ALL

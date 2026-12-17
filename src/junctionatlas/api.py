@@ -546,6 +546,7 @@ class JunctionAtlas:
             raise QueryError("Unknown export format or content.")
         if kind == "runs":
             parse_sort(sort, RUN_SORTS)
+        q = self._resolve(q)
         if track not in (0, 1) or (track == 1 and not q.compare):
             raise QueryError("Invalid cohort index.")
         buf = StringIO()
@@ -570,9 +571,16 @@ class JunctionAtlas:
             buf.truncate(0)
             return text
 
-        q = self._resolve(q)
         with self._connection() as (c, info):
-            result, ordered = self._landscape(c, info, q)
+            if kind == "runs":
+                if q.mode != "exact":
+                    raise QueryError("Run export requires a single exact junction.")
+                result, records = self._prepare(c, info, q)
+                if len(records) != 1:
+                    raise QueryError("Run export requires a single exact junction.")
+                ordered = list(records.values())
+            else:
+                result, ordered = self._landscape(c, info, q)
             meta = [
                 info["assembly"],
                 info["reference"],

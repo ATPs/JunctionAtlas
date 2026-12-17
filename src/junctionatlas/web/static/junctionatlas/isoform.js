@@ -1,5 +1,5 @@
 // Isoform check: compare user transcript models with the reference and the junction compilations.
-import {el, fmt, pct, refBadge, motifBadge, detectionCell, sortableHead, sortLocal, renderFailure, copyText, srcLink} from './dom.js';
+import {el, fmt, pct, refBadge, motifBadge, detectionCell, sortableHead, sortLocal, renderFailure, copyText, srcLink, downloadTsv, downloadSvg} from './dom.js';
 import {niceTicks} from './tracks.js';
 
 const $ = id => document.getElementById('ja-' + id);
@@ -43,10 +43,34 @@ let selected = 0;
 let batchSort = '';
 let intronSort = '';
 const groupSort = {};
+const groupFilter = {};
 const showAll = {refs: false, groups: {}};
 let scale = 'compressed';
 let extent = 'model';
 let pendingSelection = null;
+
+const ISO_SVG_CSS = `
+  svg { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #ffffff; }
+  .ja-iso-label { font-size: 11.5px; fill: #2c434e; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .ja-iso-label-model { font-weight: 700; fill: #0f2530; }
+  .ja-iso-label-closest { font-weight: 700; fill: #0b7268; }
+  .ja-iso-sub { font-size: 10.5px; fill: #607580; }
+  .ja-iso-backbone { stroke: #304754; stroke-width: 1.5; }
+  .ja-iso-exon-known { fill: #2c5368; }
+  .ja-iso-exon-partial { fill: #d08c2e; }
+  .ja-iso-exon-new { fill: #c8471c; }
+  .ja-iso-exon-stub { fill: #9fb0b7; }
+  .ja-iso-arc { fill: none; stroke: #2c5368; opacity: 0.85; stroke-linecap: round; }
+  .ja-iso-arc-novel { stroke: #c8471c; stroke-dasharray: 5 3; }
+  .ja-iso-arc-unseen { stroke: #9fb0b7; opacity: 0.65; }
+  .ja-iso-arc-label { font-size: 10.5px; fill: #48606c; font-weight: 600; }
+  .ja-iso-arc-label-novel { fill: #a63612; }
+  .ja-iso-site-line { stroke: #c8471c; stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.7; }
+  .ja-iso-ref-line { stroke: #9fb0b7; stroke-width: 1; }
+  .ja-iso-ref-exon { fill: #8fa3ad; }
+  .ja-iso-ref-closest { fill: #2c5368; }
+  .ja-iso-tick { stroke: #9fb0b7; }
+`;
 
 // ---------------------------------------------------------------- form
 
@@ -63,6 +87,15 @@ function fillCohorts(cohort, compare) {
 }
 
 field('assembly').addEventListener('change', () => fillCohorts(field('cohort').value, field('compare').value));
+field('cohort').addEventListener('change', () => {
+  if (field('compare').value === field('cohort').value) field('compare').value = '';
+});
+field('compare').addEventListener('change', () => {
+  if (field('compare').value && field('compare').value === field('cohort').value) {
+    const alt = cohortsFor(field('assembly').value).find(c => c !== field('compare').value);
+    if (alt) field('cohort').value = alt;
+  }
+});
 
 $('iso-examples').replaceChildren(
   ...EXAMPLES.map(ex => el('button', {
@@ -82,14 +115,65 @@ $('iso-examples').replaceChildren(
   }, ex.label)),
 );
 
-function clearFile() {
-  $('iso-file').value = '';
-  $('iso-file-name').textContent = '';
+function renderFileBadge() {
+  const f = $('iso-file').files[0];
+  const slot = $('iso-file-name');
+  if (!f) {
+    slot.replaceChildren();
+    return;
+  }
+  slot.replaceChildren(
+    el(
+      'span',
+      {className: 'ja-file-pill'},
+      `${f.name} · ${fmt(Math.ceil(f.size / 1024))} KB`,
+      el('button', {
+        type: 'button',
+        className: 'ja-file-pill-x',
+        'aria-label': 'Remove uploaded file',
+        onClick: () => clearFile(),
+      }, '×'),
+    ),
+  );
 }
 
-$('iso-file').addEventListener('change', () => {
-  const f = $('iso-file').files[0];
-  $('iso-file-name').textContent = f ? `${f.name} · ${fmt(Math.ceil(f.size / 1024))} KB` : '';
+function clearFile() {
+  $('iso-file').value = '';
+  renderFileBadge();
+}
+
+$('iso-file').addEventListener('change', renderFileBadge);
+field('text').addEventListener('input', () => {
+  if ($('iso-file').files.length) clearFile();
+});
+const textArea = field('text');
+for (const evName of ['dragenter', 'dragover']) {
+  textArea.addEventListener(evName, e => {
+    e.preventDefault();
+    textArea.classList.add('ja-drop-active');
+  });
+}
+for (const evName of ['dragleave', 'drop']) {
+  textArea.addEventListener(evName, e => {
+    e.preventDefault();
+    textArea.classList.remove('ja-drop-active');
+  });
+}
+textArea.addEventListener('drop', e => {
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  try {
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    $('iso-file').files = dt.files;
+    renderFileBadge();
+  } catch {
+    // Fallback: read plain text files directly into textarea if DataTransfer assignment is unsupported.
+    file.text().then(content => {
+      clearFile();
+      textArea.value = content;
+    });
+  }
 });
 $('iso-clear').addEventListener('click', () => {
   clearFile();
@@ -133,10 +217,15 @@ form.addEventListener('submit', async event => {
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Analysis failed.');
     result = json;
-    const wanted = Number(new URLSearchParams(location.search).get('sel') || 0);
-    const pick = pendingSelection != null ? pendingSelection : wanted;
+    const pick = pendingSelection != null ? pendingSelection : 0;
     selected = Number.isInteger(pick) && pick >= 0 && pick < json.transcripts.length ? pick : 0;
     pendingSelection = null;
+    batchSort = '';
+    intronSort = '';
+    for (const k of Object.keys(groupSort)) delete groupSort[k];
+    for (const k of Object.keys(groupFilter)) delete groupFilter[k];
+    showAll.refs = false;
+    showAll.groups = {};
     $('iso-message').replaceChildren();
     render();
     shareState();
@@ -226,13 +315,24 @@ function renderBatch() {
     batchSort = next;
     renderBatch();
   });
-  const body = el('tbody', null, ...order.map(t => el(
+  const body = el('tbody', null, ...order.map((t, posIdx) => el(
     'tr',
     {
       className: `ja-iso-row ${t.index === selected ? 'ja-iso-row-active' : ''}`,
       tabIndex: 0,
       onClick: () => select(t.index),
-      onKeydown: e => { if (e.key === 'Enter') select(t.index); },
+      onKeydown: e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          select(t.index);
+        } else if (e.key === 'ArrowDown' && posIdx + 1 < order.length) {
+          e.preventDefault();
+          select(order[posIdx + 1].index, false);
+        } else if (e.key === 'ArrowUp' && posIdx > 0) {
+          e.preventDefault();
+          select(order[posIdx - 1].index, false);
+        }
+      },
     },
     el('td', {className: 'ja-left'}, el('strong', null, t.name)),
     el('td', {className: 'ja-left ja-mono'}, `${t.chrom}:${fmt(t.lo)}–${fmt(t.hi)} (${t.strand})`),
@@ -259,27 +359,40 @@ function globalWarnings() {
   return el('div', {className: 'ja-alert ja-iso-warn'}, el('strong', null, 'Input notes'), el('ul', null, ...result.warnings.map(w => el('li', null, w))));
 }
 
-function select(i) {
+function select(i, scroll = true) {
   selected = i;
+  showAll.refs = false;
+  showAll.groups = {};
   render();
   shareState();
-  $('iso-detail').scrollIntoView({behavior: 'smooth', block: 'start'});
+  if (scroll) $('iso-detail').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
 
 function exportTsv() {
   const cols = ['model', 'chrom', 'start', 'end', 'strand', 'class', 'gene', 'closest_transcript', 'shared_introns', 'introns', 'novel_introns', 'new_sites', 'differences'];
   for (const c of result.cohorts) cols.push(`${c.cohort}_novel_runs`, `${c.cohort}_full_chain_runs`, `${c.cohort}_eligible`);
-  const lines = [cols.join('\t')];
-  for (const t of result.transcripts) {
+  const rows = result.transcripts.map(t => {
     const row = [t.name, t.chrom, t.lo, t.hi, t.strand, t.cls, t.gene?.symbol || '', t.closest?.transcript_id || '', t.closest?.shared ?? '', t.introns.length, t.novel_introns, t.new_sites, t.events.map(e => e.text).join('; ')];
     t.support.forEach((s, i) => row.push(s.novel_runs ?? '', s.all_runs, result.cohorts[i].eligible));
-    lines.push(row.map(v => String(v).replace(/[\t\n]/g, ' ')).join('\t'));
-  }
-  const blob = new Blob([lines.join('\n') + '\n'], {type: 'text/tab-separated-values'});
-  const a = el('a', {href: URL.createObjectURL(blob), download: 'junctionatlas-isoforms.tsv'});
-  document.body.append(a);
-  a.click();
-  a.remove();
+    return row;
+  });
+  downloadTsv('junctionatlas-isoforms.tsv', cols, rows);
+}
+
+function exportIntronsTsv(t) {
+  const cols = ['model', 'intron_number', 'key', 'chrom', 'start', 'end', 'strand', 'length', 'reference', 'donor_known', 'acceptor_known', 'left_motif', 'right_motif', 'snaptron_annotated'];
+  for (const c of result.cohorts) cols.push(`${c.cohort}_runs`, `${c.cohort}_eligible`, `${c.cohort}_groups`, `${c.cohort}_reads`, `${c.cohort}_source_runs`);
+  const sorted = [...t.introns].sort((a, b) => a.number - b.number);
+  const rows = sorted.map(r => {
+    const row = [t.name, r.number, r.key, r.chrom, r.lo, r.hi, r.strand, r.length, r.reference, r.donor_known ?? '', r.acceptor_known ?? '', r.left_motif || '', r.right_motif || '', r.snaptron_annotated ?? ''];
+    result.cohorts.forEach((c, i) => {
+      const tr = r.tracks[i] || {};
+      row.push(tr.runs ?? 0, c.eligible, tr.studies ?? 0, tr.reads ?? 0, tr.source_runs ?? 0);
+    });
+    return row;
+  });
+  const slug = t.name.replace(/[^A-Za-z0-9_.-]+/g, '_');
+  downloadTsv(`junctionatlas-introns-${slug}.tsv`, cols, rows);
 }
 
 // ---------------------------------------------------------------- detail
@@ -316,8 +429,16 @@ function renderDetail() {
         el('p', {className: 'ja-muted ja-iso-class-text'}, CLASS_INFO[t.cls]?.[1] || ''),
       ),
       el('div', {className: 'ja-action-group'},
+        result.transcripts.length > 1
+          ? el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Switch model'},
+              el('button', {type: 'button', className: 'ja-seg-btn', disabled: selected <= 0, onClick: () => select(selected - 1, false)}, '← Prev'),
+              el('span', {className: 'ja-seg-status'}, `${selected + 1} / ${result.transcripts.length}`),
+              el('button', {type: 'button', className: 'ja-seg-btn', disabled: selected >= result.transcripts.length - 1, onClick: () => select(selected + 1, false)}, 'Next →'),
+            )
+          : null,
         el('a', {className: 'ja-btn-ghost', href: locusHref(t)}, 'Open region in junction browser'),
         t.introns.length ? el('button', {type: 'button', className: 'ja-btn-ghost', onClick: e => copyText(t.introns.map(r => r.key).join('\n'), e.currentTarget)}, 'Copy junctions') : null,
+        result.transcripts.length === 1 ? el('button', {type: 'button', className: 'ja-btn-ghost', onClick: exportTsv}, 'Download TSV') : null,
       ),
     ),
     el('div', {className: 'ja-iso-tiles'}, ...tiles),
@@ -375,10 +496,13 @@ function intronTable(t) {
   return el(
     'section',
     {className: 'ja-card-surface ja-iso-introns'},
-    el('div', {className: 'ja-bar'}, el('div', null,
-      el('h3', null, 'Introns'),
-      el('p', {className: 'ja-muted'}, `Numbered 5′→3′ along the model. Counts use ${cohortUnit(result.cohorts[0])} with ≥ ${result.query.min_reads} reads. Select an intron to open its full evidence.`),
-    )),
+    el('div', {className: 'ja-bar'},
+      el('div', null,
+        el('h3', null, 'Introns'),
+        el('p', {className: 'ja-muted'}, `Numbered 5′→3′ along the model. Counts use ${cohortUnit(result.cohorts[0])} with ≥ ${result.query.min_reads} reads. Select an intron to open its full evidence.`),
+      ),
+      t.introns.length ? el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => exportIntronsTsv(t)}, 'Download introns TSV') : null,
+    ),
     el('div', {className: 'ja-scroll'}, el('table', {className: 'ja-table'}, head, body)),
   );
 }
@@ -402,10 +526,10 @@ function supportCard(t, s, i) {
     return card;
   }
   const max = Math.max(1, ...s.histogram.slice(1));
-  const hist = el('div', {className: 'ja-iso-hist', role: 'img', 'aria-label': `${unit} by number of model introns detected`},
+  const hist = el('div', {className: `ja-iso-hist ${k > 18 ? 'ja-iso-hist-wide' : ''}`, role: 'img', 'aria-label': `${unit} by number of model introns detected`},
     ...s.histogram.slice(1).map((n, j) => el('div', {className: `ja-iso-hist-col ${j + 1 === k ? 'ja-iso-hist-full' : ''}`, title: `${fmt(n)} ${unit} detect ${j + 1} of ${k} introns`},
       el('span', {className: 'ja-iso-hist-n'}, n ? fmt(n) : ''),
-      el('span', {className: 'ja-iso-hist-bar', style: {height: `${n ? Math.max(2, (100 * n) / max) : 0}%`}}),
+      el('span', {className: 'ja-iso-hist-bar', style: {height: `${n ? Math.max(2, (70 * n) / max) : 0}%`}}),
       el('span', {className: 'ja-iso-hist-k'}, j + 1),
     )),
   );
@@ -418,13 +542,29 @@ function supportCard(t, s, i) {
     full_frac: g => g.full_runs / g.eligible,
   };
   const hasNovel = s.novel_runs != null;
-  const sorted = sortLocal(s.groups, groupSort[i] || '', getters);
+  const term = (groupFilter[i] || '').trim().toLowerCase();
+  const filteredGroups = term
+    ? s.groups.filter(g => `${g.label || ''} ${g.title || ''}`.toLowerCase().includes(term))
+    : s.groups;
+  const sorted = sortLocal(filteredGroups, groupSort[i] || '', getters);
   const limit = showAll.groups[i] ? sorted.length : 15;
+  const groupAtlasHref = g => {
+    const filterParam = c.field === 'tissue' ? {tissue: g.label} : {study: g.label};
+    return browserLink({
+      cohort: c.cohort,
+      compare: '',
+      q: `${t.chrom}:${t.lo}-${t.hi} (${t.strand})`,
+      mode: 'contained',
+      tab: 'overview',
+      ...filterParam,
+    });
+  };
   const head = sortableHead([
     {label, sort: 'label', first: 'asc', align: 'left'},
     {label: `Eligible ${unit}`, sort: 'eligible'},
     ...(hasNovel ? [{label: 'All novel junctions', sort: 'novel_frac', title: 'Share of the group carrying every novel junction'}] : []),
     {label: 'Full intron chain', sort: 'full_frac', title: 'Share of the group carrying every intron of the model'},
+    {label: ''},
   ], groupSort[i] || '', next => {
     groupSort[i] = next;
     card.replaceWith(supportCard(t, s, i));
@@ -436,12 +576,36 @@ function supportCard(t, s, i) {
     el('td', null, fmt(g.eligible)),
     ...(hasNovel ? [el('td', null, detectionCell(g.novel_runs, g.eligible))] : []),
     el('td', null, detectionCell(g.full_runs, g.eligible)),
+    el('td', null, el('a', {className: 'ja-pill-link', href: groupAtlasHref(g), title: `Browse this locus filtered to ${g.label}`}, 'Browse ↗')),
   )));
+  const searchBox = s.groups.length > 5
+    ? el('input', {
+        type: 'search',
+        className: 'ja-inline-search ja-iso-group-search',
+        value: groupFilter[i] || '',
+        placeholder: `Filter ${label.toLowerCase()}s…`,
+        'aria-label': `Filter ${label.toLowerCase()}s`,
+        onInput: e => {
+          groupFilter[i] = e.target.value;
+          const pos = e.target.selectionStart;
+          const next = supportCard(t, s, i);
+          card.replaceWith(next);
+          const inp = next.querySelector('.ja-iso-group-search');
+          if (inp) {
+            inp.focus();
+            if (pos != null) inp.setSelectionRange(pos, pos);
+          }
+        },
+      })
+    : null;
   card.append(
-    el('div', {className: 'ja-bar'}, el('div', null,
-      el('h3', null, `Where it is found · ${names[c.cohort]}`, i ? el('span', {className: 'ja-badge ja-badge-subtle'}, 'Comparison') : null),
-      el('p', {className: 'ja-muted'}, `${fmt(c.eligible)} eligible ${unit}${Object.keys(c.filters || {}).length ? ' (filtered)' : ''}. A ${unit.replace(/s$/, '')} counts when it has ≥ ${result.query.min_reads} reads on a junction.`),
-    )),
+    el('div', {className: 'ja-bar'},
+      el('div', null,
+        el('h3', null, `Where it is found · ${names[c.cohort]}`, i ? el('span', {className: 'ja-badge ja-badge-subtle'}, 'Comparison') : null),
+        el('p', {className: 'ja-muted'}, `${fmt(c.eligible)} eligible ${unit}${Object.keys(c.filters || {}).length ? ' (filtered)' : ''}. A ${unit.replace(/s$/, '')} counts when it has ≥ ${result.query.min_reads} reads on a junction.`),
+      ),
+      searchBox,
+    ),
     el('div', {className: 'ja-iso-support-grid'},
       el('div', null,
         el('div', {className: 'ja-iso-tiles ja-iso-tiles-small'},
@@ -454,10 +618,12 @@ function supportCard(t, s, i) {
       ),
       el('div', null,
         s.groups.length
-          ? [
-            el('div', {className: 'ja-scroll ja-iso-groups'}, el('table', {className: 'ja-table'}, head, body)),
-            sorted.length > 15 ? el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => { showAll.groups[i] = !showAll.groups[i]; card.replaceWith(supportCard(t, s, i)); }}, showAll.groups[i] ? 'Show top 15' : `Show all ${fmt(sorted.length)}${s.group_count > sorted.length ? ` of ${fmt(s.group_count)}` : ''}`) : null,
-          ]
+          ? sorted.length
+            ? [
+                el('div', {className: 'ja-scroll ja-iso-groups'}, el('table', {className: 'ja-table'}, head, body)),
+                sorted.length > 15 ? el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => { showAll.groups[i] = !showAll.groups[i]; card.replaceWith(supportCard(t, s, i)); }}, showAll.groups[i] ? 'Show top 15' : `Show all ${fmt(sorted.length)}${!term && s.group_count > sorted.length ? ` of ${fmt(s.group_count)}` : ''}`) : null,
+              ]
+            : el('p', {className: 'ja-muted'}, `No ${label.toLowerCase()}s match “${groupFilter[i]}”.`)
           : el('p', {className: 'ja-muted'}, `No ${label.toLowerCase()} has a ${unit.replace(/s$/, '')} with ${hasNovel ? 'all novel junctions or ' : ''}the full chain.`),
       ),
     ),
@@ -569,6 +735,15 @@ function drawFigure(card, t) {
       }, label)),
     ),
     inView.length > 10 ? el('button', {type: 'button', className: 'ja-btn-ghost', onClick: () => { showAll.refs = !showAll.refs; drawFigure(card, t); }}, showAll.refs ? 'Show 10 references' : `Show all ${inView.length} references`) : null,
+    el('button', {
+      type: 'button',
+      className: 'ja-btn-ghost',
+      title: 'Download this isoform diagram as SVG',
+      onClick: () => {
+        const slug = t.name.replace(/[^A-Za-z0-9_.-]+/g, '_');
+        downloadSvg(wrap.querySelector('svg'), `junctionatlas-isoform-${slug}.svg`, ISO_SVG_CSS);
+      },
+    }, 'Download SVG'),
   );
   card.replaceChildren(
     el('div', {className: 'ja-bar'},

@@ -6,7 +6,7 @@
 <script type="module" src="{% static 'junctionatlas/atlas.js' %}"></script>
 {% endblock %}
 {% block content %}
-<main class="ja" id="ja" data-root="{{ root }}">
+<main class="ja" id="ja" data-root="{{ root }}" data-isoform="{{ isoform_url }}">
   {% include "junctionatlas/header.html" %}
   <div class="ja-width ja-body">
     <form id="ja-form" class="ja-card-surface ja-search-card" autocomplete="off">

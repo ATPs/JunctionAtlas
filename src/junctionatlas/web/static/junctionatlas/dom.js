@@ -167,13 +167,15 @@ export function motifBadge(left, right, strand) {
   const title = canonical == null
     ? 'Source motifs in genomic order · unresolved strand'
     : canonical ? 'Canonical splice dinucleotides' : 'Non-canonical splice dinucleotides';
+  const leftText = (left || '?').toUpperCase();
+  const rightText = (right || '?').toUpperCase();
   return el(
     'span',
     {
       className: `ja-motif ${style}`,
       title,
     },
-    `${left || '?'} / ${right || '?'}`,
+    `${leftText} / ${rightText}`,
   );
 }
 
@@ -305,7 +307,13 @@ export function sortableHead(columns, sort, onSort) {
       'tr',
       null,
       ...columns.map(c => {
-        if (!c.sort) return el('th', {className: c.className || '', title: c.title}, c.label);
+        if (!c.sort) {
+          return el(
+            'th',
+            {className: `${c.align === 'left' ? 'ja-left ' : ''}${c.className || ''}`.trim(), title: c.title},
+            c.label,
+          );
+        }
         const isActive = key === c.sort;
         const firstDesc = c.first !== 'asc';
         let next;
@@ -376,4 +384,39 @@ export function topStudyCell(t) {
     el('span', {className: t.title ? 'ja-mono' : ''}, t.label || 'Unlabeled'),
     el('small', null, `${fmt(t.runs)} / ${fmt(t.eligible)} runs · ${pct(t.runs, t.eligible)}`),
   );
+}
+
+function safeCell(value) {
+  const s = value == null ? '' : String(value).replace(/[\t\r\n]+/g, ' ');
+  return s.length > 1 && /^[=+\-@]/.test(s.trimStart()) ? `'${s}` : s;
+}
+
+export function downloadTsv(filename, columns, rows) {
+  const lines = [columns.map(safeCell).join('\t'), ...rows.map(r => r.map(safeCell).join('\t'))];
+  const blob = new Blob([lines.join('\n') + '\n'], {type: 'text/tab-separated-values;charset=utf-8'});
+  const href = URL.createObjectURL(blob);
+  const a = el('a', {href, download: filename});
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1500);
+}
+
+export function downloadSvg(svgElement, filename, cssText = '') {
+  if (!svgElement) return;
+  const clone = svgElement.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  if (cssText) {
+    const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    style.textContent = cssText;
+    clone.prepend(style);
+  }
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
+  const blob = new Blob([xml], {type: 'image/svg+xml;charset=utf-8'});
+  const href = URL.createObjectURL(blob);
+  const a = el('a', {href, download: filename});
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1500);
 }

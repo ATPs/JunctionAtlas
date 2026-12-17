@@ -52,7 +52,9 @@ export function novelBrowser({$, api, request, names, inspect}) {
   function filterValues() {
     const out = {};
     for (const name of FILTERS) {
-      const v = filterField(name).value.trim();
+      const ctrl = filterField(name);
+      if (ctrl.disabled) continue;
+      const v = ctrl.value.trim();
       if (v && !(name === 'min_studies' && v === '1') && v !== 'any') out[name] = v;
     }
     return out;
@@ -187,7 +189,7 @@ export function novelBrowser({$, api, request, names, inspect}) {
             CLASSES[row.site_class] || row.site_class,
           ),
         ),
-        el('td', null, motifBadge(primary.left_motif, primary.right_motif, primary.mm10_strand ?? row.strand)),
+        el('td', null, motifBadge(row.left_motif ?? primary.left_motif, row.right_motif ?? primary.right_motif, primary.mm10_strand ?? row.strand)),
         ...row.tracks.map((r, idx) => el('td', null, detectionCell(r.runs, data.cohorts[idx].eligible))),
         el('td', null, fmt(primary.reads)),
         el('td', null, breadth),
@@ -197,8 +199,8 @@ export function novelBrowser({$, api, request, names, inspect}) {
           null,
           el(
             'span',
-            {className: `ja-badge ${primary.snaptron_annotated ? 'ja-badge-subtle' : 'ja-badge-warn'}`},
-            primary.snaptron_annotated ? 'Annotated' : 'Unannotated',
+            {className: `ja-badge ${(row.snaptron_annotated ?? primary.snaptron_annotated) ? 'ja-badge-subtle' : 'ja-badge-warn'}`},
+            (row.snaptron_annotated ?? primary.snaptron_annotated) ? 'Annotated' : 'Unannotated',
           ),
         ),
       );
@@ -225,6 +227,8 @@ export function novelBrowser({$, api, request, names, inspect}) {
       if (chart.clientWidth) draw();
       return;
     }
+    const activeFilters = filterValues();
+    const filterCount = Object.keys(activeFilters).length;
     const params = {
       ...current.query,
       rank: 'uncatalogued',
@@ -234,9 +238,11 @@ export function novelBrowser({$, api, request, names, inspect}) {
       size: 15,
       pin: '',
       sort,
-      ...filterValues(),
+      ...activeFilters,
     };
-    $('novel-reset').hidden = !Object.keys(filterValues()).length;
+    const resetBtn = $('novel-reset');
+    resetBtn.hidden = !filterCount;
+    resetBtn.textContent = filterCount ? `Reset filters (${filterCount})` : 'Reset filters';
     data = null;
     loadedSig = null;
     status.replaceChildren(el('span', {className: 'ja-loading-inline'}, 'Checking splice boundaries against the selected reference…'));
@@ -296,6 +302,12 @@ export function novelBrowser({$, api, request, names, inspect}) {
   filterBox.addEventListener('change', e => {
     if (e.target.name !== 'text') load(1);
   });
+  filterBox.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.name !== 'text') {
+      e.preventDefault();
+      load(1);
+    }
+  });
   filterField('text').addEventListener('input', () => {
     if (data) renderTable();
   });
@@ -317,7 +329,12 @@ export function novelBrowser({$, api, request, names, inspect}) {
       current = state;
       loadedSig = null;
     }
-    filterField('compare_detected').disabled = !state.query.compare;
+    const cmpCtrl = filterField('compare_detected');
+    cmpCtrl.disabled = !state.query.compare;
+    if (cmpCtrl.disabled) cmpCtrl.value = 'any';
+    const studiesCtrl = filterField('min_studies');
+    studiesCtrl.disabled = state.query.cohort === 'gtex';
+    if (studiesCtrl.disabled) studiesCtrl.value = '1';
     const option = order.querySelector('[value="recurrence"]');
     option.disabled = state.query.cohort === 'gtex';
     if (option.disabled && order.value === 'recurrence') order.value = 'support';

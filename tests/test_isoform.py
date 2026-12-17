@@ -236,6 +236,40 @@ class SupportTests(unittest.TestCase):
         with self.assertRaises(QueryError):
             self.check("x chr1:50-99,201-400 (-)", tolerance=50)
 
+    def test_bug_regressions_gff3_quotes_gtf_label_strandless_and_snap_rollback(self):
+        # GFF3 with quoted Note attribute should still auto-detect as GFF3.
+        gff3 = (
+            'chr1\tsrc\texon\t50\t99\t.\t-\t.\tID=e1;Parent=tx1;Note="isoform 1"\n'
+            'chr1\tsrc\texon\t201\t400\t.\t-\t.\tID=e2;Parent=tx1;Note="isoform 1"\n'
+        )
+        models, _, used = iso.parse(gff3, "auto")
+        self.assertEqual(used, "gff3")
+        self.assertEqual(len(models), 1)
+
+        # GTF exon-only rows should preserve transcript_name as label.
+        gtf = (
+            'chr1\tsrc\texon\t50\t99\t.\t-\t.\tgene_id "G1"; transcript_id "T1"; transcript_name "MY-TX";\n'
+            'chr1\tsrc\texon\t201\t400\t.\t-\t.\tgene_id "G1"; transcript_id "T1"; transcript_name "MY-TX";\n'
+        )
+        models, _, used = iso.parse(gtf, "auto")
+        self.assertEqual(used, "gtf")
+        self.assertEqual(models[0]["name"], "MY-TX (T1)")
+
+        # Unstranded model overlapping a gene must not be classified as antisense.
+        strandless = iso.build_model(
+            dict(name="u", chrom="chr1", strand=".", kind="exons", blocks=[(50, 99), (201, 400)])
+        )[0]
+        refs = [dict(transcript_id="R1", gene_id="G1", symbol="SYM", strand="-", gene_lo=1, gene_hi=500, lo=50, hi=400, exons=[(50, 99), (201, 400)], introns=[(100, 200)])]
+        klass, _ = iso.classify(strandless, [dict(donor_known=None, acceptor_known=None)], refs, set())
+        self.assertEqual(klass, "genic")
+
+        # Snap rollback: if snapping would collapse a flanking exon, model introns must stay untouched.
+        tiny_exon = self.check("x chr1:50-99,249-250 (-)", tolerance=2)["transcripts"][0]
+        self.assertEqual(tiny_exon["introns"][0]["lo"], 100)
+        self.assertEqual(tiny_exon["introns"][0]["hi"], 248)
+        self.assertIsNone(tiny_exon["introns"][0]["shifted_from"])
+        self.assertEqual(tiny_exon["exons"], [[50, 99], [249, 250]])
+
 
 @unittest.skipUnless(find_spec("django"), "requires JunctionAtlas[web]")
 class IsoformViewTests(unittest.TestCase):

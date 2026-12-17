@@ -112,16 +112,29 @@ export function junctionFigure(container, row, model, options = {}) {
   }, svg);
   const donorAt = row.strand === '-' ? 'hi' : 'lo';
   const ends = [
-    [a, row.lo, donorAt === 'lo' ? 'donor' : 'acceptor', row.strand === '-' ? row.acceptor_known : row.donor_known],
-    [b, row.hi, donorAt === 'hi' ? 'donor' : 'acceptor', row.strand === '-' ? row.donor_known : row.acceptor_known],
+    [a, row.lo, donorAt === 'lo' ? 'donor' : 'acceptor', row.strand === '-' ? row.acceptor_known : row.donor_known, 'left'],
+    [b, row.hi, donorAt === 'hi' ? 'donor' : 'acceptor', row.strand === '-' ? row.donor_known : row.acceptor_known, 'right'],
   ];
   if (row.strand === '.') ends.forEach(e => { e[2] = 'end'; e[3] = null; });
-  for (const [z, coord, role, isKnown] of ends) {
+  const plotLeft = labelW;
+  const plotRight = labelW + plotW;
+  for (const [z, coord, role, isKnown, side] of ends) {
     svgNode('circle', {cx: z, cy: arcBase, r: 4, fill: isKnown === false ? '#bd4a20' : '#0b7268'}, svg);
-    const anchor = z === a ? 'end' : 'start';
-    const dx = z === a ? -7 : 7;
-    svgNode('text', {x: z + dx, y: arcBase + 4, 'text-anchor': anchor, class: 'ja-fig-end'}, svg,
-      `${role} ${fmt(coord)}${isKnown == null ? '' : isKnown ? ' · known' : ' · new'}`);
+    const text = `${role} ${fmt(coord)}${isKnown == null ? '' : isKnown ? ' · known' : ' · new'}`;
+    const estW = Math.min(200, text.length * 6.4);
+    let anchor = side === 'left' ? 'end' : 'start';
+    let lx = side === 'left' ? z - 7 : z + 7;
+    let ly = arcBase + 4;
+    if (side === 'left' && z - 7 - estW < plotLeft) {
+      anchor = 'start';
+      lx = Math.max(plotLeft + 2, z + 6);
+      ly = arcBase - 12;
+    } else if (side === 'right' && z + 7 + estW > plotRight) {
+      anchor = 'end';
+      lx = Math.min(plotRight - 2, z - 6);
+      ly = arcBase - 12;
+    }
+    svgNode('text', {x: lx, y: ly, 'text-anchor': anchor, class: 'ja-fig-end'}, svg, text);
   }
 
   // Transcript rows.
@@ -301,8 +314,28 @@ function demographics(x) {
 }
 
 // Supporting runs with sample descriptions and per-run usage; sorting is server-side.
-export function runsTable(d, {sort, onSort, gtex}) {
-  const hasUsage = d.rows.some(x => 'donor_psi' in x);
+export function runsTable(d, {sort, onSort, gtex, filterTerm = ''}) {
+  const term = filterTerm.trim().toLowerCase();
+  const rows = term
+    ? d.rows.filter(x => {
+        const info = x.cell_line_info || {};
+        return [
+          x.run, x.sample_id, x.donor, x.study, x.tissue, x.cell_line,
+          x.title, x.attributes, x.sex, x.age,
+          info.disease, info.site, info.stage, info.sex, info.age,
+        ].filter(Boolean).join(' ').toLowerCase().includes(term);
+      })
+    : d.rows;
+  if (!d.rows.length) {
+    return el('div', {className: 'ja-empty-card'}, 'No qualifying records in this selection.');
+  }
+  if (!rows.length) {
+    return el('div', {className: 'ja-empty-card'}, `No records on this page match “${filterTerm.trim()}”.`);
+  }
+  const hasUsage = d.rows.some(
+    x => x.donor_total != null || x.acceptor_total != null || x.gene_total != null
+      || x.donor_psi != null || x.acceptor_psi != null || x.gene_share != null,
+  );
   const columns = [
     {label: gtex ? 'Record' : 'Run', sort: 'run', first: 'asc'},
     {label: 'Sample', sort: 'title', first: 'asc', align: 'left'},
@@ -321,7 +354,7 @@ export function runsTable(d, {sort, onSort, gtex}) {
   const body = el(
     'tbody',
     null,
-    ...d.rows.map(x =>
+    ...rows.map(x =>
       el(
         'tr',
         null,

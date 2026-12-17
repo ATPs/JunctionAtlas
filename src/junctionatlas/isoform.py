@@ -75,6 +75,10 @@ def detect(lines):
         cols = line.split("\t")
         if len(cols) == 9 and cols[3].strip().isdigit() and cols[4].strip().isdigit():
             attrs = cols[8]
+            if re.search(r'(?:^|;)\s*(?:ID|Parent)=', attrs):
+                return "gff3"
+            if GTF_ATTR.search(attrs):
+                return "gtf"
             return "gff3" if "=" in attrs and '"' not in attrs else "gtf"
     for line in lines[:50]:
         cols = line.split()
@@ -165,8 +169,11 @@ def _gff(lines, fmt):
                 order.append(parent)
             target = exons if feature == "exon" else cds
             target[parent].append((_chrom(chrom), strand, lo, hi, n))
-            if fmt == "gtf" and gene:
-                meta.setdefault(parent, {}).setdefault("gene", gene)
+            if fmt == "gtf":
+                if gene:
+                    meta.setdefault(parent, {}).setdefault("gene", gene)
+                if label and label != parent:
+                    meta.setdefault(parent, {}).setdefault("label", label)
     out = []
     for tid in order:
         blocks = exons.get(tid)
@@ -329,10 +336,9 @@ def build_model(item):
             exons = []
         else:
             # Internal exons are implied; terminal exons are unknown stubs.
-            exons = [(introns[0][0] - 60, introns[0][0] - 1)]
+            exons = [(max(1, introns[0][0] - 60), max(1, introns[0][0] - 1))]
             exons += [(a[1] + 1, b[0] - 1) for a, b in zip(introns, introns[1:])]
             exons.append((introns[-1][1] + 1, introns[-1][1] + 60))
-            exons[0] = (max(1, exons[0][0]), exons[0][1])
         ends_known = False
     lo = min(b[0] for b in (exons or introns))
     hi = max(b[1] for b in (exons or introns))
@@ -386,8 +392,8 @@ def classify(model, annotations, refs, site_genes):
     """Return (class, closest ref or None). refs: same contig, both strands, overlapping."""
     strand = model["strand"]
     span = (model["lo"], model["hi"])
-    same = [r for r in refs if r["strand"] == strand]
-    other = [r for r in refs if r["strand"] != strand]
+    same = [r for r in refs if r["strand"] == strand] if strand in ("+", "-") else []
+    other = [r for r in refs if r["strand"] != strand] if strand in ("+", "-") else []
     introns = [tuple(i) for i in model["introns"]]
 
     def score(r):
@@ -404,7 +410,7 @@ def classify(model, annotations, refs, site_genes):
     if not model["chain"]:
         return "junction-set", closest
     if not introns:
-        if near:
+        if near or (strand not in ("+", "-") and refs):
             return "mono-exon", closest
         return ("antisense" if other else "intergenic"), None
     chain = tuple(introns)
@@ -420,8 +426,10 @@ def classify(model, annotations, refs, site_genes):
     ]
     if len(site_genes) >= 2:
         spans = {r["gene_id"]: (r["gene_lo"], r["gene_hi"]) for r in same}
+        check_lo = model["lo"] if model["ends_known"] else introns[0][0]
+        check_hi = model["hi"] if model["ends_known"] else introns[-1][1]
         if not any(
-            g in spans and spans[g][0] <= model["lo"] and model["hi"] <= spans[g][1]
+            g in spans and spans[g][0] <= check_lo and check_hi <= spans[g][1]
             for g in site_genes
         ):
             return "fusion", closest
@@ -429,7 +437,7 @@ def classify(model, annotations, refs, site_genes):
         return "NIC", closest
     if any(known_sites):
         return "NNC", closest
-    if near:
+    if near or (strand not in ("+", "-") and refs):
         return "genic", closest
     return ("antisense" if other else "intergenic"), closest
 
@@ -516,7 +524,9 @@ def differences(model, ref, refs):
         size = e[1] - e[0] + 1
         if tuple(e) in known_exons:
             other = next(
-                r["transcript_id"] for r in refs if tuple(e) in {tuple(x) for x in r["exons"]}
+                r["transcript_id"]
+                for r in refs
+                if r["strand"] == strand and tuple(e) in {tuple(x) for x in r["exons"]}
             )
             events.append(
                 dict(kind="exon_elsewhere", text=f"Includes exon {e[0]:,}–{e[1]:,} ({size} bp) of {other}")
@@ -634,8 +644,8 @@ def snap(c, cfg, q, model, tolerance):
                AND start BETWEEN ? AND ? AND "end" BETWEEN ? AND ?
                ORDER BY (start=? AND "end"=?) DESC, samples_count DESC,
                         abs(start::BIGINT-?)+abs("end"::BIGINT-?), start LIMIT 1""",
-            [path, model["chrom"], model["strand"], lo - tolerance, lo + tolerance,
-             hi - tolerance, hi + tolerance, lo, hi, lo, hi],
+            [path, model["chrom"], model["strand"], max(1, lo - tolerance), lo + tolerance,
+             max(1, hi - tolerance), hi + tolerance, lo, hi, lo, hi],
         ).fetchone()
         if found and (found[0], found[1]) != (lo, hi):
             introns[k] = (found[0], found[1])
@@ -643,7 +653,7 @@ def snap(c, cfg, q, model, tolerance):
     valid = all(a[1] < b[0] - 1 for a, b in zip(introns, introns[1:]))
     if not shifts or not valid:
         return []
-    model["introns"] = introns
+    new_exons = None
     if model["exons"]:
         exons = [list(e) for e in model["exons"]]
         for k, (lo, hi) in enumerate(introns):
@@ -651,7 +661,10 @@ def snap(c, cfg, q, model, tolerance):
             exons[k + 1][0] = hi + 1
         if any(a > b for a, b in exons):
             return []
-        model["exons"] = [tuple(e) for e in exons]
+        new_exons = [tuple(e) for e in exons]
+    model["introns"] = introns
+    if new_exons is not None:
+        model["exons"] = new_exons
     return shifts
 
 
@@ -662,7 +675,7 @@ def cohort_tables(c, cfg, items):
         ds = source.dataset_for(cfg, item)
         cond, args = source.cohort_filter(item, ds)
         c.execute(
-            f"""CREATE TEMP TABLE is{i} AS SELECT rail_id,run,study,tissue,cell_line
+            f"""CREATE OR REPLACE TEMP TABLE is{i} AS SELECT rail_id,run,study,tissue,cell_line
                 FROM samples WHERE {cond} AND junction_count>0""",
             args,
         )
@@ -794,13 +807,19 @@ def analyse(atlas, c, q, items, models, warnings, tolerance):
     results = []
     for model in models:
         notes = []
-        if atlas.sizes and (
-            model["chrom"] not in atlas.sizes or model["hi"] > atlas.sizes[model["chrom"]]
-        ):
-            raise QueryError(
-                f"{model['name']}: {model['chrom']}:{model['lo']}-{model['hi']} is outside "
-                f"the {atlas.assembly} assembly. Check the species and assembly selector."
-            )
+        if atlas.sizes:
+            check_hi = model["hi"] if model["ends_known"] else max(b[1] for b in model["introns"])
+            if model["chrom"] not in atlas.sizes or check_hi > atlas.sizes[model["chrom"]]:
+                raise QueryError(
+                    f"{model['name']}: {model['chrom']}:{model['lo']}-{model['hi']} is outside "
+                    f"the {atlas.assembly} assembly. Check the species and assembly selector."
+                )
+            if not model["ends_known"] and model["exons"]:
+                cap = atlas.sizes[model["chrom"]]
+                last = model["exons"][-1]
+                if last[1] > cap:
+                    model["exons"][-1] = (min(last[0], cap), cap)
+                    model["hi"] = cap
         if model["strand"] not in ("+", "-"):
             guess = infer_strand(c, cfg, items[0], model)
             if guess:
@@ -883,7 +902,11 @@ def analyse(atlas, c, q, items, models, warnings, tolerance):
                 cls=klass,
                 class_label=CLASSES[klass],
                 gene=gene,
-                antisense=sorted({r["symbol"] for r in refs if r["strand"] != model["strand"]}),
+                antisense=(
+                    sorted({r["symbol"] for r in refs if r["strand"] != model["strand"]})
+                    if model["strand"] in ("+", "-")
+                    else []
+                ),
                 closest=None
                 if closest is None
                 else dict(
