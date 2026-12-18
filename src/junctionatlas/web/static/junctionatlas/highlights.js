@@ -14,7 +14,10 @@ import {
 import {
   BADGES,
   BADGE_META,
+  ATLAS2_BADGES,
+  ATLAS2_ORDERS,
   ORDERS,
+  TIERS,
   badgeList,
   fetchHighlights,
   fmtDelta,
@@ -41,6 +44,53 @@ import {
 
 const TABLE_PAGE_SIZE = 50;
 const LOCUS_PREVIEW_LIMIT = 250;
+const IMPORTANCE_PARTS = [
+  ['Support', 'support_score', 20], ['Usage', 'usage_score', 20], ['Effect', 'effect_score', 25],
+  ['Structure', 'structure_score', 15], ['Replication', 'replication_score', 20],
+];
+
+const ATLAS2_STATISTICS = 'Adjusted P values use Benjamini–Hochberg within each comparison. These are model-based screens. Small or highly skewed groups can give unreliable P values. Exploratory differences start at 5 percentage points.';
+
+function rankingOrders(data) {
+  return data?.analysis === 'atlas2' ? ATLAS2_ORDERS : ORDERS;
+}
+
+function tierSelect(data, tier, change) {
+  if (data?.analysis !== 'atlas2') return null;
+  return el('label', null, 'Evidence tier', el('select', {'aria-label': 'Evidence tier', onChange: e => change(e.target.value)},
+    el('option', {value: ''}, 'All tiers'),
+    ...TIERS.map(label => el('option', {value: label, selected: label === tier}, label)),
+  ));
+}
+
+function screenTier(row) {
+  if (row.tier !== 'Adjusted') return row.tier;
+  const n = Math.min(row.n_a, row.n_b);
+  return n < 30 ? 'Adjusted · small group (n=' + n + ')' : 'Adjusted';
+}
+
+function importanceBreakdown(row) {
+  if (!row?.tier || row.rank_score == null) return null;
+  return el('div', {className: 'ja-hl-score-card'},
+    el('div', {className: 'ja-hl-score-summary'},
+      el('strong', null, `${fmtScore(row.rank_score)} / 100`),
+      el('span', null, 'Importance score'),
+      el('span', {className: 'ja-badge ja-badge-subtle'}, screenTier(row)),
+    ),
+    el('div', null,
+      el('div', {className: 'ja-hl-score-track', role: 'img', 'aria-label': `Importance ${fmtScore(row.rank_score)} out of 100`},
+        ...IMPORTANCE_PARTS.map(([label, field], index) => el('span', {
+          className: `ja-hl-score-part part-${index + 1}`,
+          style: {width: `${row[field] ?? 0}%`}, title: `${label} ${fmtScore(row[field])} points`,
+        })),
+      ),
+      el('dl', {className: 'ja-hl-score-parts'}, ...IMPORTANCE_PARTS.map(([label, field, max], index) =>
+        el('div', {className: `ja-hl-score-part-label part-${index + 1}`}, el('dt', null, label), el('dd', null, `${fmtScore(row[field])} / ${max}`)),
+      )),
+      el('small', {className: 'ja-muted'}, 'Discovery priority out of 100. A high rank can reflect read support alone. Check group sizes, competing reads and effect uncertainty.'),
+    ),
+  );
+}
 
 function updateLocalResults(container, next, countText, splitText) {
   const current = container.querySelector('.ja-hl-local-results');
@@ -168,6 +218,7 @@ function createSummaryTable({
 }) {
   let {sort = '', page = 1} = tableState;
   const container = el('div', {className: 'ja-hl-table-wrap'});
+  const showImportance = rows.some(r => r.tier);
 
   const getters = {
     position: r => `${r.chrom}:${String(r.lo).padStart(12, '0')}:${String(r.hi).padStart(12, '0')}`,
@@ -191,6 +242,7 @@ function createSummaryTable({
     const lead = [
       ...(showSymbol ? [{label: 'Locus', sort: 'symbol', first: 'asc', align: 'left'}] : []),
       {label: 'Intron', sort: 'position', first: 'asc', align: 'left'},
+      ...(showImportance ? [{label: 'Importance', sort: 'rank', title: 'Composite score out of 100 and evidence tier'}] : []),
     ];
     if (mode === 'comparison') {
       return [
@@ -363,6 +415,10 @@ function createSummaryTable({
           },
           locusCell,
           intronCell,
+          showImportance ? el('td', null,
+            el('strong', {className: 'ja-mono'}, fmtScore(r.rank_score)),
+            r.tier ? el('small', {className: 'ja-muted ja-hl-block-sub'}, screenTier(r)) : null,
+          ) : null,
           ...restCells,
         ),
       );
@@ -557,6 +613,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
   let locus = null;
   let kindMode = 'split'; // 'split' | 'known' | 'novel'
   let badge = '';
+  let tier = '';
   let order = 'rank';
   let limit = 100;
   let filterText = '';
@@ -578,6 +635,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       strand: locus.strand === '+' || locus.strand === '-' ? locus.strand : '',
       kind: kindMode === 'split' ? '' : kindMode,
       badge,
+      tier,
       order,
       limit,
     };
@@ -636,9 +694,11 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       {className: 'ja-hl-controls'},
       kindSeg,
       el('label', null, 'Order by', el('select', {
+        'aria-label': 'Order by',
         value: order,
         onChange: e => { order = e.target.value; load(); },
-      }, ...Object.entries(ORDERS).map(([k, lbl]) => el('option', {value: k, selected: k === order}, lbl)))),
+      }, ...Object.entries(rankingOrders(lastData)).map(([k, lbl]) => el('option', {value: k, selected: k === order}, lbl)))),
+      tierSelect(lastData, tier, next => { tier = next; load(); }),
       el('label', null, 'Max rows', el('select', {
         value: String(limit),
         onChange: e => { limit = Number(e.target.value); load(); },
@@ -673,6 +733,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           selectedKey: lastKey,
           filename: `junctionatlas-locus-volcano-${locus?.symbol || locus?.chrom || 'region'}.svg`,
           height: 290,
+          materialPp: lastData.analysis === 'atlas2' ? 5 : 10,
         })
       : null;
 
@@ -738,7 +799,8 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           ),
         ),
         controls,
-        renderBadgeFilterBar(badge, countsMap, next => { badge = next; load(); }),
+        renderBadgeFilterBar(badge, countsMap, next => { badge = next; load(); },
+          lastData.analysis === 'atlas2' ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
         results,
       ),
     );
@@ -785,6 +847,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       if (locusChanged || preset.reset) {
         kindMode = 'split';
         badge = '';
+        tier = '';
         order = 'rank';
         limit = 100;
         filterText = '';
@@ -792,8 +855,9 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       }
       if (preset.kind) kindMode = preset.kind;
       if (preset.badge !== undefined) badge = preset.badge;
+      if (preset.tier !== undefined) tier = preset.tier;
       if (preset.order) order = preset.order;
-      if (initialData && kindMode === 'split' && !badge && order === 'rank' && limit <= LOCUS_PREVIEW_LIMIT) {
+      if (initialData && kindMode === 'split' && !badge && !tier && order === 'rank' && limit <= LOCUS_PREVIEW_LIMIT) {
         controller?.abort();
         controller = null;
         lastData = {...initialData, rows: (initialData.rows || []).slice(0, limit)};
@@ -860,6 +924,74 @@ function structuralEvidence(data, inspect) {
     ...descriptions);
 }
 
+function functionalEvidence(evidence) {
+  if (!evidence) return null;
+  const {
+    frame_status: frame, frame_genes: genes = [], long_read_model_count: longReads, peptide_count: peptideCount,
+    long_read_model_ids: models = [], conservation_track: track,
+    donor_conservation: donor, acceptor_conservation: acceptor, peptides = [],
+  } = evidence;
+  const conservation = (label, value, bases) => value == null ? null : el('div', null,
+    el('dt', null, label), el('dd', null, `${Number(value).toFixed(3)} · ${fmt(bases)} covered bases`));
+  return el('details', {className: 'ja-hl-details'},
+    el('summary', null, 'Long-read, coding frame and conservation evidence' + (peptideCount ? ' · '+fmt(peptideCount)+' peptides' : '')),
+    el('dl', {className: 'ja-hl-functional'},
+      longReads > 0 ? el('div', null, el('dt', null, 'Exact long-read support'), el('dd', null,
+        `${fmt(longReads)} collapsed transcript models`, models.length ? el('small', {className: 'ja-muted'}, models.join(', ')) : null)) : null,
+      frame ? el('div', null, el('dt', null, 'Conditional coding frame compatibility'), el('dd', null,
+        frame, el('small', {className: 'ja-muted'}, 'Based on annotated CDS phases at both splice sites within each gene.'),
+        ...genes.map(g => el('small', null, `${g.gene_name || g.gene_id} · donor ${g.donor_phases.join('/')} · acceptor ${g.acceptor_phases.join('/')}`)))) : null,
+      track && (donor != null || acceptor != null) ? el('div', null,
+        el('dt', null, 'Conservation track'), el('dd', null, track)) : null,
+      conservation('Mean donor conservation', donor, evidence.donor_conservation_bases),
+      conservation('Mean acceptor conservation', acceptor, evidence.acceptor_conservation_bases),
+      peptides?.length ? el('div', null, el('dt', null, 'Exact junction-spanning peptides · ' + fmt(peptideCount ?? peptides.length)), el('dd', null,
+        ...peptides.map(p => el('small', null, el('code', null, p.sequence), ` · ${p.accession} · ${fmt(p.samples)} samples`)))) : null,
+    ),
+  );
+}
+
+function advancedEvidence({longitudinal = [], hcc_meta: hcc = []}) {
+  if (!longitudinal.length && !hcc.length) return null;
+  const interval = row => row.ci_low == null || row.ci_high == null
+    ? null : `${fmtDelta(row.ci_low)} to ${fmtDelta(row.ci_high)}`;
+  const hccStatus = {
+    one_study_with_covered_pairs: 'One cohort has enough covered pairs for a cohort effect.',
+    sampling_variance_zero: 'A cohort has zero estimated sampling variance.',
+    numerically_unstable_heterogeneity: 'The pooled estimate was numerically unstable.',
+  };
+  return el('details', {className: 'ja-hl-details'},
+    el('summary', null, 'Donor time course and HCC cohorts'),
+    longitudinal.length ? el('section', {className: 'ja-hl-advanced'},
+      el('h4', null, 'Chondrogenesis time course'),
+      el('p', {className: 'ja-muted'}, 'Each donor contributes one fitted usage slope. The mean and nominal 95% interval use three donors. Covered days may differ across donors.'),
+      ...longitudinal.map(row => el('div', {className: 'ja-hl-event'},
+        el('strong', null, `${fmtSiteShort(row.site)} · ${fmtDelta(row.slope_per_day)}/day`),
+        el('small', null, `${row.study} · ${fmt(row.n_donors)} donors · ${interval(row) || 'Interval unavailable'}${interval(row) ? '/day (95%)' : ''}`),
+        el('ul', null, ...(row.donors || []).map((donor, index) => el('li', null,
+          `Donor ${index + 1} · ${fmtDelta(donor.slope)}/day · ${fmt(donor.n_timepoints)} covered visits`,
+          el('small', {className: 'ja-muted'}, (donor.visits || []).map(visit =>
+            `Day ${fmt(visit.day)} (${fmtUsage(visit.usage)}, ${fmt(visit.reads)}/${fmt(visit.depth)} reads)`).join(' · ')),
+        ))),
+      )),
+    ) : null,
+    hcc.length ? el('section', {className: 'ja-hl-advanced'},
+      el('h4', null, 'Hepatocellular carcinoma cohorts'),
+      el('p', {className: 'ja-muted'}, 'Effects are tumor minus normal among patients covered in both arms. The random-effects estimate summarizes two cohorts. Its nominal 95% interval can extend beyond the physical range of usage differences.'),
+      ...hcc.map(row => el('div', {className: 'ja-hl-event'},
+        el('strong', null, `${fmtSiteShort(row.site)} · ${row.pooled_delta != null ? `${fmtDelta(row.pooled_delta)} pooled effect` : 'Pooled effect unavailable'}`),
+        interval(row) ? el('small', null, `${interval(row)} (95%)`) : null,
+        row.status ? el('small', {className: 'ja-muted'}, hccStatus[row.status] || 'Pooling was unavailable for these cohort estimates.') : null,
+        row.sparse_coverage ? el('small', {className: 'ja-muted'}, 'Sparse paired coverage. Check the covered-patient counts and depth below.') : null,
+        el('ul', null, ...(row.studies || []).map(study => el('li', null,
+          `${study.study} · ${fmtDelta(study.delta)} · ${fmt(study.n_pairs)} covered pairs`,
+          el('small', {className: 'ja-muted'}, `${fmt(study.n_pairs_depth20)} pairs had ≥20 site reads in both arms. Median site depth was ${fmt(study.median_tumor_depth)} in tumor and ${fmt(study.median_normal_depth)} in normal.`),
+        ))),
+      )),
+    ) : null,
+  );
+}
+
 export function renderEvidenceHighlights(container, detailData, {api, key, onInspectJunction, onOpenComparison}) {
   if (!container) return;
   if (!detailData?.available) {
@@ -873,7 +1005,9 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
   const effects = detailData.effects || [];
   const competitors = detailData.competitors || [];
 
-  if (!summary && !profiles.length && !effects.length && !competitors.length && !detailData.context?.length) {
+  if (!summary && !profiles.length && !effects.length && !competitors.length
+    && !detailData.context?.length && !detailData.functional?.length
+    && !detailData.longitudinal?.length && !detailData.hcc_meta?.length) {
     container.hidden = false;
     container.replaceChildren(
       el('section', {className: 'ja-card-surface ja-hl-ev-empty'},
@@ -1080,7 +1214,7 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
             ? el('div', {className: 'ja-hl-ev-meta'},
                 el('span', {className: `ja-badge ${summary.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, fmtSiteClass(summary)),
                 hlMotifBadge(summary.motif, summary.strand),
-                summary.rank_score != null ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'}, `Rank ${fmtScore(summary.rank_score)}`) : null,
+                summary.rank_score != null && detailData.analysis !== 'atlas2' ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'}, `Rank ${fmtScore(summary.rank_score)}`) : null,
                 badgeList(summary.badges, {max: 8}),
               )
             : null,
@@ -1090,9 +1224,13 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
           effects.length ? el('a', {className: 'ja-pill-link', href: effectsTsv}, 'Effects TSV') : null,
         ),
       ),
+      importanceBreakdown(summary),
       topContrastBanner,
       el('p', {className:'ja-muted'}, 'Support counts use ≥4 reads per record. Profiles pool records within each analysis unit. Effects show A minus B. Cassette values estimate inclusion from three junctions, anchored to the skipping intron. The plots and downloads show ranked subsets.'),
+      detailData.analysis === 'atlas2' ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
       structuralEvidence(detailData, onInspectJunction),
+      functionalEvidence(detailData.functional?.[0]),
+      advancedEvidence(detailData),
       summary
         ? el('div', {className: 'ja-hl-ev-overview'}, statTiles, supportLadder(summary))
         : null,
@@ -1115,6 +1253,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   // Discover state
   let discKind = 'split';
   let discBadge = '';
+  let discTier = '';
   let discOrder = 'rank';
   let discLimit = 100;
   let discFilter = '';
@@ -1130,6 +1269,10 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   let regQuery = '';
   let regSource = 'all';
   let regDesign = 'all';
+  let regMethod = '';
+  let regStrategy = '';
+  let regPage = 1;
+  let regWithResults = false;
   let regSort = '-results';
   let regData = null;
   let regCtrl = null;
@@ -1139,6 +1282,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   let activeCid = '';
   let cmpKind = 'split';
   let cmpBadge = '';
+  let cmpTier = '';
   let cmpOrder = 'effect';
   let cmpLimit = 100;
   let cmpFilter = '';
@@ -1229,6 +1373,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       view: 'discover',
       kind: discKind === 'split' ? '' : discKind,
       badge: discBadge,
+      tier: discTier,
       order: discOrder,
       limit: discLimit,
     });
@@ -1260,8 +1405,10 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       {className: 'ja-hl-controls'},
       kindSeg,
       el('label', null, 'Order by', el('select', {
+        'aria-label': 'Order by',
         onChange: e => { discOrder = e.target.value; loadDiscover(); },
-      }, ...Object.entries(ORDERS).map(([k, lbl]) => el('option', {value: k, selected: k === discOrder}, lbl)))),
+      }, ...Object.entries(rankingOrders(discData)).map(([k, lbl]) => el('option', {value: k, selected: k === discOrder}, lbl)))),
+      tierSelect(discData, discTier, next => { discTier = next; loadDiscover(); }),
       el('label', null, 'Limit', el('select', {
         onChange: e => { discLimit = Number(e.target.value); loadDiscover(); },
       }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === discLimit}, String(n))))),
@@ -1294,6 +1441,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           onSelect: onInspectJunction,
           filename: 'junctionatlas-discover-volcano.svg',
           height: 300,
+          materialPp: discData.analysis === 'atlas2' ? 5 : 10,
         })
       : null;
 
@@ -1359,7 +1507,8 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         ),
         controls,
         el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
-        renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; loadDiscover(); }),
+        renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; loadDiscover(); },
+          discData.analysis === 'atlas2' ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
         results,
       ),
     );
@@ -1376,6 +1525,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         view: 'discover',
         kind: discKind === 'split' ? '' : discKind,
         badge: discBadge,
+        tier: discTier,
         order: discOrder,
         limit: discLimit,
       }, request.signal);
@@ -1395,12 +1545,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   // ---- Comparisons view (Registry + Selected Comparison) ----
   function renderRegistryCard() {
     const allRows = regData?.rows || [];
-    const sources = [...new Set(allRows.map(r => r.source).filter(Boolean))].sort();
+    const paged = meta.analysis === 'atlas2';
+    const sources = paged ? regData?.facets?.source || [] : [...new Set(allRows.map(r => r.source).filter(Boolean))].sort();
     const designs = [...new Set(allRows.map(r => r.design).filter(Boolean))].sort();
-    if (!sources.includes(regSource)) regSource = 'all';
-    if (!designs.includes(regDesign)) regDesign = 'all';
+    if (!paged && !sources.includes(regSource)) regSource = 'all';
+    if (!paged && !designs.includes(regDesign)) regDesign = 'all';
 
-    let rows = allRows.filter(r => {
+    let rows = paged ? allRows : allRows.filter(r => {
       if (regSource !== 'all' && r.source !== regSource) return false;
       if (regDesign !== 'all' && r.design !== regDesign) return false;
       return true;
@@ -1414,9 +1565,9 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       source: r => (r.source || '').toLowerCase(),
       results: r => r.results,
     };
-    rows = sortLocal(rows, regSort, getters);
+    if (!paged) rows = sortLocal(rows, regSort, getters);
 
-    const searchRegistry = debounce(() => loadRegistry(), 220);
+    const searchRegistry = debounce(() => { regPage = 1; loadRegistry(); }, 220);
     const searchInput = el('input', {
       type: 'search',
       className: 'ja-hl-reg-search',
@@ -1444,6 +1595,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       {label: 'Unit / design', sort: 'design', first: 'asc', align: 'left'},
       {label: 'Source', sort: 'source', first: 'asc', align: 'left'},
       {label: 'Results', sort: 'results'},
+      ...(paged ? [{label: 'Tested', sort: 'tested'}, {label: 'Large effects', sort: 'large_effects'}] : []),
     ];
 
     const tbody = el('tbody', null, ...rows.map(r =>
@@ -1460,10 +1612,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         el('strong', {className: 'ja-mono'}, r.study || '—'),
         r.field ? el('small', {className: 'ja-muted ja-hl-block-sub'}, r.field) : null,
       ),
-      el('td', {className: 'ja-left'}, r.method || '—'),
-      el('td', {className: 'ja-left'}, [r.unit, r.design].filter(Boolean).join(' · ') || '—'),
+      el('td', {className: 'ja-left'}, r.method || '—', r.eligibility_note ? el('small', {className: 'ja-muted ja-hl-block-sub'}, r.eligibility_note) : null),
+      el('td', {className: 'ja-left'}, [r.unit, r.design].filter(Boolean).join(' · ') || '—',
+        r.n_a_units != null ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(r.n_a_units)} / ${fmt(r.n_b_units)} eligible units`) : null),
       el('td', {className: 'ja-left'}, r.source ? el('span', {className: 'ja-badge ja-badge-subtle'}, r.source) : '—'),
       el('td', null, el('strong', null, fmt(r.results))),
+      paged ? el('td', null, fmt(r.tested)) : null,
+      paged ? el('td', null, fmt(r.large_effects)) : null,
       ),
     ));
 
@@ -1475,23 +1630,33 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         ? el('div', {className: 'ja-empty-card'}, 'No comparisons match your search.')
         : el('div', {className: 'ja-scroll ja-hl-reg-scroll'},
             el('table', {className: 'ja-table ja-hl-table'},
-              sortableHead(cols, regSort, next => { regSort = next || '-results'; renderComparisons({comparison: false}); }),
+              sortableHead(cols, regSort, next => {
+                regSort = next || '-results';
+                if (paged) { regPage = 1; loadRegistry(); }
+                else renderComparisons({comparison: false});
+              }),
               tbody,
             ),
           ));
 
+    const pager = el('div');
+    if (paged && regData) renderPager(pager, regData.total, regData.page, regData.page_size, next => { regPage = next; loadRegistry(); });
+    const facet = (label, values, chosen, change) => !values?.length ? null : el('label', null, label, el('select', {
+      'aria-label': label,
+      onChange: e => { change(e.target.value); regPage = 1; loadRegistry(); },
+    }, el('option', {value: ''}, 'All'), ...values.map(v => el('option', {value: v, selected: v === chosen}, v))));
+
     return el('section', {className: 'ja-card-surface ja-hl-registry-card'},
       el('div', {className: 'ja-bar'},
         el('div', null,
-          el('h2', null, 'Comparison registry', regData ? el('span', {className: 'ja-badge ja-badge-subtle ja-hl-title-cnt'}, fmt(rows.length)) : null),
-          el('p', {className: 'ja-muted'}, 'Search precomputed tissue, cancer-type, treatment, and disease splicing contrasts. Select any comparison to inspect volcano plots and differential junctions.'),
+          el('h2', null, 'Comparison registry', regData ? el('span', {className: 'ja-badge ja-badge-subtle ja-hl-title-cnt'}, fmt(paged ? regData.total : rows.length)) : null),
+          el('p', {className: 'ja-muted'}, 'Search tissue, cancer-type, treatment, and disease contrasts. Select a comparison to inspect its indexed junction effects.'),
         ),
         el('div', {className: 'ja-action-group'},
           el('a', {
             className: 'ja-pill-link',
-            href: highlightsTsvUrl(api, {view: 'registry', q: regQuery.trim(), limit: LOCUS_PREVIEW_LIMIT}),
-            title: 'Includes returned search matches before local source and design filters',
-          }, 'Export returned registry rows TSV'),
+            href: highlightsTsvUrl(api, registryParams()),
+          }, paged ? 'Export this page TSV' : 'Export returned registry rows TSV'),
           activeCid
             ? el('button', {
                 type: 'button',
@@ -1506,21 +1671,26 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         : [
             el('div', {className: 'ja-hl-controls'},
               el('label', {className: 'ja-grow'}, 'Search comparisons', searchInput),
-              sources.length > 1
+              paged ? facet('Source', sources, regSource, next => { regSource = next || 'all'; }) : sources.length > 1
                 ? el('label', null, 'Source', el('select', {
                     onChange: e => { regSource = e.target.value; renderComparisons({comparison: false}); },
                   }, el('option', {value: 'all'}, 'All sources'), ...sources.map(s => el('option', {value: s, selected: s === regSource}, s))))
                 : null,
-              designs.length > 1
+              !paged && designs.length > 1
                 ? el('label', null, 'Design', el('select', {
                     onChange: e => { regDesign = e.target.value; renderComparisons({comparison: false}); },
                   }, el('option', {value: 'all'}, 'All designs'), ...designs.map(d => el('option', {value: d, selected: d === regDesign}, d))))
                 : null,
+              paged ? facet('Method', regData?.facets?.method, regMethod, next => { regMethod = next; }) : null,
+              paged ? facet('Strategy', regData?.facets?.strategy, regStrategy, next => { regStrategy = next; }) : null,
+              paged ? el('label', {className: 'ja-check'}, el('input', {type: 'checkbox', checked: regWithResults,
+                onChange: e => { regWithResults = e.target.checked; regPage = 1; loadRegistry(); }}), 'Has indexed effects') : null,
             ),
-            allRows.length === LOCUS_PREVIEW_LIMIT
+            !paged && allRows.length === LOCUS_PREVIEW_LIMIT
               ? el('p', {className: 'ja-muted'}, `Source and design filters apply to the first ${fmt(LOCUS_PREVIEW_LIMIT)} search matches. Refine the search to narrow the results.`)
               : null,
             tableBody,
+            pager,
           ],
     );
   }
@@ -1539,7 +1709,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     }
     if (!cmpData) {
       return el('section', {className: 'ja-card-surface'},
-        el('p', {className: 'ja-loading-inline'}, `Loading differential splicing results for ${activeCid}…`), closeButton);
+        el('p', {className: 'ja-loading-inline'}, `Loading junction effects for comparison ${activeCid}…`), closeButton);
     }
     const def = cmpData.definition;
     if (!def) {
@@ -1572,6 +1742,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       cid: activeCid,
       kind: cmpKind === 'split' ? '' : cmpKind,
       badge: cmpBadge,
+      tier: cmpTier,
       order: cmpOrder,
       limit: cmpLimit,
     });
@@ -1587,8 +1758,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
               def.unit ? el('span', {className: 'ja-meta-chip'}, `Unit: ${def.unit}`) : null,
               def.design ? el('span', {className: 'ja-meta-chip'}, def.design) : null,
               def.source ? el('span', {className: 'ja-meta-chip'}, def.source) : null,
-              def.results != null ? el('span', {className: 'ja-meta-chip'}, `${fmt(def.results)} total results`) : null,
+              def.results != null ? el('span', {className: 'ja-meta-chip'}, `${fmt(def.results)} indexed effects`) : null,
+              def.tested != null ? el('span', {className: 'ja-meta-chip'}, `${fmt(def.tested)} tests`) : null,
+              def.n_a_units != null ? el('span', {className: 'ja-meta-chip'}, `${fmt(def.n_a_units)} / ${fmt(def.n_b_units)} eligible units`) : null,
+              def.n_matched > 0 ? el('span', {className: 'ja-meta-chip'}, `${fmt(def.n_matched)} matched units`) : null,
             ),
+            def.eligibility_note ? el('p', {className: 'ja-muted'}, def.eligibility_note) : null,
+            cmpData.analysis === 'atlas2' ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
           ),
           el('div', {className: 'ja-action-group'},
             el('a', {
@@ -1627,8 +1803,10 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       {className: 'ja-hl-controls'},
       kindSeg,
       el('label', null, 'Order by', el('select', {
+        'aria-label': 'Order by',
         onChange: e => { cmpOrder = e.target.value; loadComparison(activeCid); },
-      }, ...Object.entries(ORDERS).map(([k, lbl]) => el('option', {value: k, selected: k === cmpOrder}, lbl)))),
+      }, ...Object.entries(rankingOrders(cmpData)).map(([k, lbl]) => el('option', {value: k, selected: k === cmpOrder}, lbl)))),
+      tierSelect(cmpData, cmpTier, next => { cmpTier = next; loadComparison(activeCid); }),
       el('label', null, 'Limit', el('select', {
         onChange: e => { cmpLimit = Number(e.target.value); loadComparison(activeCid); },
       }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === cmpLimit}, String(n))))),
@@ -1683,6 +1861,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           onSelect: onInspectJunction,
           filename: `junctionatlas-comparison-${activeCid.replace(/[^A-Za-z0-9_.-]+/g, '_')}.svg`,
           height: 315,
+          materialPp: cmpData.analysis === 'atlas2' ? 5 : 10,
         })
       : null;
 
@@ -1691,13 +1870,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       sections.push(
         el('div', {className: 'ja-hl-section'},
           el('div', {className: 'ja-hl-section-head'},
-            el('h3', null, 'Known differential junctions ', el('span', {className: 'ja-badge ja-badge-ref'}, fmt(knownRows.length))),
+            el('h3', null, 'Known junction effects ', el('span', {className: 'ja-badge ja-badge-ref'}, fmt(knownRows.length))),
           ),
           createSummaryTable({rows: knownRows, mode: 'comparison', comparison: def, tableState: cmpTables.known, showSymbol: true, onInspectJunction, onOpenGene}),
         ),
         el('div', {className: 'ja-hl-section'},
           el('div', {className: 'ja-hl-section-head'},
-            el('h3', null, 'Novel differential junctions ', el('span', {className: 'ja-badge ja-badge-novel'}, fmt(novelRows.length))),
+            el('h3', null, 'Novel junction effects ', el('span', {className: 'ja-badge ja-badge-novel'}, fmt(novelRows.length))),
           ),
           createSummaryTable({rows: novelRows, mode: 'comparison', comparison: def, tableState: cmpTables.novel, showSymbol: true, onInspectJunction, onOpenGene}),
         ),
@@ -1725,7 +1904,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       controls,
       el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
       renderBadgeFilterBar(cmpBadge, countsMap, next => { cmpBadge = next; loadComparison(activeCid); },
-        cmpKind === 'known' ? ['Differential', 'Switch'] : ['Differential', 'Switch', 'Unannotated']),
+        ['Differential', 'Switch', ...(cmpKind === 'known' ? [] : ['Unannotated']), ...(cmpData.analysis === 'atlas2' ? ATLAS2_BADGES : [])]),
       geneBar,
       results,
     );
@@ -1748,25 +1927,35 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     });
   }
 
+  function registryParams() {
+    const paged = meta.analysis === 'atlas2';
+    return {
+      view: 'registry', q: regQuery.trim(), limit: paged ? TABLE_PAGE_SIZE : LOCUS_PREVIEW_LIMIT,
+      ...(paged ? {
+        page: regPage, source: regSource === 'all' ? '' : regSource, method: regMethod,
+        strategy: regStrategy, with_results: regWithResults ? 'yes' : '', registry_sort: regSort,
+      } : {}),
+    };
+  }
+
   async function loadRegistry() {
     regCtrl?.abort();
     const request = new AbortController();
     regCtrl = request;
     regError = null;
-    const query = regQuery.trim();
+    const params = registryParams();
+    const query = JSON.stringify(params);
     try {
-      const data = await fetchHighlights(api, {
-        view: 'registry',
-        q: query,
-        limit: LOCUS_PREVIEW_LIMIT,
-      }, request.signal);
-      if (regCtrl !== request || request.signal.aborted || query !== regQuery.trim()) return;
+      const data = await fetchHighlights(api, params, request.signal);
+      if (regCtrl !== request || request.signal.aborted || query !== JSON.stringify(registryParams())) return;
+      const upgraded = data.analysis === 'atlas2' && meta.analysis !== 'atlas2';
       meta = {available: data.available, analysis: data.analysis, reference: data.reference};
+      if (upgraded) { loadRegistry(); return; }
       regData = data;
       renderHeader();
       if (mode === 'comparisons' && !regComposing) renderComparisons({comparison: false});
     } catch (err) {
-      if (err.name === 'AbortError' || regCtrl !== request || query !== regQuery.trim()) return;
+      if (err.name === 'AbortError' || regCtrl !== request || query !== JSON.stringify(registryParams())) return;
       regError = err;
       if (mode === 'comparisons' && !regComposing) renderComparisons({comparison: false});
     } finally {
@@ -1788,6 +1977,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         cid,
         kind: cmpKind === 'split' ? '' : cmpKind,
         badge: cmpBadge,
+        tier: cmpTier,
         order: cmpOrder,
         limit: cmpLimit,
       }, request.signal);
@@ -1826,6 +2016,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       cmpGeneFilter = '';
       cmpFilter = '';
       cmpBadge = '';
+      cmpTier = '';
       cmpTables = {known: {}, novel: {}};
     }
     registryCollapsed = true;

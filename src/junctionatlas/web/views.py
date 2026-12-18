@@ -253,6 +253,13 @@ def highlights(request):
             "badge",
             "order",
             "limit",
+            "tier",
+            "page",
+            "source",
+            "method",
+            "strategy",
+            "with_results",
+            "registry_sort",
         )
         if field in params
     }

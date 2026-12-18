@@ -120,6 +120,7 @@ export function volcanoPlot(rows, options = {}) {
     selectedKey = null,
     filename = 'junctionatlas-volcano.svg',
     height = 310,
+    materialPp = 10,
   } = options;
 
   const withDelta = rows.filter(r => finiteNumber(r.delta) != null);
@@ -155,7 +156,7 @@ export function volcanoPlot(rows, options = {}) {
     const yVal = yMode === 'support'
       ? Math.log10(1 + Math.max(0, finiteNumber(r.n4) ?? 0))
       : capped ? zeroCap : -Math.log10(pv);
-    const emphasis = Math.abs(dx) >= 10 && (yMode === 'support' || pv <= 0.05);
+    const emphasis = Math.abs(dx) >= materialPp && (yMode === 'support' || pv <= 0.05);
     return {row: r, key: hlKey(r), dx, yVal, capped, emphasis, pv};
   });
 
@@ -201,8 +202,8 @@ export function volcanoPlot(rows, options = {}) {
       v === 0 ? '0' : `${v > 0 ? '+' : '−'}${Math.abs(v)}`);
   }
 
-  // ±10 pp threshold guides
-  for (const guide of [-10, 10]) {
+  // Effect-size threshold guides for the selected release.
+  for (const guide of [-materialPp, materialPp]) {
     if (Math.abs(guide) < maxAbsX) {
       const gx = xPos(guide);
       svgEl('line', {
@@ -379,8 +380,8 @@ export function volcanoPlot(rows, options = {}) {
           ? el('p', {className: 'ja-muted'}, `Effects without ${pDescription} appear in the results table (${fmt(withDelta.length - plotted.length)}).`)
           : null,
         el('p', {className: 'ja-muted'}, yMode === 'support'
-          ? 'Color emphasizes effects of at least 10 percentage points. The vertical axis measures global read support.'
-          : `Color emphasizes effects of at least 10 percentage points with ${pDescription} ≤ 0.05.`),
+          ? `Color emphasizes effects of at least ${materialPp} percentage points. The vertical axis measures global read support.`
+          : `Color emphasizes effects of at least ${materialPp} percentage points with ${pDescription} ≤ 0.05.`),
       ),
       el('div', {className: 'ja-action-group'},
         legend,

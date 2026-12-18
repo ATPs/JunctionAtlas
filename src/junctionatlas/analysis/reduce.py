@@ -116,7 +116,7 @@ def table(values):
     result = {}
     for k in values.dtype.names:
         data = values[k]
-        if k in ("ci_low", "ci_high", "p"):
+        if k in ("ci_low", "ci_high", "p", "se", "df"):
             result[k] = pa.array(data, mask=(values["p"] < 0))
         else:
             result[k] = data
@@ -139,7 +139,14 @@ def pack(folder, name, dtype, threads, dest):
     return rows
 
 
-def run(root, scratch, part, threads):
+ESTIMATE = layout(
+    ("u4", "jid site cid n_a n_b positive"),
+    ("f8", "usage_a usage_b ci_low ci_high p se"),
+    ("u4", "df"),
+)
+
+
+def run(root, scratch, part, threads, discovery=False):
     from . import require_staging
 
     require_staging(root)
@@ -158,6 +165,8 @@ def run(root, scratch, part, threads):
             base / "map.parquet",
         ]
     }
+    if discovery:
+        inputs["discovery.cpp"] = sha(Path(__file__).with_name("discovery.cpp"))
     done = out / "summary.json"
     if (
         done.exists()
@@ -172,7 +181,7 @@ def run(root, scratch, part, threads):
     t = time.monotonic()
     c = duckdb.connect(config={"threads": threads, "memory_limit": "12GB"})
     c.execute("set enable_progress_bar=false")
-    lib = library("reduce", scratch)
+    lib = library("discovery" if discovery else "reduce", scratch)
     records, groups, units, members, contrasts, pairs = registry(c, root)
     off = np.load(folder / "offsets.npy")
     edges = np.memmap(folder / "edges.bin", dtype="u4", mode="r").reshape(-1, 2)
@@ -238,7 +247,9 @@ def run(root, scratch, part, threads):
             round(time.monotonic() - t, 2),
             flush=True,
         )
-        lib.reduce_sites(
+        kernel = lib.screen if discovery else lib.reduce_sites
+        kernel.restype = None
+        kernel(
             threads,
             len(records),
             ptr(off),
@@ -260,6 +271,8 @@ def run(root, scratch, part, threads):
             ctypes.c_char_p(bytes(folder)),
         )
         for name, dtype in SCHEMA.items():
+            if discovery and name == "effects":
+                dtype = ESTIMATE
             file = f"{site}_{name}.parquet"
             results[file] = pack(folder, name, dtype, threads, out / file)
         print(part, site, "done", results, round(time.monotonic() - t, 2), flush=True)
@@ -281,4 +294,5 @@ if __name__ == "__main__":
     parser.add_argument("scratch", type=Path)
     parser.add_argument("part", choices=PARTS)
     parser.add_argument("--threads", type=int, default=6)
+    parser.add_argument("--discovery", action="store_true")
     run(**vars(parser.parse_args()))

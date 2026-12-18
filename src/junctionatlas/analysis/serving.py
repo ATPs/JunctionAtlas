@@ -18,6 +18,7 @@ from ..query import QueryError, RegionTooLarge, Unavailable, parse_region
 MAX_SPAN = 2_000_000
 MAX_COORD = 2**32 - 1
 MAX_LIMIT = 250
+MAX_PAGE = 100_000
 PARTITIONS = frozenset(f"chr{i}" for i in range(1, 23)) | {"chrX", "chrY"}
 BADGES = (
     "Differential",
@@ -28,7 +29,11 @@ BADGES = (
     "Hotspot",
     "Repeated direction",
     "Unannotated",
+    "Trace",
+    "Exploratory",
+    "Long read",
 )
+TIERS = ("Trace", "Supported", "Exploratory", "Adjusted")
 COORDS = ("chrom", "lo", "hi", "strand")
 SUMMARY = COORDS + (
     "symbol",
@@ -109,6 +114,68 @@ COLUMNS = {
     "effects": EFFECTS,
     "registry": REGISTRY,
 }
+SCORES = (
+    "tier",
+    "support_score",
+    "usage_score",
+    "effect_score",
+    "structure_score",
+    "replication_score",
+)
+ATLAS2_SUMMARY = SUMMARY + SCORES + ("n_a", "n_b", "method", "study", "p", "se")
+ATLAS2_COLUMNS = {
+    **COLUMNS,
+    "region": ATLAS2_SUMMARY,
+    "discover": ATLAS2_SUMMARY,
+    "detail": ATLAS2_SUMMARY,
+    "comparison": ATLAS2_SUMMARY + ("usage_a", "usage_b", "ci_low", "ci_high"),
+    "effects": EFFECTS + ("se",),
+    "registry": REGISTRY
+    + (
+        "strategy",
+        "eligibility_note",
+        "n_a_units",
+        "n_b_units",
+        "n_matched",
+        "tested",
+        "large_effects",
+    ),
+}
+ADVANCED_COLUMNS = {
+    "longitudinal": (
+        "site",
+        "study",
+        "n_donors",
+        "min_timepoints",
+        "max_timepoints",
+        "latest_first_day",
+        "earliest_last_day",
+        "slope_per_day",
+        "se",
+        "ci_low",
+        "ci_high",
+        "incomplete_timepoints",
+        "donors",
+    ),
+    "hcc_meta": (
+        "site",
+        "n_studies",
+        "expected_studies",
+        "n_estimable_studies",
+        "min_pairs",
+        "min_pairs_depth20",
+        "pooled_delta",
+        "pooled_se",
+        "ci_low",
+        "ci_high",
+        "tau_squared",
+        "q",
+        "i_squared",
+        "sparse_coverage",
+        "status",
+        "studies",
+    ),
+}
 POSITION = "chrom, lo, hi, strand, site, cid"
 SUPPORT = "n4 DESC NULLS LAST, reads DESC NULLS LAST"
 EFFECT = "abs(delta) DESC NULLS LAST, adjusted ASC NULLS LAST"
@@ -117,6 +184,25 @@ ORDERS = {
     "support": f"{SUPPORT}, {POSITION}",
     "effect": f"{EFFECT}, {POSITION}",
     "position": POSITION,
+    "usage": f"peak_usage DESC NULLS LAST, rank_score DESC NULLS LAST, {POSITION}",
+    "adjusted": f"adjusted ASC NULLS LAST, {EFFECT}, {POSITION}",
+    "replication": f"replicated_studies DESC NULLS LAST, studies DESC NULLS LAST, {POSITION}",
+}
+REGISTRY_FACETS = ("source", "method", "strategy")
+REGISTRY_ORDERS = {
+    "contrast": "lower(concat_ws(' ', arm_a, arm_b))",
+    **{
+        col: col
+        for col in (
+            "study",
+            "method",
+            "design",
+            "source",
+            "results",
+            "tested",
+            "large_effects",
+        )
+    },
 }
 EXACT = "chrom=? AND lo=? AND hi=? AND strand=?"
 CID_MATCH = "CAST(cid AS VARCHAR)=?"
@@ -144,6 +230,13 @@ class HighlightQuery:
     badge: str = ""
     order: str = "rank"
     limit: int | str = 50
+    tier: str = ""
+    page: int | str = 1
+    source: str = ""
+    method: str = ""
+    strategy: str = ""
+    with_results: str = ""
+    registry_sort: str = "-results"
 
     def __post_init__(self):
         if not isinstance(self.view, str) or self.view not in COLUMNS:
@@ -153,10 +246,12 @@ class HighlightQuery:
         if self.kind not in ("", "known", "novel"):
             raise QueryError("Choose known or novel junctions.")
         if not isinstance(self.order, str) or self.order not in ORDERS:
-            raise QueryError("Choose rank, support, effect or position order.")
+            raise QueryError("Choose an available junction order.")
         if self.badge and self.badge not in BADGES:
             raise QueryError("Choose an evidence badge from the available filters.")
         object.__setattr__(self, "limit", _integer(self.limit, MAX_LIMIT, "Limit"))
+        if self.tier not in ("", *TIERS):
+            raise QueryError("Choose an available evidence tier.")
 
         if self.view == "region":
             if not isinstance(self.chrom, str) or not re.fullmatch(
@@ -190,6 +285,20 @@ class HighlightQuery:
                 raise QueryError(
                     "Use no more than 128 characters to search comparisons."
                 )
+            object.__setattr__(self, "page", _integer(self.page, MAX_PAGE, "Page"))
+            for field in REGISTRY_FACETS:
+                value = getattr(self, field)
+                if not isinstance(value, str) or len(value) > 96:
+                    raise QueryError("Choose an available comparison filter.")
+            if self.with_results not in ("", "yes"):
+                raise QueryError(
+                    "Choose whether to require indexed comparison results."
+                )
+            if (
+                not isinstance(self.registry_sort, str)
+                or self.registry_sort.removeprefix("-") not in REGISTRY_ORDERS
+            ):
+                raise QueryError("Choose an available comparison order.")
 
     def _coordinates(self, text):
         for field, value in parse_region(text).items():
@@ -214,7 +323,7 @@ def release_manifest(path):
         manifest.get("status") != "PASS"
         or type(manifest.get("schema")) is not int
         or manifest["schema"] != 1
-        or manifest.get("analysis") != "atlas1"
+        or manifest.get("analysis") not in ("atlas1", "atlas2")
         or not isinstance(manifest.get("sources"), dict)
         or not manifest["sources"]
     ):
@@ -237,7 +346,9 @@ def compatible(connection, info, manifest):
     )
 
 
-def _read(connection, path, columns, where, values, order, limit, *, sparse=False):
+def _read(
+    connection, path, columns, where, values, order, limit, *, sparse=False, offset=0
+):
     if sparse and not path.is_file():
         return []
     # Comparison IDs are opaque URL keys even when stored as dense integers.
@@ -248,8 +359,8 @@ def _read(connection, path, columns, where, values, order, limit, *, sparse=Fals
         data = rows(
             connection,
             f"SELECT {projection} FROM read_parquet(?, hive_partitioning=false) "
-            f"WHERE {where} ORDER BY {order} LIMIT ?",
-            [str(path), *values, limit],
+            f"WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+            [str(path), *values, limit, offset],
         )
     except (DuckDBError, OSError):
         raise Unavailable("The precomputed evidence files could not be read.") from None
@@ -261,7 +372,7 @@ def _read(connection, path, columns, where, values, order, limit, *, sparse=Fals
     return data
 
 
-def _ranked(connection, path, query, where="true", values=(), *, sparse=False):
+def _ranked(connection, path, query, columns, where="true", values=(), *, sparse=False):
     clauses = [where]
     values = list(values)
     if query.kind:
@@ -270,10 +381,15 @@ def _ranked(connection, path, query, where="true", values=(), *, sparse=False):
     if query.badge:
         clauses.append("regexp_matches(badges, ?)")
         values.append(rf"(^|,)\s*{re.escape(query.badge)}\s*(,|$)")
+    if query.tier:
+        if "tier" not in columns:
+            return []
+        clauses.append("tier=?")
+        values.append(query.tier)
     return _read(
         connection,
         path,
-        COLUMNS[query.view],
+        columns,
         " AND ".join(clauses),
         values,
         ORDERS[query.order],
@@ -316,7 +432,7 @@ def _competitors(connection, path, query, coords):
     )[: query.limit]
 
 
-def _exact(connection, web, partition, query):
+def _exact(connection, web, partition, query, columns):
     coords = (query.chrom, query.lo, query.hi, query.strand)
     profiles, effects = [], []
     if query.view in ("detail", "profiles"):
@@ -334,7 +450,7 @@ def _exact(connection, web, partition, query):
         effects = _read(
             connection,
             web / "effects" / partition,
-            EFFECTS,
+            columns["effects"],
             EXACT,
             coords,
             f"{EFFECT}, cid, site",
@@ -347,7 +463,14 @@ def _exact(connection, web, partition, query):
         return dict(rows=effects)
     region = web / "region" / partition
     summary = _read(
-        connection, region, SUMMARY, EXACT, coords, ORDERS["rank"], 1, sparse=True
+        connection,
+        region,
+        columns["detail"],
+        EXACT,
+        coords,
+        ORDERS["rank"],
+        1,
+        sparse=True,
     )
     from . import context
 
@@ -361,7 +484,7 @@ def _exact(connection, web, partition, query):
         12,
         sparse=True,
     )
-    return dict(
+    output = dict(
         context=context.load(connection, web, partition, coords),
         replication=replication,
         rows=summary,
@@ -369,44 +492,131 @@ def _exact(connection, web, partition, query):
         effects=effects,
         competitors=_competitors(connection, region, query, coords),
     )
+    if columns is ATLAS2_COLUMNS:
+        output["functional"] = []
+        if (web / "functional" / partition).is_file():
+            from . import functional
+
+            output["functional"] = functional.load(connection, web, partition, coords)
+        for name, fields in ADVANCED_COLUMNS.items():
+            try:
+                output[name] = _read(
+                    connection,
+                    web.parent / "advanced" / f"{name}.parquet",
+                    fields,
+                    f"{EXACT} AND site IN ('donor', 'acceptor')",
+                    coords,
+                    "site",
+                    2,
+                    sparse=True,
+                )
+            except Unavailable:
+                output[name] = []
+    return output
 
 
-def load(connection, root, query):
+def _registry(connection, path, query, atlas2):
+    fields = (
+        "concat_ws(' ', cid, study, field, method, arm_a, arm_b, unit, design, source"
+    )
+    if atlas2:
+        fields += ", strategy, eligibility_note"
+    fields += ")"
+    terms = query.q.split() if atlas2 else [query.q.strip()]
+    clauses = [f"contains(lower({fields}), lower(?))" for _ in terms]
+    values = list(terms)
+    for field in REGISTRY_FACETS:
+        value = getattr(query, field)
+        if value and (field != "strategy" or atlas2):
+            clauses.append(f"{field}=?")
+            values.append(value)
+    if query.with_results:
+        clauses.append("results>0")
+    where = " AND ".join(clauses) if clauses else "true"
+    sort = query.registry_sort.removeprefix("-")
+    if not atlas2 and sort in ("tested", "large_effects"):
+        sort = "results"
+    order = REGISTRY_ORDERS[sort] + (
+        " DESC" if query.registry_sort.startswith("-") else " ASC"
+    )
+    order += " NULLS LAST, cid"
+    columns = ATLAS2_COLUMNS["registry"] if atlas2 else REGISTRY
+    if not atlas2:
+        return dict(
+            rows=_read(connection, path, columns, where, values, order, query.limit)
+        )
+
+    facets_sql = ", ".join(
+        f"list(DISTINCT {field} ORDER BY {field}) FILTER (WHERE {field} IS NOT NULL AND {field}<>'') AS {field}"
+        for field in REGISTRY_FACETS
+    )
+    try:
+        (metadata,) = rows(
+            connection,
+            f"SELECT count(*) FILTER (WHERE {where}) AS total, {facets_sql} FROM read_parquet(?, hive_partitioning=false)",
+            [*values, str(path)],
+        )
+    except (DuckDBError, OSError):
+        raise Unavailable(
+            "The precomputed comparison registry could not be read."
+        ) from None
+    count = metadata.pop("total")
+    offset = (query.page - 1) * query.limit
+    selected = (
+        _read(
+            connection, path, columns, where, values, order, query.limit, offset=offset
+        )
+        if offset < count
+        else []
+    )
+    return dict(
+        rows=selected,
+        total=count,
+        page=query.page,
+        page_size=query.limit,
+        facets={field: metadata[field] or [] for field in REGISTRY_FACETS},
+    )
+
+
+def load(connection, root, query, manifest=None):
     """The caller holds the public API's bounded read-only connection slot."""
     web = root / "web"
+    atlas2 = bool(manifest and manifest["analysis"] == "atlas2")
+    columns = ATLAS2_COLUMNS if atlas2 else COLUMNS
     if query.view in ("registry", "comparison"):
         registry = root / "comparisons.parquet"
         if query.view == "registry":
-            fields = "concat_ws(' ', cid, study, field, method, arm_a, arm_b, unit, design, source)"
-            return dict(
-                rows=_read(
-                    connection,
-                    registry,
-                    REGISTRY,
-                    f"contains(lower({fields}), lower(?))",
-                    [query.q.strip()],
-                    "results DESC NULLS LAST, cid",
-                    query.limit,
-                )
-            )
+            return _registry(connection, registry, query, atlas2)
         definition = _read(
-            connection, registry, REGISTRY, CID_MATCH, [query.cid], "cid", 1
+            connection, registry, columns["registry"], CID_MATCH, [query.cid], "cid", 1
         )
+        selected_path = web / "comparison" / f"{query.cid}.parquet"
+        cid_filter, cid = CID_MATCH, query.cid
+        if atlas2 and definition and query.cid.isdecimal():
+            bucket = web / "comparison" / f"b{int(query.cid) // 256}.parquet"
+            if bucket.is_file():
+                selected_path = bucket
+                cid_filter, cid = "cid=?", int(query.cid)
         return dict(
             definition=definition[0] if definition else None,
             rows=_ranked(
                 connection,
-                web / "comparison" / f"{query.cid}.parquet",
+                selected_path,
                 query,
-                CID_MATCH,
-                [query.cid],
+                columns[query.view],
+                cid_filter,
+                [cid],
                 sparse=True,
             )
             if definition
             else [],
         )
     if query.view == "discover":
-        return dict(rows=_ranked(connection, web / "discover.parquet", query))
+        return dict(
+            rows=_ranked(
+                connection, web / "discover.parquet", query, columns[query.view]
+            )
+        )
     partition = f"{query.chrom if query.chrom in PARTITIONS else 'other'}.parquet"
     if query.view == "region":
         where = "chrom=? AND lo BETWEEN ? AND ? AND hi<=?"
@@ -419,12 +629,13 @@ def load(connection, root, query):
                 connection,
                 web / "region" / partition,
                 query,
+                columns[query.view],
                 where,
                 values,
                 sparse=True,
             )
         )
-    return _exact(connection, web, partition, query)
+    return _exact(connection, web, partition, query, columns)
 
 
 def response(query, data=None, manifest=None):
@@ -450,7 +661,8 @@ def response(query, data=None, manifest=None):
 def to_tsv(payload):
     """Serialize a bounded highlights result with a stable header and provenance."""
     output = StringIO(newline="")
-    columns = COLUMNS[payload["view"]]
+    schema = ATLAS2_COLUMNS if payload["analysis"] == "atlas2" else COLUMNS
+    columns = schema[payload["view"]]
     writer = csv.writer(output, delimiter="\t", lineterminator="\n")
     writer.writerow((*columns, "analysis", "reference", "scope"))
     context = (payload["analysis"], payload["reference"], payload["scope"])

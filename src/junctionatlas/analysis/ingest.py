@@ -31,7 +31,10 @@ def sha(path):
 
 def library(name, scratch):
     source = Path(__file__).with_name(name + ".cpp")
-    lib = scratch / (name + sha(source)[:16] + ".so")
+    key = sha(source)[:16]
+    if name == "discovery":
+        key += sha(source.with_name("reduce.cpp"))[:16]
+    lib = scratch / (name + key + ".so")
     if not lib.exists():
         import os
 
@@ -45,6 +48,7 @@ def library(name, scratch):
                 "-shared",
                 "-fopenmp",
                 str(source),
+                *(["-lgsl", "-lgslcblas"] if name == "discovery" else []),
                 "-o",
                 str(tmp),
             ],

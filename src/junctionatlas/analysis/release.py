@@ -52,6 +52,81 @@ def publish(root):
     print("published", root.name, "previous", old)
 
 
+def rollup_discovery(c, root):
+    """Stratified discovery lists and coordinate-independent comparison buckets."""
+    web = root / "web"
+    output = web / "comparison"
+    output.mkdir(exist_ok=True)
+    keys = []
+    metrics = [
+        "rank_score",
+        "n4",
+        "abs(delta)",
+        "peak_usage",
+        "replication_score",
+        "1-adjusted",
+        "structure_score",
+    ]
+    for part in PARTS:
+        file = web / "region" / f"{part}.parquet"
+        # A genome-wide top-250 can have all of its members in one partition.
+        ranks = ",".join(
+            f"arg_max(jid,struct_pack(val:={expr}, tie:= -jid::bigint),250) filter(where {expr} is not null) as m{i}"
+            for i, expr in enumerate(metrics)
+        )
+        lists = ",".join("m" + str(i) for i in range(len(metrics)))
+        candidates = f"""with base as (select jid,known,tier,rank_score,n4,delta,peak_usage,
+           replication_score,adjusted,structure_score from '{file}'),
+           chosen as (select {ranks} from base group by known,tier)
+           select distinct unnest(list_concat({lists})) jid from chosen"""
+        key = web / "picks" / f"{part}.parquet"
+        copy(c, key, f"""select * from '{file}' semi join ({candidates}) using(jid)""")
+        keys.append(str(key))
+    ranks = " or ".join(
+        f"row_number() over(partition by known,tier order by {expr} desc nulls last,chrom,lo,hi,strand)<=250"
+        for expr in metrics
+    )
+    copy(
+        c,
+        web / "discover.parquet",
+        f"""select * from read_parquet({keys})
+         qualify {ranks}
+         order by rank_score desc,chrom,lo,hi,strand""",
+    )
+    print("Discovery index complete", flush=True)
+    query = f"""select * from '{web}/reverse/*.parquet'
+        qualify row_number() over(partition by cid,known order by rank_score desc,chrom,lo,hi,strand,site)<=150
+        order by cid,rank_score desc,chrom,lo,hi,strand,site"""
+    import numpy as np
+
+    pending = []
+    previous = None
+
+    def flush():
+        if pending:
+            path = output / f"b{previous}.parquet"
+            tmp = path.with_suffix(".tmp")
+            pq.write_table(
+                pa.Table.from_batches(pending),
+                tmp,
+                compression="zstd",
+                row_group_size=2048,
+            )
+            tmp.replace(path)
+            pending.clear()
+
+    for b in c.sql(query).to_arrow_reader(65536):
+        bucket = b.column("cid").to_numpy() // 256
+        positions = np.r_[0, np.flatnonzero(bucket[1:] != bucket[:-1]) + 1, len(bucket)]
+        for a, z in zip(positions, positions[1:]):
+            if bucket[a] != previous:
+                flush()
+                previous = int(bucket[a])
+            pending.append(b.slice(a, z - a))
+    flush()
+    print("Comparison buckets complete", flush=True)
+
+
 def rollup(c, root):
     """Materialize top lists; preserve all tested effects in numerical partitions."""
     web = root / "web"
@@ -64,6 +139,8 @@ def rollup(c, root):
         (select cid,sum(results) results,sum(tested) tested,sum(large_effects) large_effects
         from '{web}/counts/*.parquet' group by cid) using(cid) order by cid""",
     )
+    if (root / "adjustment.parquet").exists():
+        return rollup_discovery(c, root)
     copy(
         c,
         web / "discover.parquet",
@@ -146,6 +223,26 @@ def aggregate(c, root, part):
          (adjusted is not null and (adjusted<0 or adjusted>1)) or abs(delta)>1) bad
          from '{web}/region/{part}.parquet'""")
     )
+    if (root / "adjustment.parquet").exists():
+        require(
+            stats["indexed"] == stats["known_observed"] + stats["novel"],
+            "incomplete stranded universe",
+        )
+        stats.update(
+            row(f"""select countif(tier='Trace') trace,
+            countif(tier='Exploratory') exploratory,countif(n1=1) singletons,
+            countif(rank_score is null or rank_score not between 0 and 100.001 or
+            abs(rank_score-(support_score+replication_score+usage_score+effect_score+structure_score))>.002
+            or ((tier='Adjusted')<>coalesce(adjusted<=.05,false))) invalid_scores
+            from '{web}/region/{part}.parquet'""")
+        )
+        require(not stats["invalid_scores"], "invalid scores")
+        require(
+            not c.execute(
+                f"select sum(bad) from '{web}/counts/{part}.parquet'"
+            ).fetchone()[0],
+            "bad effects",
+        )
     require(not stats["bad"], "impossible support")
     stats.update(
         row(f"""select countif(qualifying) sra_concordant,
@@ -201,6 +298,21 @@ def catalog(root):
                     from read_parquet('{path_expr}.parquet',filename=true)""")
             else:
                 db.execute(f"create view {table} as from '{path_expr}.parquet'")
+        if (root / "adjustment.parquet").exists():
+            from .aggregate import macros
+
+            macros(db)
+            db.execute(f"create table adjustment as from '{root}/adjustment.parquet'")
+            db.execute("""create view differential_adjusted as
+                select e.*,a.adjusted from differential e left join adjustment a
+                on e.cid=a.cid and pbin(e.p)=a.bin""")
+            for label, source in [
+                ("functional", "web/functional/*"),
+                ("longitudinal", "advanced/longitudinal"),
+                ("hcc_meta", "advanced/hcc_meta"),
+            ]:
+                if list(root.glob(source + ".parquet")):
+                    db.execute(f"create view {label} as from '{root}/{source}.parquet'")
         db.execute("create index lookup on comparisons(cid)")
         db.execute("checkpoint")
     tmp.replace(path)
@@ -226,6 +338,7 @@ def validate(config, root, scratch):
             "select sum(rows) from junction_files where dataset!='ccle' and read_group!='junction'"
         ).fetchone()[0]
     meta = {k: info[k] for k in ("assembly", "reference", "release", "gtf_sha256")}
+    analysis = "atlas2" if (root / "adjustment.parquet").exists() else "atlas1"
     totals = Counter()
     by_part = {}
     hashes = {}
@@ -250,12 +363,38 @@ def validate(config, root, scratch):
                     else root / "web/checks" / f"{part}.json"
                 )
                 for k, v in json.loads(path.read_text())["inputs"].items():
-                    if k in ("map.parquet", "ingest.json", "summary.json"):
+                    if k in (
+                        "map.parquet",
+                        "ingest.json",
+                        "summary.json",
+                        "facts_hash",
+                    ):
                         continue
                     require(hashes.setdefault(k, v) == v, f"inconsistent {k} in {part}")
             print(part, "checked", flush=True)
         require(totals["observations"] == observations, "incomplete source coverage")
         require(sha(src) == hashes["catalog"], "main catalog changed")
+        if analysis == "atlas2":
+            for part in PARTS:
+                facts = root / "facts" / f"{part}.json"
+                checks = json.loads((root / "web/checks" / f"{part}.json").read_text())
+                require(sha(facts) == checks["inputs"]["facts_hash"], "stale facts")
+                for key, value in json.loads(facts.read_text())["inputs"].items():
+                    if key in ("points", "priority.py"):
+                        require(
+                            hashes.setdefault(key, value) == value,
+                            "inconsistent scoring",
+                        )
+            totals["tested"] = c.execute(
+                f"select sum(freq) from '{root}/adjustment.parquet'"
+            ).fetchone()[0]
+            require(
+                totals["tested"]
+                == c.execute(
+                    f"select sum(tested) from '{root}/web/counts/*.parquet'"
+                ).fetchone()[0],
+                "unreconciled tests",
+            )
         rollup(c, root)
         r = c.execute(f"""select source,method,count(*),countif(results>0),sum(tested),sum(results),sum(large_effects)
                   from '{root}/comparisons.parquet' group by all order by 1,2""").fetchall()
@@ -264,6 +403,7 @@ def validate(config, root, scratch):
             c,
             root,
             HighlightQuery(view="detail", key="chr15:72202621-72206727:-", limit=250),
+            {"analysis": analysis},
         )
         require(
             pk["rows"]
@@ -280,7 +420,7 @@ def validate(config, root, scratch):
                 hi=72235000,
                 cid=str(pk["rows"][0]["cid"]),
             )
-            require(load(c, root, q)["rows"], f"{name} failed")
+            require(load(c, root, q, {"analysis": analysis})["rows"], f"{name} failed")
     catalog(root)
     save_json(
         root / "validation.json",
@@ -303,7 +443,7 @@ def validate(config, root, scratch):
             **meta,
             status="PASS",
             schema=1,
-            analysis="atlas1",
+            analysis=analysis,
             snapshot=root.name,
             sources={d: sources[d] for d in DATASETS},
             inputs=hashes,

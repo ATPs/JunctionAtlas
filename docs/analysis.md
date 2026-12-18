@@ -1,4 +1,6 @@
-# Junction evidence and differential splicing
+# Atlas 1 junction evidence and differential splicing
+
+See [Atlas 2 discovery](discovery.md) for the expanded release, updated statistical methods and score definitions.
 
 A compatible human analysis release adds a global evidence layer to the locus browser. Use **Highlights** for ranked junctions, **Junction evidence** for the selected intron, and **Genome-wide discovery** or **Comparison browser** to start without a gene. Cohort selectors affect the live counts. The evidence layer keeps the definitions from its release.
 

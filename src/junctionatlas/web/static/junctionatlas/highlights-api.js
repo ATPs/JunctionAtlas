@@ -2,6 +2,8 @@
 import {el, fmtFrac} from './dom.js';
 
 export const MAX_HIGHLIGHT_SPAN = 2_000_000;
+export const TIERS = ['Trace', 'Supported', 'Exploratory', 'Adjusted'];
+export const ATLAS2_BADGES = ['Trace', 'Exploratory', 'Long read'];
 
 export const BADGES = [
   'Differential',
@@ -17,7 +19,7 @@ export const BADGES = [
 export const BADGE_META = {
   Differential: {
     tone: 'diff',
-    desc: 'Precomputed usage difference with Bonferroni-adjusted P ≤ 0.05.',
+    desc: 'Passes this release’s effect and adjusted P screen. Small, skewed groups can give misleadingly low P values. Check unit counts and replication.',
   },
   Switch: {
     tone: 'switch',
@@ -29,15 +31,15 @@ export const BADGE_META = {
   },
   'High usage': {
     tone: 'usage',
-    desc: 'Median splice-site usage ≥20% in a qualifying precomputed group.',
+    desc: 'Median usage meets the release’s high-usage cutoff in a qualifying group with competing splice junctions.',
   },
   'Tissue enriched': {
     tone: 'tissue',
-    desc: 'Among at least five qualifying GTEx tissues, the highest median usage is ≥20% and exceeds the next highest by ≥15 percentage points.',
+    desc: 'Leading median usage in at least five GTEx tissues. Atlas 2 requires ≥15% usage and a gap of ≥10 percentage points. Atlas 1 requires ≥20% and ≥15 points.',
   },
   Hotspot: {
     tone: 'hotspot',
-    desc: 'Informative splice site with at least two supported alternatives and at least five records with ≥4 focal reads and ≥10% focal usage.',
+    desc: 'At least two supported alternatives and multiple records with ≥4 focal reads and ≥10% focal usage. The cutoff is three records in Atlas 2 and five in Atlas 1.',
   },
   'Repeated direction': {
     tone: 'repeat',
@@ -47,12 +49,25 @@ export const BADGE_META = {
     tone: 'novel',
     desc: 'Absent from the configured reference gene annotation.',
   },
+  Trace: {tone: 'neutral', desc: 'Fewer than three records with at least four reads. Check read counts and the available corroborating evidence.'},
+  Exploratory: {tone: 'tissue', desc: 'A displayed usage difference of at least five percentage points without an adjusted hit.'},
+  'Long read': {tone: 'usage', desc: 'Exact stranded junction observed in a collapsed long-read transcript model.'},
 };
 
 export const ORDERS = {
   rank: 'Highlight rank',
   effect: 'Largest |Δ usage|',
   support: 'Support (≥4 reads)',
+  position: 'Genomic position',
+};
+
+export const ATLAS2_ORDERS = {
+  rank: 'Importance score',
+  effect: 'Largest |Δ usage|',
+  adjusted: 'Lowest adjusted P',
+  usage: 'Highest peak usage',
+  support: 'Support (≥4 reads)',
+  replication: 'Replicated studies',
   position: 'Genomic position',
 };
 
@@ -96,7 +111,7 @@ export function parseBadges(raw) {
 }
 
 export function isHighlighted(row) {
-  return parseBadges(row?.badges).some(name => BADGES.includes(name) && name !== 'Unannotated');
+  return parseBadges(row?.badges).some(name => (BADGES.includes(name) || name === 'Long read') && name !== 'Unannotated');
 }
 
 export function finiteNumber(value) {

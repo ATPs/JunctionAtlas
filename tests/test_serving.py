@@ -360,3 +360,139 @@ def test_route_get_json_tsv_and_safe_errors(example, monkeypatch):
         )
         assert response.status_code == 400 and b"private" not in response.content
         assert match.func(requests.post(path)).status_code == 405
+
+
+@pytest.fixture
+def atlas2_example(example, tmp_path):
+    atlas, old_release, manifest = example
+    catalog = tmp_path / "catalog.duckdb"
+    catalog.symlink_to(atlas.config["catalog"])
+    root = tmp_path / "analyses" / "atlas2"
+    web = root / "web"
+    advanced = root / "advanced"
+    advanced.mkdir(parents=True)
+    additions = """
+        CASE WHEN lo=50 THEN 'Trace' ELSE 'Exploratory' END tier,
+        10.0 support_score, 4.0 usage_score, 5.0 effect_score,
+        2.0 structure_score, 1.0 replication_score
+    """
+    details = "3 n_a, 5 n_b, 'independent' method, 'SRP0' study, 0.1 p, 0.04 se"
+    with duckdb.connect(config={"threads": 2}) as db:
+        for source, target, extras in (
+            (
+                "web/region/chr1.parquet",
+                "region/chr1.parquet",
+                f"{additions}, {details}",
+            ),
+            ("web/discover.parquet", "discover.parquet", f"{additions}, {details}"),
+            (
+                "web/comparison/0.parquet",
+                "comparison/0.parquet",
+                f"{additions}, 0.04 se",
+            ),
+            ("web/effects/chr1.parquet", "effects/chr1.parquet", "0.04 se"),
+        ):
+            destination = web / target
+            destination.parent.mkdir(exist_ok=True, parents=True)
+            db.execute(
+                f"COPY (SELECT *, {extras} FROM read_parquet(?)) TO ? (FORMAT PARQUET)",
+                [str(old_release / source), str(destination)],
+            )
+        db.execute(
+            """
+            COPY (SELECT i cid, 'Study ' || i study, 'condition' field,
+                  IF(i % 2 = 0, 'paired', 'descriptive') method,
+                  'Control' arm_a, 'Exposure' arm_b, 'donor' unit, 'design' design,
+                  IF(i % 2 = 0, 'gtex', 'sra') AS source,
+                  IF(i % 2 = 0, 50, 0) results,
+                  IF(i % 2 = 0, 'gtex', 'bulk') strategy,
+                  IF(i % 2 = 0, NULL, 'sample independence unverified') eligibility_note,
+                  10 n_a_units, 10 n_b_units, IF(i%2=0, 8, 0) n_matched,
+                  IF(i%2=0, 500-i, 0) tested, 1 large_effects
+                  FROM range(300) t(i)) TO ? (FORMAT PARQUET)
+            """,
+            [str(root / "comparisons.parquet")],
+        )
+        db.execute(
+            """COPY (SELECT * REPLACE (bucket_cid AS cid) FROM read_parquet(?),
+                (VALUES (256), (257)) b(bucket_cid) ORDER BY cid) TO ? (FORMAT PARQUET)""",
+            [str(web / "comparison/0.parquet"), str(web / "comparison/b1.parquet")],
+        )
+        db.execute(
+            """COPY (SELECT 'chr1' chrom,100 lo,200 hi,strand,site,'SRP130901' study,
+                   3 n_donors,3 min_timepoints,6 max_timepoints,1 latest_first_day,
+                   14 earliest_last_day,0.004 slope_per_day,0.002 se,-0.01 ci_low,0.015 ci_high,
+                   true incomplete_timepoints, [{'slope':0.006,'n_timepoints':3}] donors
+                   FROM (VALUES ('-'), ('+')) a(strand), (VALUES ('donor'), ('acceptor')) b(site)
+                   ) TO ? (FORMAT PARQUET)""",
+            [str(advanced / "longitudinal.parquet")],
+        )
+        db.execute(
+            """COPY (SELECT 'chr1' chrom,100 lo,200 hi,'-' strand,'donor' site,
+                   1 n_studies,2 expected_studies,1 n_estimable_studies,5 min_pairs,
+                   3 min_pairs_depth20,NULL::DOUBLE pooled_delta,NULL::DOUBLE pooled_se,
+                   NULL::DOUBLE ci_low,NULL::DOUBLE ci_high,NULL::DOUBLE tau_squared,
+                   NULL::DOUBLE q,NULL::DOUBLE i_squared,true sparse_coverage,
+                   'one_study_with_covered_pairs' status,[{'study':'SRP90','delta':0.1}] studies)
+                   TO ? (FORMAT PARQUET)""",
+            [str(advanced / "hcc_meta.parquet")],
+        )
+    (root / "manifest.json").write_text(json.dumps(dict(manifest, analysis="atlas2")))
+    root.with_name("current").symlink_to(root.name)
+    return JunctionAtlas(dict(atlas.config, catalog=str(catalog)))
+
+
+def test_atlas2_tier_score_and_effect_export(atlas2_example):
+    atlas = atlas2_example
+    top = atlas.highlights("region", chrom="chr1", lo=1, hi=250, tier="Trace")
+    assert top["analysis"] == "atlas2"
+    assert [(r["lo"], r["tier"]) for r in top["rows"]] == [(50, "Trace")]
+    assert top["rows"][0]["structure_score"] == 2 and top["rows"][0]["n_a"] == 3
+    detail = atlas.highlights("detail", key="chr1:100-200:-")
+    assert detail["rows"][0]["tier"] == "Exploratory"
+    assert detail["effects"][0]["se"] == 0.04 and detail["functional"] == []
+    assert [r["site"] for r in detail["longitudinal"]] == ["acceptor", "donor"]
+    assert detail["hcc_meta"][0]["pooled_delta"] is None
+    assert atlas.highlights("detail", key="chr1:100-200:+")["hcc_meta"] == []
+    comparison = atlas.highlights("comparison", cid="0", order="adjusted")
+    assert comparison["definition"]["n_matched"] == 8
+    assert comparison["rows"][0]["usage_a"] == 0.875
+    assert [r["cid"] for r in atlas.highlights("comparison", cid="257")["rows"]] == [
+        "257"
+    ]
+    data = atlas.export_highlights("effects", key="chr1:100-200:-")
+    (row,) = csv.DictReader(StringIO(data), delimiter="\t")
+    assert row["se"] == "0.04" and row["analysis"] == "atlas2"
+
+
+def test_atlas2_registry_server_filters_and_paging(atlas2_example):
+    atlas = atlas2_example
+    params = dict(
+        q="ExPoSuRe study",
+        source="gtex",
+        strategy="gtex",
+        method="paired",
+        with_results="yes",
+        registry_sort="-tested",
+        limit=5,
+    )
+    first = atlas.highlights("registry", **params)
+    assert (first["total"], first["page"], first["page_size"]) == (150, 1, 5)
+    assert first["facets"]["method"] == ["descriptive", "paired"]
+    assert [r["cid"] for r in first["rows"]] == ["0", "2", "4", "6", "8"]
+    second = atlas.highlights("registry", page=2, **params)
+    assert [r["cid"] for r in second["rows"]] == ["10", "12", "14", "16", "18"]
+    tsv_rows = csv.DictReader(
+        StringIO(atlas.export_highlights("registry", page=2, **params)), delimiter="\t"
+    )
+    assert [r["cid"] for r in tsv_rows] == [r["cid"] for r in second["rows"]]
+    beyond = atlas.highlights("registry", page=31, **params)
+    assert beyond["total"] == 150 and not beyond["rows"]
+    assert atlas.highlights("registry", source="missing")["total"] == 0
+    for inputs in (
+        dict(page="0"),
+        dict(registry_sort="-cid; drop table"),
+        dict(with_results="no"),
+    ):
+        with pytest.raises(QueryError):
+            atlas.highlights("registry", **inputs)

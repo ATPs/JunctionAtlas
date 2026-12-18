@@ -149,6 +149,13 @@ class JunctionAtlas:
         badge="",
         order="rank",
         limit=50,
+        tier="",
+        page=1,
+        source="",
+        method="",
+        strategy="",
+        with_results="",
+        registry_sort="-results",
     ):
         """Query global precomputed evidence by region, junction or comparison.
 
@@ -171,6 +178,13 @@ class JunctionAtlas:
             badge=badge,
             order=order,
             limit=limit,
+            tier=tier,
+            page=page,
+            source=source,
+            method=method,
+            strategy=strategy,
+            with_results=with_results,
+            registry_sort=registry_sort,
         )
         if self.species != "human":
             return serving.response(query)
@@ -182,7 +196,7 @@ class JunctionAtlas:
             if not serving.compatible(connection, info, manifest):
                 return serving.response(query)
             return serving.response(
-                query, serving.load(connection, root, query), manifest
+                query, serving.load(connection, root, query, manifest), manifest
             )
 
     def export_highlights(self, view="discover", **filters):
