@@ -134,6 +134,63 @@ class JunctionAtlas:
         with self._connection() as (c, _):
             return source.mapping(c, self.config, identifier)
 
+    def highlights(
+        self,
+        view="discover",
+        *,
+        chrom="",
+        lo=None,
+        hi=None,
+        strand="",
+        key="",
+        cid="",
+        q="",
+        kind="",
+        badge="",
+        order="rank",
+        limit=50,
+    ):
+        """Query global precomputed evidence by region, junction or comparison.
+
+        Region coordinates are 1-based and inclusive. Pass a stranded junction key
+        for detail, profiles or effects, a comparison ID for comparison, or text
+        in q to search the registry. Discover is the genome-wide top list.
+        """
+        from .analysis import serving
+
+        query = serving.HighlightQuery(
+            view=view,
+            chrom=chrom,
+            lo=lo,
+            hi=hi,
+            strand=strand,
+            key=key,
+            cid=cid,
+            q=q,
+            kind=kind,
+            badge=badge,
+            order=order,
+            limit=limit,
+        )
+        if self.species != "human":
+            return serving.response(query)
+        release = serving.release_manifest(self.config["catalog"])
+        if release is None:
+            return serving.response(query)
+        root, manifest = release
+        with self._connection() as (connection, info):
+            if not serving.compatible(connection, info, manifest):
+                return serving.response(query)
+            return serving.response(
+                query, serving.load(connection, root, query), manifest
+            )
+
+    def export_highlights(self, view="discover", **filters):
+        """Return the bounded precomputed evidence result as a TSV string."""
+        from .analysis.serving import to_tsv
+
+        return to_tsv(self.highlights(view, **filters))
+
     def suggest(self, prefix):
         with self._connection() as (c, _):
             return locus.suggestions(c, prefix)

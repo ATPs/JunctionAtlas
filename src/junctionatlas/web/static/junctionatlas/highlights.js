@@ -1,0 +1,1883 @@
+// Precomputed human evidence views: overview strip, locus highlights, evidence profile,
+// genome-wide discovery, and comparison registry + comparison results browser.
+import {
+  debounce,
+  el,
+  fmt,
+  fmtSpan,
+  pos,
+  renderFailure,
+  renderPager,
+  sortableHead,
+  sortLocal,
+} from './dom.js';
+import {
+  BADGES,
+  BADGE_META,
+  ORDERS,
+  badgeList,
+  fetchHighlights,
+  fmtDelta,
+  fmtDeltaShort,
+  fmtPval,
+  fmtScore,
+  fmtSiteClass,
+  fmtSiteShort,
+  fmtUsage,
+  highlightsTsvUrl,
+  hlKey,
+  isHighlighted,
+  hlMotifBadge,
+  parseBadges,
+} from './highlights-api.js';
+import {
+  comparisonForestPlot,
+  competingSpliceGraph,
+  groupBoxPlot,
+  supportLadder,
+  usageHeatmap,
+  volcanoPlot,
+} from './highlights-charts.js';
+
+const TABLE_PAGE_SIZE = 50;
+const LOCUS_PREVIEW_LIMIT = 250;
+
+function updateLocalResults(container, next, countText, splitText) {
+  const current = container.querySelector('.ja-hl-local-results');
+  if (!current) return false;
+  current.replaceWith(next);
+  container.querySelector('[data-result-count]').textContent = countText;
+  container.querySelector('[data-split-count]').textContent = splitText;
+  return true;
+}
+
+function withPreservedFocus(root, fn) {
+  const active = document.activeElement;
+  const focusKey = active && root.contains(active) ? active.dataset?.focusKey : null;
+  const selStart = focusKey && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+  const selEnd = focusKey && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
+  fn();
+  if (focusKey) {
+    const next = root.querySelector(`[data-focus-key="${focusKey}"]`);
+    if (next) {
+      next.focus({preventScroll: true});
+      if (selStart != null && typeof next.setSelectionRange === 'function') {
+        try {
+          next.setSelectionRange(selStart, selEnd ?? selStart);
+        } catch {
+          // Ignore inputs that do not support selection ranges.
+        }
+      }
+    }
+  }
+}
+
+function provenancePill(meta, extraText = '') {
+  const parts = ['Global precomputed evidence'];
+  if (meta?.analysis) parts.push(meta.analysis);
+  if (meta?.reference) parts.push(meta.reference);
+  if (extraText) parts.push(extraText);
+  return el(
+    'span',
+    {
+      className: 'ja-hl-scope-pill',
+      title: 'Precomputed across all indexed human compilations; independent from active cohort and sample filters.',
+    },
+    parts.join(' · '),
+  );
+}
+
+function deltaBadge(delta) {
+  if (delta == null || !Number.isFinite(Number(delta))) return el('span', {className: 'ja-muted'}, '—');
+  const n = Number(delta);
+  const cls = Math.abs(n) < 0.01 ? 'ja-hl-delta-flat' : n > 0 ? 'ja-hl-delta-pos' : 'ja-hl-delta-neg';
+  return el('span', {className: `ja-hl-delta ja-mono ${cls}`}, fmtDelta(n));
+}
+
+function contrastCell(row, onOpenComparison) {
+  if (!row.arm_a && !row.arm_b && !row.cid) return el('td', {className: 'ja-muted ja-left'}, '—');
+  const label = row.arm_a && row.arm_b ? `${row.arm_a} vs ${row.arm_b}` : row.cid;
+  const sub = [row.study || (row.arm_a ? row.cid : null), fmtSiteShort(row.site)].filter(Boolean).join(' · ');
+  return el(
+    'td',
+    {className: 'ja-left ja-hl-contrast-cell'},
+    row.cid && onOpenComparison
+      ? el('button', {
+          type: 'button',
+          className: 'ja-link ja-hl-contrast-btn',
+          title: `Open comparison ${row.cid}`,
+          onClick: e => {
+            e.stopPropagation();
+            onOpenComparison(row.cid);
+          },
+        }, label)
+      : el('span', null, label),
+    sub ? el('small', {className: 'ja-muted'}, sub) : null,
+  );
+}
+
+function badgeCounts(rows) {
+  const map = new Map();
+  for (const r of rows || []) {
+    for (const b of parseBadges(r.badges)) {
+      map.set(b, (map.get(b) || 0) + 1);
+    }
+  }
+  return map;
+}
+
+function renderBadgeFilterBar(activeBadge, countsMap, onSelect, badges = BADGES) {
+  const chips = [
+    el('button', {
+      type: 'button',
+      className: 'ja-hl-filter-chip',
+      'aria-pressed': String(!activeBadge),
+      onClick: () => onSelect(''),
+    }, 'All badges'),
+    ...badges.map(name => {
+      const n = countsMap ? countsMap.get(name) || 0 : null;
+      const meta = BADGE_META[name] || {tone: 'neutral', desc: name};
+      return el(
+        'button',
+        {
+          type: 'button',
+          className: 'ja-hl-filter-chip',
+          'aria-pressed': String(activeBadge === name),
+          title: meta.desc,
+          onClick: () => onSelect(activeBadge === name ? '' : name),
+        },
+        name,
+        n != null && n > 0 ? el('span', {className: 'ja-hl-chip-count'}, fmt(n)) : null,
+      );
+    }),
+  ];
+  return el('div', {className: 'ja-hl-chip-row', role: 'group', 'aria-label': 'Filter by evidence badge'}, ...chips);
+}
+
+// Reusable sortable, paginated summary table tailored to Known, Novel, or Comparison rows.
+function createSummaryTable({
+  rows,
+  mode = 'known',
+  showSymbol = false,
+  selectedKey = null,
+  onInspectJunction = null,
+  onOpenGene = null,
+  onOpenComparison = null,
+  comparison = null,
+  tableState = {},
+}) {
+  let {sort = '', page = 1} = tableState;
+  const container = el('div', {className: 'ja-hl-table-wrap'});
+
+  const getters = {
+    position: r => `${r.chrom}:${String(r.lo).padStart(12, '0')}:${String(r.hi).padStart(12, '0')}`,
+    symbol: r => (r.symbol || '').toLowerCase(),
+    rank: r => r.rank_score,
+    delta: r => (r.delta == null ? null : Math.abs(r.delta)),
+    signed_delta: r => r.delta,
+    adjusted: r => r.adjusted,
+    usage_a: r => r.usage_a,
+    usage_b: r => r.usage_b,
+    peak: r => r.peak_usage,
+    n4: r => r.n4,
+    reads: r => r.reads,
+    samples: r => r.samples,
+    studies: r => r.studies,
+    replicated: r => r.replicated_studies,
+    competitors: r => r.competitors,
+  };
+
+  function columnsForMode() {
+    const lead = [
+      ...(showSymbol ? [{label: 'Locus', sort: 'symbol', first: 'asc', align: 'left'}] : []),
+      {label: 'Intron', sort: 'position', first: 'asc', align: 'left'},
+    ];
+    if (mode === 'comparison') {
+      return [
+        ...lead,
+        {label: 'Class', align: 'left'},
+        {label: 'Badges', align: 'left'},
+        {label: 'Site', align: 'left'},
+        {label: comparison?.arm_a || 'Arm A', sort: 'usage_a'},
+        {label: comparison?.arm_b || 'Arm B', sort: 'usage_b'},
+        {label: 'Δ usage', sort: 'delta', title: 'Arm A minus Arm B (percentage points)'},
+        {label: 'Adjusted P', sort: 'adjusted', first: 'asc'},
+        {label: 'Global ≥4r', sort: 'n4'},
+      ];
+    }
+    if (mode === 'novel') {
+      return [
+        ...lead,
+        {label: 'Splice sites', align: 'left'},
+        {label: 'Motif', align: 'left'},
+        {label: 'Badges', align: 'left'},
+        {label: 'Recurrence', sort: 'replicated', title: 'Replicated studies (≥2 samples) / total studies · samples'},
+        {label: 'Records ≥4r', sort: 'n4'},
+        {label: 'Peak usage', sort: 'peak', align: 'left'},
+        {label: 'Top Δ usage', sort: 'delta'},
+        {label: 'Comp.', sort: 'competitors', title: 'Competing junctions sharing a splice site'},
+      ];
+    }
+    // Known junctions
+    return [
+      ...lead,
+      {label: 'Badges', align: 'left'},
+      {label: 'Strongest contrast', align: 'left'},
+      {label: 'Δ usage', sort: 'delta'},
+      {label: 'Adjusted P', sort: 'adjusted', first: 'asc'},
+      {label: 'Peak context', sort: 'peak', align: 'left'},
+      {label: 'Global ≥4r', sort: 'n4'},
+      {label: 'Comp.', sort: 'competitors', title: 'Competing junctions sharing a splice site'},
+    ];
+  }
+
+  function render() {
+    if (!rows.length) {
+      container.replaceChildren(el('div', {className: 'ja-empty-card'}, 'No matching junctions in this category.'));
+      return;
+    }
+    const ordered = sort ? sortLocal(rows, sort, getters) : rows;
+    const total = ordered.length;
+    page = tableState.page = Math.min(page, Math.ceil(total / TABLE_PAGE_SIZE));
+    const visible = ordered.slice((page - 1) * TABLE_PAGE_SIZE, page * TABLE_PAGE_SIZE);
+    const cols = columnsForMode();
+
+    const tbody = el('tbody');
+    for (const r of visible) {
+      const key = hlKey(r);
+      const locusCell = showSymbol
+        ? el('td', {className: 'ja-left'},
+            r.symbol && onOpenGene
+              ? el('button', {
+                  type: 'button',
+                  className: 'ja-link ja-hl-gene-btn',
+                  title: `Open ${r.symbol} locus`,
+                  onClick: e => {
+                    e.stopPropagation();
+                    onOpenGene(r.symbol, key);
+                  },
+                }, r.symbol)
+              : el('span', {className: r.symbol ? 'ja-hl-gene-txt' : 'ja-muted'}, r.symbol || 'Intergenic'),
+            el('small', {className: 'ja-muted ja-mono ja-hl-block-sub'}, r.chrom),
+          )
+        : null;
+
+      const intronCell = el('td', {className: 'ja-left'},
+        el('button', {
+          type: 'button',
+          className: 'ja-link ja-mono',
+          title: `Inspect evidence for ${key}`,
+          onClick: e => {
+            e.stopPropagation();
+            if (onInspectJunction) onInspectJunction(r);
+          },
+        }, pos(r)),
+        el('small', {className: 'ja-muted ja-hl-block-sub'}, fmtSpan(r.lo, r.hi)),
+      );
+
+      let restCells;
+      if (mode === 'comparison') {
+        const ci = r.ci_low != null && r.ci_high != null
+          ? `${fmtDeltaShort(r.ci_low)} to ${fmtDeltaShort(r.ci_high)}`
+          : null;
+        restCells = [
+          el('td', {className: 'ja-left'},
+            el('span', {className: `ja-badge ${r.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, r.known ? 'Known' : 'Novel'),
+            !r.known && r.site_class ? el('small', {className: 'ja-muted ja-hl-block-sub'}, fmtSiteClass(r)) : null,
+          ),
+          el('td', {className: 'ja-left'}, badgeList(r.badges, {max: 3, compact: true})),
+          el('td', {className: 'ja-left'}, el('span', {className: 'ja-badge ja-badge-subtle'}, fmtSiteShort(r.site))),
+          el('td', null,
+            el('strong', null, fmtUsage(r.usage_a)),
+            r.n_a != null ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `n=${fmt(r.n_a)}`) : null,
+          ),
+          el('td', null,
+            el('strong', null, fmtUsage(r.usage_b)),
+            r.n_b != null ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `n=${fmt(r.n_b)}`) : null,
+          ),
+          el('td', null,
+            deltaBadge(r.delta),
+            ci ? el('small', {className: 'ja-muted ja-hl-block-sub ja-mono'}, ci) : null,
+          ),
+          el('td', {className: 'ja-mono'},
+            el('strong', null, fmtPval(r.adjusted)),
+            r.p != null ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `p=${fmtPval(r.p)}`) : null,
+          ),
+          el('td', null,
+            el('strong', null, fmt(r.n4)),
+            r.studies != null ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(r.studies)} studies`) : null,
+          ),
+        ];
+      } else if (mode === 'novel') {
+        restCells = [
+          el('td', {className: 'ja-left'}, el('span', {className: 'ja-badge ja-badge-novel'}, fmtSiteClass(r))),
+          el('td', {className: 'ja-left'}, hlMotifBadge(r.motif, r.strand)),
+          el('td', {className: 'ja-left'}, badgeList(r.badges, {max: 3, compact: true})),
+          el('td', null,
+            el('strong', null, `${fmt(r.replicated_studies)} / ${fmt(r.studies)}`),
+            el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(r.samples)} samples · ${fmt(r.donors)} donors`),
+          ),
+          el('td', null,
+            el('strong', null, fmt(r.n4)),
+            el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(r.reads)} reads`),
+          ),
+          el('td', {className: 'ja-left ja-hl-peak-cell'},
+            r.peak_label
+              ? [el('strong', null, fmtUsage(r.peak_usage)), el('small', {className: 'ja-muted ja-hl-block-sub'}, r.peak_label)]
+              : el('span', {className: 'ja-muted'}, '—'),
+          ),
+          el('td', null,
+            deltaBadge(r.delta),
+            r.delta != null && r.arm_a && r.arm_b
+              ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${r.arm_a} − ${r.arm_b} · ${fmtSiteShort(r.site)}`) : null,
+            r.adjusted != null ? el('small', {className: 'ja-muted ja-hl-block-sub ja-mono'}, `adj. P ${fmtPval(r.adjusted)}`) : null,
+          ),
+          el('td', {className: 'ja-muted'}, fmt(r.competitors)),
+        ];
+      } else {
+        restCells = [
+          el('td', {className: 'ja-left'}, badgeList(r.badges, {max: 3, compact: true})),
+          contrastCell(r, onOpenComparison),
+          el('td', null, deltaBadge(r.delta)),
+          el('td', {className: 'ja-mono'}, fmtPval(r.adjusted)),
+          el('td', {className: 'ja-left ja-hl-peak-cell'},
+            r.peak_label
+              ? [el('strong', null, fmtUsage(r.peak_usage)), el('small', {className: 'ja-muted ja-hl-block-sub'}, r.peak_label)]
+              : el('span', {className: 'ja-muted'}, '—'),
+          ),
+          el('td', null,
+            el('strong', null, fmt(r.n4)),
+            el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(r.studies)} studies`),
+          ),
+          el('td', {className: 'ja-muted'}, fmt(r.competitors)),
+        ];
+      }
+
+      tbody.append(
+        el(
+          'tr',
+          {
+            className: key === selectedKey ? 'ja-active' : '',
+            dataset: {k: key},
+            onClick: () => { if (onInspectJunction) onInspectJunction(r); },
+          },
+          locusCell,
+          intronCell,
+          ...restCells,
+        ),
+      );
+    }
+
+    const pager = el('div');
+    renderPager(pager, total, page, TABLE_PAGE_SIZE, n => {
+      page = tableState.page = n;
+      render();
+    });
+
+    container.replaceChildren(
+      el('div', {className: 'ja-scroll'},
+        el('table', {className: 'ja-table ja-hl-table'},
+          sortableHead(cols, sort, next => {
+            sort = tableState.sort = next;
+            page = tableState.page = 1;
+            render();
+          }),
+          tbody,
+        ),
+      ),
+      pager,
+    );
+  }
+
+  render();
+  return container;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Immediate Locus Highlights Strip (Overview Tab)
+// ---------------------------------------------------------------------------
+export function renderLocusHighlightsStrip(container, data, actions = {}) {
+  const {onInspectJunction, onOpenHighlightsTab, onOpenComparison} = actions;
+  if (!container) return;
+  const highlighted = data?.available ? (data.rows || []).filter(isHighlighted) : [];
+  if (!highlighted.length) {
+    container.hidden = true;
+    container.replaceChildren();
+    return;
+  }
+
+  const known = highlighted.filter(r => r.known);
+  const novel = highlighted.filter(r => !r.known);
+  const knownBadges = badgeCounts(known);
+  const novelBadges = badgeCounts(novel);
+
+  function categorySummary(kind, counts, orderList) {
+    const items = orderList.filter(name => (counts.get(name) || 0) > 0);
+    if (!items.length) return null;
+    return el(
+      'div',
+      {className: 'ja-hl-cat-pills'},
+      ...items.map(name =>
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'ja-hl-cat-pill',
+            title: BADGE_META[name]?.desc,
+            onClick: () => onOpenHighlightsTab?.({reset: true, kind, badge: name}),
+          },
+          name,
+          el('strong', null, fmt(counts.get(name))),
+        ),
+      ),
+    );
+  }
+
+  function highlightMiniCard(r) {
+    const key = hlKey(r);
+    const hasDiff = r.delta != null;
+    const summaryLine = hasDiff && r.arm_a && r.arm_b
+      ? `${r.arm_a} − ${r.arm_b} · ${fmtSiteShort(r.site)}${r.adjusted != null ? ` · adj. P ${fmtPval(r.adjusted)}` : ''}`
+      : r.peak_label
+        ? `Peak ${fmtUsage(r.peak_usage)} in ${r.peak_label} · ${fmt(r.studies)} studies`
+        : `${fmt(r.n4)} records (≥4 reads) · ${fmt(r.studies)} studies · ${fmt(r.samples)} samples`;
+
+    return el(
+      'div',
+      {className: `ja-hl-mini-card ${r.known ? 'ja-hl-mini-known' : 'ja-hl-mini-novel'}`},
+      el(
+        'div',
+        {className: 'ja-hl-mini-top'},
+        el('button', {
+          type: 'button',
+          className: 'ja-link ja-mono',
+          onClick: () => onInspectJunction?.(r),
+        }, pos(r)),
+        hasDiff ? deltaBadge(r.delta) : r.peak_usage != null ? el('span', {className: 'ja-hl-usage-pill ja-mono'}, fmtUsage(r.peak_usage)) : null,
+      ),
+      el('div', {className: 'ja-hl-mini-desc'}, summaryLine),
+      el(
+        'div',
+        {className: 'ja-hl-mini-foot'},
+        badgeList(r.badges, {max: 3, compact: true}),
+        el(
+          'div',
+          {className: 'ja-hl-mini-actions'},
+          r.cid && onOpenComparison
+            ? el('button', {
+                type: 'button',
+                className: 'ja-link ja-hl-mini-link',
+                onClick: () => onOpenComparison(r.cid),
+              }, 'Comparison')
+            : null,
+          el('button', {
+            type: 'button',
+            className: 'ja-link ja-hl-mini-link',
+            onClick: () => onInspectJunction?.(r),
+          }, 'Evidence →'),
+        ),
+      ),
+    );
+  }
+
+  const knownBox = el(
+    'div',
+    {className: 'ja-hl-split-col ja-hl-split-known'},
+    el(
+      'div',
+      {className: 'ja-hl-split-head'},
+      el('div', null,
+        el('h3', null, 'Known junction highlights ', el('span', {className: 'ja-badge ja-badge-ref'}, fmt(known.length))),
+        categorySummary('known', knownBadges, ['Differential', 'Switch', 'Tissue enriched', 'Repeated direction', 'Hotspot', 'High usage']),
+      ),
+      known.length
+        ? el('button', {
+            type: 'button',
+            className: 'ja-btn-ghost ja-btn-xs',
+            onClick: () => onOpenHighlightsTab?.({reset: true, kind: 'known'}),
+          }, 'View known →')
+        : null,
+    ),
+    known.length
+      ? el('div', {className: 'ja-hl-mini-list'}, ...known.slice(0, 3).map(highlightMiniCard))
+      : el('p', {className: 'ja-muted ja-hl-none'}, 'No highlighted known junctions in the preview.'),
+  );
+
+  const novelBox = el(
+    'div',
+    {className: 'ja-hl-split-col ja-hl-split-novel'},
+    el(
+      'div',
+      {className: 'ja-hl-split-head'},
+      el('div', null,
+        el('h3', null, 'Novel junction highlights ', el('span', {className: 'ja-badge ja-badge-novel'}, fmt(novel.length))),
+        categorySummary('novel', novelBadges, ['Recurrent', 'High usage', 'Differential', 'Switch', 'Tissue enriched']),
+      ),
+      novel.length
+        ? el('button', {
+            type: 'button',
+            className: 'ja-btn-ghost ja-btn-xs',
+            onClick: () => onOpenHighlightsTab?.({reset: true, kind: 'novel'}),
+          }, 'View novel →')
+        : null,
+    ),
+    novel.length
+      ? el('div', {className: 'ja-hl-mini-list'}, ...novel.slice(0, 3).map(highlightMiniCard))
+      : el('p', {className: 'ja-muted ja-hl-none'}, 'No highlighted novel junctions in the preview.'),
+  );
+
+  container.hidden = false;
+  container.replaceChildren(
+    el(
+      'div',
+      {className: 'ja-bar ja-hl-strip-bar'},
+      el(
+        'div',
+        {className: 'ja-hl-strip-title'},
+        el('h2', null, 'Locus splicing highlights'),
+        provenancePill(data, 'Independent of cohort filters'),
+        data.rows.length === LOCUS_PREVIEW_LIMIT
+          ? el('span', {className: 'ja-muted'}, `From the first ${fmt(LOCUS_PREVIEW_LIMIT)} ranked junctions`)
+          : null,
+      ),
+      el('button', {
+        type: 'button',
+        className: 'ja-btn-soft',
+        onClick: () => onOpenHighlightsTab?.({reset: true}),
+      }, 'Browse locus results →'),
+    ),
+    el('div', {className: 'ja-hl-split-grid'}, knownBox, novelBox),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 2. Locus Highlights Tab Controller
+// ---------------------------------------------------------------------------
+export function createLocusHighlightsPanel(container, {api, onInspectJunction, onOpenComparison}) {
+  let locus = null;
+  let kindMode = 'split'; // 'split' | 'known' | 'novel'
+  let badge = '';
+  let order = 'rank';
+  let limit = 100;
+  let filterText = '';
+  let showVolcano = true;
+  let lastData = null;
+  let dataQuery = null;
+  let lastKey = null;
+  let controller = null;
+  let tables = {known: {}, novel: {}};
+  const renderLocal = debounce(() => renderContent(true), 120);
+
+  function queryParams() {
+    if (!locus) return null;
+    return {
+      view: 'region',
+      chrom: locus.chrom,
+      lo: locus.lo,
+      hi: locus.hi,
+      strand: locus.strand === '+' || locus.strand === '-' ? locus.strand : '',
+      kind: kindMode === 'split' ? '' : kindMode,
+      badge,
+      order,
+      limit,
+    };
+  }
+
+  function renderContent(resultsOnly = false) {
+    if (!lastData) return;
+    if (!lastData.available) {
+      container.replaceChildren(
+        el('section', {className: 'ja-card-surface'},
+          el('div', {className: 'ja-empty-card'}, 'Precomputed human evidence release is not available for this catalog.')),
+      );
+      return;
+    }
+
+    const term = filterText.trim().toLowerCase();
+    const allRows = lastData.rows || [];
+    const filtered = term
+      ? allRows.filter(r =>
+          `${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.arm_a || ''} ${r.arm_b || ''} ${r.cid || ''} ${r.peak_label || ''} ${r.site_class || ''}`
+            .toLowerCase().includes(term))
+      : allRows;
+
+    const knownRows = filtered.filter(r => r.known);
+    const novelRows = filtered.filter(r => !r.known);
+    const countsMap = badgeCounts(allRows);
+    const params = queryParams();
+    const tsvHref = highlightsTsvUrl(api, params);
+    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${limit})`;
+    const splitText = `Split (${fmt(knownRows.length)} known · ${fmt(novelRows.length)} novel)`;
+
+    const kindSeg = el(
+      'div',
+      {className: 'ja-seg', role: 'group', 'aria-label': 'Junction annotation split'},
+      ...[
+        ['split', splitText],
+        ['known', 'Known only'],
+        ['novel', 'Novel only'],
+      ].map(([val, lbl]) =>
+        el('button', {
+          type: 'button',
+          className: 'ja-seg-btn',
+          dataset: val === 'split' ? {splitCount: '1'} : undefined,
+          'aria-pressed': String(kindMode === val),
+          onClick: () => {
+            if (kindMode === val) return;
+            kindMode = val;
+            load();
+          },
+        }, lbl),
+      ),
+    );
+
+    const controls = el(
+      'div',
+      {className: 'ja-hl-controls'},
+      kindSeg,
+      el('label', null, 'Order by', el('select', {
+        value: order,
+        onChange: e => { order = e.target.value; load(); },
+      }, ...Object.entries(ORDERS).map(([k, lbl]) => el('option', {value: k, selected: k === order}, lbl)))),
+      el('label', null, 'Max rows', el('select', {
+        value: String(limit),
+        onChange: e => { limit = Number(e.target.value); load(); },
+      }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === limit}, String(n))))),
+      el('label', {className: 'ja-hl-search-lbl'}, 'Filter loaded', el('input', {
+        type: 'search',
+        className: 'ja-inline-search',
+        dataset: {focusKey: 'locus-filter'},
+        value: filterText,
+        placeholder: 'Coordinates, badge, tissue, arm…',
+        onInput: e => {
+          filterText = e.target.value;
+          if (!e.isComposing) renderLocal();
+        },
+      })),
+      el('label', {className: 'ja-check ja-hl-check'},
+        el('input', {type: 'checkbox', checked: showVolcano, onChange: e => { showVolcano = e.target.checked; renderContent(true); }}),
+        'Volcano plot',
+      ),
+      el('a', {
+        className: 'ja-pill-link', href: tsvHref,
+        title: 'Includes every returned row before the local text filter',
+      }, 'Export returned rows TSV'),
+    );
+
+    const hasDiff = filtered.some(r => r.delta != null);
+    const volcanoBlock = showVolcano && hasDiff
+      ? volcanoPlot(filtered, {
+          title: 'Locus differential splicing volcano',
+          subtitle: `From up to ${fmt(limit)} ranked locus results · click a point to inspect evidence`,
+          onSelect: onInspectJunction,
+          selectedKey: lastKey,
+          filename: `junctionatlas-locus-volcano-${locus?.symbol || locus?.chrom || 'region'}.svg`,
+          height: 290,
+        })
+      : null;
+
+    const sections = [];
+    if (kindMode === 'split') {
+      sections.push(
+        el('div', {className: 'ja-hl-section'},
+          el('div', {className: 'ja-hl-section-head'},
+            el('h3', null, 'Known annotated junctions ', el('span', {className: 'ja-badge ja-badge-ref'}, fmt(knownRows.length))),
+            el('p', {className: 'ja-muted'}, 'Prioritized for differential splicing, splicing switches, tissue enrichment, and cross-study consistency.'),
+          ),
+          createSummaryTable({
+            rows: knownRows,
+            mode: 'known',
+            tableState: tables.known,
+            selectedKey: lastKey,
+            onInspectJunction,
+            onOpenComparison,
+          }),
+        ),
+        el('div', {className: 'ja-hl-section'},
+          el('div', {className: 'ja-hl-section-head'},
+            el('h3', null, 'Novel unannotated junctions ', el('span', {className: 'ja-badge ja-badge-novel'}, fmt(novelRows.length))),
+            el('p', {className: 'ja-muted'}, 'Prioritized for independent multi-study recurrence, splice-site plausibility, high local usage, and differential enrichment.'),
+          ),
+          createSummaryTable({
+            rows: novelRows,
+            mode: 'novel',
+            tableState: tables.novel,
+            selectedKey: lastKey,
+            onInspectJunction,
+            onOpenComparison,
+          }),
+        ),
+      );
+    } else {
+      const targetRows = kindMode === 'known' ? knownRows : novelRows;
+      sections.push(
+        el('div', {className: 'ja-hl-section'},
+          createSummaryTable({
+            rows: targetRows,
+            mode: kindMode,
+            tableState: tables[kindMode],
+            selectedKey: lastKey,
+            onInspectJunction,
+            onOpenComparison,
+          }),
+        ),
+      );
+    }
+
+    const results = el('div', {className: 'ja-hl-local-results'}, volcanoBlock, ...sections);
+    if (resultsOnly && updateLocalResults(container, results, countText, splitText)) return;
+    container.replaceChildren(
+      el('section', {className: 'ja-card-surface ja-hl-panel-card'},
+        el('div', {className: 'ja-bar'},
+          el('div', null,
+            el('h2', null, `Precomputed splicing highlights · ${locus?.symbol || `${locus?.chrom}:${fmt(locus?.lo)}–${fmt(locus?.hi)}`}`),
+            el('div', {className: 'ja-hl-meta-line'},
+              provenancePill(lastData, 'Independent from cohort filters'),
+              el('span', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
+            ),
+          ),
+        ),
+        controls,
+        renderBadgeFilterBar(badge, countsMap, next => { badge = next; load(); }),
+        results,
+      ),
+    );
+  }
+
+  async function load() {
+    const params = queryParams();
+    if (!params) return;
+    const key = JSON.stringify(params);
+    if (dataQuery === key && lastData) {
+      controller?.abort();
+      controller = null;
+      renderContent();
+      return;
+    }
+    if (controller?.key === key) return;
+    controller?.abort();
+    const request = new AbortController();
+    request.key = key;
+    controller = request;
+    container.replaceChildren(
+      el('section', {className: 'ja-card-surface'},
+        el('p', {className: 'ja-loading-inline'}, 'Loading precomputed global highlights for this locus…')),
+    );
+    try {
+      const data = await fetchHighlights(api, params, request.signal);
+      if (controller !== request || request.signal.aborted || JSON.stringify(queryParams()) !== key) return;
+      lastData = data;
+      dataQuery = key;
+      renderContent();
+    } catch (err) {
+      if (err.name === 'AbortError' || controller !== request) return;
+      renderFailure(container, err);
+    } finally {
+      if (controller === request) controller = null;
+    }
+  }
+
+  return {
+    open(nextLocus, preset = {}, initialData = null, selectedKey = null) {
+      const locusChanged = !locus || locus.chrom !== nextLocus?.chrom || locus.lo !== nextLocus?.lo || locus.hi !== nextLocus?.hi || locus.strand !== nextLocus?.strand;
+      locus = nextLocus;
+      lastKey = selectedKey;
+      if (locusChanged || preset.reset) {
+        kindMode = 'split';
+        badge = '';
+        order = 'rank';
+        limit = 100;
+        filterText = '';
+        tables = {known: {}, novel: {}};
+      }
+      if (preset.kind) kindMode = preset.kind;
+      if (preset.badge !== undefined) badge = preset.badge;
+      if (preset.order) order = preset.order;
+      if (initialData && kindMode === 'split' && !badge && order === 'rank' && limit <= LOCUS_PREVIEW_LIMIT) {
+        controller?.abort();
+        controller = null;
+        lastData = {...initialData, rows: (initialData.rows || []).slice(0, limit)};
+        dataQuery = JSON.stringify(queryParams());
+        renderContent();
+      } else {
+        load();
+      }
+    },
+    setSelected(key) {
+      lastKey = key;
+      container.querySelectorAll('[data-k]').forEach(row => row.classList.toggle('ja-active', row.dataset.k === key));
+    },
+    clear() {
+      controller?.abort();
+      controller = null;
+      locus = null;
+      lastData = null;
+      dataQuery = null;
+      container.replaceChildren();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Detailed Junction Evidence Global Profile (inside Evidence Tab)
+// ---------------------------------------------------------------------------
+function structuralEvidence(data, inspect) {
+  const context = data.context?.[0];
+  const repeated = data.replication || [];
+  if (!context && !repeated.length) return null;
+  const events = context?.events || [];
+  const descriptions = events.map(event => {
+    const type = event.event_type.replaceAll('_', ' ');
+    const signals = (event.coding_signals || []).map(x => x.replaceAll('_', ' ')).join(', ');
+    const junctions = event.junctions.map(edge => {
+      const row = {...edge, chrom: context.chrom, strand: context.strand};
+      const here = context.lo === edge.lo && context.hi === edge.hi;
+      return el('button', {
+        type: 'button', className: 'ja-btn-soft', disabled: here,
+        title: here ? 'Selected junction' : 'Inspect junction',
+        onClick: () => inspect?.(row),
+      }, (here ? 'Selected · ' : '') + edge.lo + '–' + edge.hi);
+    });
+    return el('details', {className: 'ja-hl-event'},
+      el('summary', null, [event.gene_name, type, event.role, event.path_count + ' paths'].join(' · ')),
+      el('p', null, event.member_transcript_count + ' reference transcripts contain this junction in this event. ' +
+        (event.cassette_psi_eligible ? 'Eligible for a three-junction cassette estimate. ' : '') +
+        (signals ? 'Coding comparison — ' + signals + '. ' : '') +
+        (event.openprot_orf_count ? event.openprot_orf_count + ' OpenProt ORF matches with MS evidence. Peptide placement across this splice is unverified.' : '')),
+      el('div', {className: 'ja-action-group'}, ...junctions),
+      el('small', null, 'Showing ' + junctions.length + ' of ' + event.event_junction_count + ' event junctions · ' + event.event_id));
+  });
+  return el('section', {className: 'ja-hl-context'},
+    ...(repeated.map(r => el('details', {className: 'ja-hl-event'},
+      el('summary', null, (r.scope === 'sra_cohorts' ? 'Repeated direction' : 'Across TCGA indications') +
+        ' · ' + r.contrast + ' · ' + fmtSiteShort(r.site) + ' · mean ' + fmtDelta(r.mean_delta)),
+      el('p', null, 'Equal-weight descriptive mean across available estimates. Small descriptive effects may be omitted.'),
+      ...r.effects.map(e => el('div', null, e.study + ' · ' + fmtDelta(e.delta) + ' · ' + e.unit +
+        ' counts ' + e.n_a + ' / ' + e.n_b))))),
+    context?.long_read_model_count ? el('p', null, el('strong', null, fmt(context.long_read_model_count) + ' GTEx FLAIR models'),
+      ' contain the exact stranded intron. Model counts do not establish independent donors.') : null,
+    events.length ? el('h4', null, 'Annotated event paths · showing ' + events.length + ' of ' + context.event_count) : null,
+    ...descriptions);
+}
+
+export function renderEvidenceHighlights(container, detailData, {api, key, onInspectJunction, onOpenComparison}) {
+  if (!container) return;
+  if (!detailData?.available) {
+    container.hidden = true;
+    container.replaceChildren();
+    return;
+  }
+
+  const summary = detailData.rows?.[0] || null;
+  const profiles = detailData.profiles || [];
+  const effects = detailData.effects || [];
+  const competitors = detailData.competitors || [];
+
+  if (!summary && !profiles.length && !effects.length && !competitors.length && !detailData.context?.length) {
+    container.hidden = false;
+    container.replaceChildren(
+      el('section', {className: 'ja-card-surface ja-hl-ev-empty'},
+        el('div', {className: 'ja-bar'},
+          el('h3', null, 'Precomputed global evidence'),
+          provenancePill(detailData),
+        ),
+        el('p', {className: 'ja-muted'}, 'This exact junction is not in the precomputed global highlight index. Live cohort and sample-level support is shown below.'),
+      ),
+    );
+    return;
+  }
+
+  const profilesTsv = highlightsTsvUrl(api, {view: 'profiles', key, limit: 250});
+  const effectsTsv = highlightsTsvUrl(api, {view: 'effects', key, limit: 250});
+
+  const vizTabs = [
+    {id: 'heatmap', label: 'Tissue & group heatmap', count: profiles.length},
+    {id: 'boxplot', label: 'Group quartiles', count: profiles.filter(p => p.median != null && p.covered > 0).length},
+    {id: 'forest', label: 'Comparison forest', count: effects.length},
+    {id: 'graph', label: 'Competing splice graph', count: competitors.length},
+  ];
+  const defaultTab = vizTabs.find(t => t.count > 0)?.id || 'heatmap';
+  let activeViz = defaultTab;
+
+  const vizStage = el('div', {className: 'ja-hl-viz-stage'});
+  const tabBtns = vizTabs.map(t =>
+    el('button', {
+      type: 'button',
+      className: 'ja-hl-subtab',
+      dataset: {viz: t.id},
+      'aria-pressed': String(t.id === activeViz),
+      onClick: () => {
+        activeViz = t.id;
+        for (const b of tabBtns) b.setAttribute('aria-pressed', String(b.dataset.viz === activeViz));
+        renderViz();
+      },
+    },
+    t.label,
+    el('span', {className: 'ja-tab-badge'}, fmt(t.count)),
+    ),
+  );
+
+  function renderEffectsTable() {
+    if (!effects.length) return null;
+    let sort = '-delta';
+    const box = el('div', {className: 'ja-hl-subtable'});
+    const getters = {
+      contrast: e => `${e.arm_a || ''} vs ${e.arm_b || ''}`.toLowerCase(),
+      study: e => (e.study || e.cid || '').toLowerCase(),
+      delta: e => (e.delta == null ? null : Math.abs(e.delta)),
+      adjusted: e => e.adjusted,
+      usage_a: e => e.usage_a,
+      usage_b: e => e.usage_b,
+    };
+    const cols = [
+      {label: 'Contrast', sort: 'contrast', first: 'asc', align: 'left'},
+      {label: 'Study / method', sort: 'study', first: 'asc', align: 'left'},
+      {label: 'Site', align: 'left'},
+      {label: 'Arm A', sort: 'usage_a'},
+      {label: 'Arm B', sort: 'usage_b'},
+      {label: 'Δ usage (CI)', sort: 'delta'},
+      {label: 'Adjusted P', sort: 'adjusted', first: 'asc'},
+    ];
+    function draw() {
+      const sorted = sortLocal(effects, sort, getters);
+      const tbody = el('tbody', null, ...sorted.slice(0, 50).map(e =>
+        el('tr', {
+          dataset: {k: e.cid || ''},
+          onClick: () => { if (e.cid && onOpenComparison) onOpenComparison(e.cid); },
+        },
+        el('td', {className: 'ja-left'},
+          e.cid && onOpenComparison
+            ? el('button', {type: 'button', className: 'ja-link'}, `${e.arm_a || 'A'} vs ${e.arm_b || 'B'}`)
+            : `${e.arm_a || 'A'} vs ${e.arm_b || 'B'}`,
+        ),
+        el('td', {className: 'ja-left'},
+          el('span', {className: 'ja-mono'}, e.study || e.cid || '—'),
+          e.method ? el('small', {className: 'ja-muted ja-hl-block-sub'}, e.method) : null,
+        ),
+        el('td', {className: 'ja-left'}, el('span', {className: 'ja-badge ja-badge-subtle'}, fmtSiteShort(e.site))),
+        el('td', null, el('strong', null, fmtUsage(e.usage_a)), el('small', {className: 'ja-muted ja-hl-block-sub'}, `n=${fmt(e.n_a)}`)),
+        el('td', null, el('strong', null, fmtUsage(e.usage_b)), el('small', {className: 'ja-muted ja-hl-block-sub'}, `n=${fmt(e.n_b)}`)),
+        el('td', null,
+          deltaBadge(e.delta),
+          e.ci_low != null && e.ci_high != null
+            ? el('small', {className: 'ja-muted ja-hl-block-sub ja-mono'}, `${fmtDeltaShort(e.ci_low)} to ${fmtDeltaShort(e.ci_high)}`)
+            : null,
+        ),
+        el('td', {className: 'ja-mono'}, fmtPval(e.adjusted)),
+        ),
+      ));
+      box.replaceChildren(
+        el('div', {className: 'ja-scroll'}, el('table', {className: 'ja-table ja-hl-table'}, sortableHead(cols, sort, next => { sort = next || '-delta'; draw(); }), tbody)),
+      );
+    }
+    draw();
+    return el('details', {className: 'ja-hl-details'},
+      el('summary', null, `Tabular comparison effects (${fmt(effects.length)} rows)`),
+      box,
+    );
+  }
+
+  function renderCompetitorsTable() {
+    if (!competitors.length) return null;
+    const focalLo = summary?.lo;
+    const focalStrand = summary?.strand;
+    const tbody = el('tbody', null, ...competitors.slice(0, 40).map(c => {
+      const shared = focalLo != null
+        ? (c.lo === focalLo
+          ? (focalStrand === '-' ? 'Shared acceptor' : 'Shared donor')
+          : (focalStrand === '-' ? 'Shared donor' : 'Shared acceptor'))
+        : 'Shared site';
+      return el('tr', {
+        dataset: {k: hlKey(c)},
+        onClick: () => onInspectJunction?.(c),
+      },
+      el('td', {className: 'ja-left'}, el('button', {type: 'button', className: 'ja-link ja-mono'}, pos(c))),
+      el('td', {className: 'ja-left'}, el('span', {className: `ja-badge ${c.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, c.known ? 'Known' : fmtSiteClass(c))),
+      el('td', {className: 'ja-left ja-muted'}, shared),
+      el('td', {className: 'ja-left'}, badgeList(c.badges, {max: 3, compact: true})),
+      el('td', null, el('strong', null, fmt(c.n4)), el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(c.studies)} studies`)),
+      el('td', null, deltaBadge(c.delta)),
+      el('td', {className: 'ja-left'}, c.peak_label ? `${fmtUsage(c.peak_usage)} · ${c.peak_label}` : '—'),
+      );
+    }));
+    return el('div', {className: 'ja-hl-comp-table'},
+      el('h4', null, `Competing junctions sharing a splice site (${fmt(competitors.length)})`),
+      el('div', {className: 'ja-scroll'},
+        el('table', {className: 'ja-table ja-hl-table'},
+          el('thead', null, el('tr', null,
+            el('th', {className: 'ja-left'}, 'Competitor intron'),
+            el('th', {className: 'ja-left'}, 'Class'),
+            el('th', {className: 'ja-left'}, 'Relationship'),
+            el('th', {className: 'ja-left'}, 'Badges'),
+            el('th', null, 'Records ≥4r'),
+            el('th', null, 'Top Δ usage'),
+            el('th', {className: 'ja-left'}, 'Peak context'),
+          )),
+          tbody,
+        ),
+      ),
+    );
+  }
+
+  function renderViz() {
+    if (activeViz === 'heatmap') {
+      vizStage.replaceChildren(usageHeatmap(profiles, {key, tsvUrl: profilesTsv}));
+    } else if (activeViz === 'boxplot') {
+      vizStage.replaceChildren(groupBoxPlot(profiles, {key}));
+    } else if (activeViz === 'forest') {
+      vizStage.replaceChildren(
+        comparisonForestPlot(effects, {key, onOpenComparison, tsvUrl: effectsTsv}),
+        renderEffectsTable(),
+      );
+    } else {
+      vizStage.replaceChildren(
+        competingSpliceGraph(summary, competitors, {onInspect: onInspectJunction}),
+        renderCompetitorsTable(),
+      );
+    }
+  }
+
+  const statTiles = summary
+    ? el('div', {className: 'ja-stats ja-hl-ev-stats'},
+        el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.n4)), el('span', null, 'Records ≥4 reads')),
+        el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.reads)), el('span', null, 'Global reads')),
+        el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.samples)), el('span', null, 'Distinct samples')),
+        el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.donors)), el('span', null, 'Donors')),
+        el('div', {className: 'ja-stat-tile'}, el('b', null, `${fmt(summary.replicated_studies)} / ${fmt(summary.studies)}`), el('span', null, 'Studies with ≥2 samples / all supporting studies')),
+        el('div', {className: 'ja-stat-tile'}, el('b', null, summary.peak_usage != null ? fmtUsage(summary.peak_usage) : '—'), el('span', {title: summary.peak_label || ''}, summary.peak_label ? `Peak · ${summary.peak_label}` : 'Peak context')),
+        el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.competitors ?? competitors.length)), el('span', null, 'Supported competitors')),
+      )
+    : null;
+
+  const topContrastBanner = summary && summary.delta != null && summary.arm_a && summary.arm_b
+    ? el('div', {className: 'ja-hl-callout'},
+        el('div', {className: 'ja-hl-callout-main'},
+          el('span', {className: 'ja-hl-callout-kicker'}, `Selected contrast · A minus B · ${fmtSiteShort(summary.site)}`),
+          el('strong', null, `${summary.arm_a} vs ${summary.arm_b}`),
+          deltaBadge(summary.delta),
+          summary.adjusted != null ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'}, `Adjusted P = ${fmtPval(summary.adjusted)}`) : null,
+        ),
+        summary.cid && onOpenComparison
+          ? el('button', {
+              type: 'button',
+              className: 'ja-btn-soft',
+              onClick: () => onOpenComparison(summary.cid),
+            }, 'Explore comparison →')
+          : null,
+      )
+    : null;
+
+  container.hidden = false;
+  container.replaceChildren(
+    el('section', {className: 'ja-card-surface ja-hl-ev-card'},
+      el('div', {className: 'ja-bar'},
+        el('div', null,
+          el('div', {className: 'ja-hl-ev-head-row'},
+            el('h3', null, 'Precomputed global evidence profile'),
+            provenancePill(detailData, 'Independent from cohort filters'),
+          ),
+          summary
+            ? el('div', {className: 'ja-hl-ev-meta'},
+                el('span', {className: `ja-badge ${summary.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, fmtSiteClass(summary)),
+                hlMotifBadge(summary.motif, summary.strand),
+                summary.rank_score != null ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'}, `Rank ${fmtScore(summary.rank_score)}`) : null,
+                badgeList(summary.badges, {max: 8}),
+              )
+            : null,
+        ),
+        el('div', {className: 'ja-action-group'},
+          profiles.length ? el('a', {className: 'ja-pill-link', href: profilesTsv}, 'Profiles TSV') : null,
+          effects.length ? el('a', {className: 'ja-pill-link', href: effectsTsv}, 'Effects TSV') : null,
+        ),
+      ),
+      topContrastBanner,
+      el('p', {className:'ja-muted'}, 'Support counts use ≥4 reads per record. Profiles pool records within each analysis unit. Effects show A minus B. Cassette values estimate inclusion from three junctions, anchored to the skipping intron. The plots and downloads show ranked subsets.'),
+      structuralEvidence(detailData, onInspectJunction),
+      summary
+        ? el('div', {className: 'ja-hl-ev-overview'}, statTiles, supportLadder(summary))
+        : null,
+      el('div', {className: 'ja-hl-subtabs', role: 'tablist', 'aria-label': 'Global evidence visualizations'}, ...tabBtns),
+      vizStage,
+    ),
+  );
+  renderViz();
+}
+
+// ---------------------------------------------------------------------------
+// 4. Global Atlas Hub (Genome-wide Discovery + Comparison Registry & Results)
+//    Available with OR without an initial locus loaded!
+// ---------------------------------------------------------------------------
+export function createGlobalExplorer(container, {api, onInspectJunction, onOpenGene, onClose, onStateChange}) {
+  let mode = 'discover'; // 'discover' | 'comparisons'
+  let meta = {available: false, analysis: null, reference: null};
+  let locusLabel = '';
+
+  // Discover state
+  let discKind = 'split';
+  let discBadge = '';
+  let discOrder = 'rank';
+  let discLimit = 100;
+  let discFilter = '';
+  let discVolcano = true;
+  let discData = null;
+  let discCtrl = null;
+  const discTables = {known: {}, novel: {}};
+  const renderDiscoverLocal = debounce(() => {
+    if (mode === 'discover') renderDiscover(true);
+  }, 120);
+
+  // Comparison registry + results state
+  let regQuery = '';
+  let regSource = 'all';
+  let regDesign = 'all';
+  let regSort = '-results';
+  let regData = null;
+  let regCtrl = null;
+  let regError = null;
+  let regComposing = false;
+
+  let activeCid = '';
+  let cmpKind = 'split';
+  let cmpBadge = '';
+  let cmpOrder = 'effect';
+  let cmpLimit = 100;
+  let cmpFilter = '';
+  let cmpGeneFilter = '';
+  let cmpVolcano = true;
+  let cmpData = null;
+  let cmpCtrl = null;
+  let cmpError = null;
+  let cmpTables = {known: {}, novel: {}};
+  const renderComparisonLocal = debounce(() => {
+    if (mode === 'comparisons' && cmpData?.definition) renderComparisonResultsCard(true);
+  }, 120);
+  let registryCollapsed = false;
+
+  const headerBar = el('div', {className: 'ja-hl-hub-head'});
+  const bodyEl = el('div', {className: 'ja-hl-hub-body'});
+  const registrySlot = el('div', {className: 'ja-hl-hub-slot'});
+  const comparisonSlot = el('div', {className: 'ja-hl-hub-slot'});
+
+  function renderHeader() {
+    headerBar.replaceChildren(
+      el('div', {className: 'ja-hl-hub-tabs', role: 'group', 'aria-label': 'Global precomputed evidence views'},
+        el('button', {
+          type: 'button',
+          className: 'ja-hl-hub-tab',
+          'aria-pressed': String(mode === 'discover'),
+          onClick: () => {
+            if (mode === 'discover') return;
+            mode = 'discover';
+            onStateChange?.({tab: 'discover'});
+            render();
+            if (!discData && !discCtrl) loadDiscover();
+          },
+        }, 'Genome-wide discovery'),
+        el('button', {
+          type: 'button',
+          className: 'ja-hl-hub-tab',
+          'aria-pressed': String(mode === 'comparisons'),
+          onClick: () => {
+            if (mode === 'comparisons') return;
+            mode = 'comparisons';
+            onStateChange?.({tab: 'comparisons', cid: activeCid || ''});
+            render();
+            if (!regData && !regCtrl) loadRegistry();
+            if (activeCid && !cmpData && !cmpCtrl) loadComparison(activeCid);
+          },
+        }, 'Comparison browser'),
+      ),
+      el('div', {className: 'ja-hl-hub-right'},
+        provenancePill(meta, 'Human GRCh38 · Independent of cohort filters'),
+        locusLabel && onClose
+          ? el('button', {type: 'button', className: 'ja-btn-soft', onClick: () => onClose()}, `← Return to ${locusLabel}`)
+          : null,
+      ),
+    );
+  }
+
+  // ---- Discover view ----
+  function renderDiscover(resultsOnly = false) {
+    if (!discData) {
+      bodyEl.replaceChildren(
+        el('section', {className: 'ja-card-surface'},
+          el('p', {className: 'ja-loading-inline'}, 'Loading genome-wide precomputed splicing highlights…')),
+      );
+      return;
+    }
+    if (!discData.available) {
+      bodyEl.replaceChildren(
+        el('section', {className: 'ja-card-surface'},
+          el('div', {className: 'ja-empty-card'}, 'No precomputed human evidence release is currently available.')),
+      );
+      return;
+    }
+
+    const term = discFilter.trim().toLowerCase();
+    const allRows = discData.rows || [];
+    const filtered = term
+      ? allRows.filter(r =>
+          `${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.arm_a || ''} ${r.arm_b || ''} ${r.peak_label || ''} ${r.cid || ''}`
+            .toLowerCase().includes(term))
+      : allRows;
+    const knownRows = filtered.filter(r => r.known);
+    const novelRows = filtered.filter(r => !r.known);
+    const splitText = `Split (${fmt(knownRows.length)} known · ${fmt(novelRows.length)} novel)`;
+    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${fmt(discLimit)})`;
+    const countsMap = badgeCounts(allRows);
+    const tsvHref = highlightsTsvUrl(api, {
+      view: 'discover',
+      kind: discKind === 'split' ? '' : discKind,
+      badge: discBadge,
+      order: discOrder,
+      limit: discLimit,
+    });
+
+    const kindSeg = el(
+      'div',
+      {className: 'ja-seg', role: 'group', 'aria-label': 'Known or novel discovery split'},
+      ...[
+        ['split', splitText],
+        ['known', 'Known only'],
+        ['novel', 'Novel only'],
+      ].map(([val, lbl]) =>
+        el('button', {
+          type: 'button',
+          className: 'ja-seg-btn',
+          dataset: val === 'split' ? {splitCount: '1'} : undefined,
+          'aria-pressed': String(discKind === val),
+          onClick: () => {
+            if (discKind === val) return;
+            discKind = val;
+            loadDiscover();
+          },
+        }, lbl),
+      ),
+    );
+
+    const controls = el(
+      'div',
+      {className: 'ja-hl-controls'},
+      kindSeg,
+      el('label', null, 'Order by', el('select', {
+        onChange: e => { discOrder = e.target.value; loadDiscover(); },
+      }, ...Object.entries(ORDERS).map(([k, lbl]) => el('option', {value: k, selected: k === discOrder}, lbl)))),
+      el('label', null, 'Limit', el('select', {
+        onChange: e => { discLimit = Number(e.target.value); loadDiscover(); },
+      }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === discLimit}, String(n))))),
+      el('label', {className: 'ja-hl-search-lbl'}, 'Filter results', el('input', {
+        type: 'search',
+        className: 'ja-inline-search',
+        dataset: {focusKey: 'discover-filter'},
+        value: discFilter,
+        placeholder: 'Gene, chromosome, tissue, badge…',
+        onInput: e => {
+          discFilter = e.target.value;
+          if (!e.isComposing) renderDiscoverLocal();
+        },
+      })),
+      el('label', {className: 'ja-check ja-hl-check'},
+        el('input', {type: 'checkbox', checked: discVolcano, onChange: e => { discVolcano = e.target.checked; renderDiscover(true); }}),
+        'Volcano plot',
+      ),
+      el('a', {
+        className: 'ja-pill-link', href: tsvHref,
+        title: 'Includes every returned row before the local text filter',
+      }, 'Export returned rows TSV'),
+    );
+
+    const hasDiff = filtered.some(r => r.delta != null);
+    const vPlot = discVolcano && hasDiff
+      ? volcanoPlot(filtered, {
+          title: 'Genome-wide differential splicing highlights',
+          subtitle: `From up to ${fmt(discLimit)} ranked genome-wide results · click a point to inspect evidence`,
+          onSelect: onInspectJunction,
+          filename: 'junctionatlas-discover-volcano.svg',
+          height: 300,
+        })
+      : null;
+
+    const sections = [];
+    if (discKind === 'split') {
+      sections.push(
+        el('div', {className: 'ja-hl-section'},
+          el('div', {className: 'ja-hl-section-head'},
+            el('h3', null, 'Top known splicing highlights ', el('span', {className: 'ja-badge ja-badge-ref'}, fmt(knownRows.length))),
+            el('p', {className: 'ja-muted'}, 'Differential splicing, isoform switches, and tissue-specific annotated junctions across human RNA-seq.'),
+          ),
+          createSummaryTable({
+            rows: knownRows,
+            mode: 'known',
+            tableState: discTables.known,
+            showSymbol: true,
+            onInspectJunction,
+            onOpenGene,
+            onOpenComparison: cid => openComparison(cid),
+          }),
+        ),
+        el('div', {className: 'ja-hl-section'},
+          el('div', {className: 'ja-hl-section-head'},
+            el('h3', null, 'Top novel junction candidates ', el('span', {className: 'ja-badge ja-badge-novel'}, fmt(novelRows.length))),
+            el('p', {className: 'ja-muted'}, 'Unannotated junctions supported across independent studies, high local usage, or differential contrasts.'),
+          ),
+          createSummaryTable({
+            rows: novelRows,
+            mode: 'novel',
+            tableState: discTables.novel,
+            showSymbol: true,
+            onInspectJunction,
+            onOpenGene,
+            onOpenComparison: cid => openComparison(cid),
+          }),
+        ),
+      );
+    } else {
+      sections.push(
+        el('div', {className: 'ja-hl-section'},
+          createSummaryTable({
+            rows: discKind === 'known' ? knownRows : novelRows,
+            mode: discKind,
+            tableState: discTables[discKind],
+            showSymbol: true,
+            onInspectJunction,
+            onOpenGene,
+            onOpenComparison: cid => openComparison(cid),
+          }),
+        ),
+      );
+    }
+
+    const results = el('div', {className: 'ja-hl-local-results'}, vPlot, ...sections);
+    if (resultsOnly && updateLocalResults(bodyEl, results, countText, splitText)) return;
+    bodyEl.replaceChildren(
+      el('section', {className: 'ja-card-surface'},
+        el('div', {className: 'ja-bar'},
+          el('div', null,
+            el('h2', null, 'Genome-wide splicing discovery'),
+            el('p', {className: 'ja-muted'}, 'Explore top-ranked known and novel splicing events across the human genome without needing a starting gene.'),
+          ),
+        ),
+        controls,
+        el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
+        renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; loadDiscover(); }),
+        results,
+      ),
+    );
+  }
+
+  async function loadDiscover() {
+    discCtrl?.abort();
+    const request = new AbortController();
+    discCtrl = request;
+    discData = null;
+    if (mode === 'discover') renderDiscover();
+    try {
+      const data = await fetchHighlights(api, {
+        view: 'discover',
+        kind: discKind === 'split' ? '' : discKind,
+        badge: discBadge,
+        order: discOrder,
+        limit: discLimit,
+      }, request.signal);
+      if (discCtrl !== request || request.signal.aborted) return;
+      meta = {available: data.available, analysis: data.analysis, reference: data.reference};
+      discData = data;
+      renderHeader();
+      if (mode === 'discover') renderDiscover();
+    } catch (err) {
+      if (err.name === 'AbortError' || discCtrl !== request) return;
+      if (mode === 'discover') renderFailure(bodyEl, err);
+    } finally {
+      if (discCtrl === request) discCtrl = null;
+    }
+  }
+
+  // ---- Comparisons view (Registry + Selected Comparison) ----
+  function renderRegistryCard() {
+    const allRows = regData?.rows || [];
+    const sources = [...new Set(allRows.map(r => r.source).filter(Boolean))].sort();
+    const designs = [...new Set(allRows.map(r => r.design).filter(Boolean))].sort();
+    if (!sources.includes(regSource)) regSource = 'all';
+    if (!designs.includes(regDesign)) regDesign = 'all';
+
+    let rows = allRows.filter(r => {
+      if (regSource !== 'all' && r.source !== regSource) return false;
+      if (regDesign !== 'all' && r.design !== regDesign) return false;
+      return true;
+    });
+    const getters = {
+      cid: r => (r.cid || '').toLowerCase(),
+      study: r => (r.study || '').toLowerCase(),
+      contrast: r => `${r.arm_a || ''} vs ${r.arm_b || ''}`.toLowerCase(),
+      method: r => (r.method || '').toLowerCase(),
+      design: r => (r.design || '').toLowerCase(),
+      source: r => (r.source || '').toLowerCase(),
+      results: r => r.results,
+    };
+    rows = sortLocal(rows, regSort, getters);
+
+    const searchRegistry = debounce(() => loadRegistry(), 220);
+    const searchInput = el('input', {
+      type: 'search',
+      className: 'ja-hl-reg-search',
+      dataset: {focusKey: 'registry-search'},
+      value: regQuery,
+      maxLength: 128,
+      placeholder: 'Search study, tissue, arm, method, design, or comparison ID…',
+      'aria-label': 'Search precomputed comparisons',
+      onCompositionStart: () => { regComposing = true; },
+      onCompositionEnd: e => {
+        regComposing = false;
+        regQuery = e.target.value;
+        searchRegistry();
+      },
+      onInput: e => {
+        regQuery = e.target.value;
+        if (!e.isComposing) searchRegistry();
+      },
+    });
+
+    const cols = [
+      {label: 'Contrast (Arm A vs Arm B)', sort: 'contrast', first: 'asc', align: 'left'},
+      {label: 'Study & field', sort: 'study', first: 'asc', align: 'left'},
+      {label: 'Method', sort: 'method', first: 'asc', align: 'left'},
+      {label: 'Unit / design', sort: 'design', first: 'asc', align: 'left'},
+      {label: 'Source', sort: 'source', first: 'asc', align: 'left'},
+      {label: 'Results', sort: 'results'},
+    ];
+
+    const tbody = el('tbody', null, ...rows.map(r =>
+      el('tr', {
+        className: r.cid === activeCid ? 'ja-active' : '',
+        dataset: {k: r.cid},
+        onClick: () => openComparison(r.cid),
+      },
+      el('td', {className: 'ja-left'},
+        el('button', {type: 'button', className: 'ja-link'}, `${r.arm_a || 'Arm A'} vs ${r.arm_b || 'Arm B'}`),
+        el('small', {className: 'ja-muted ja-mono ja-hl-block-sub'}, r.cid),
+      ),
+      el('td', {className: 'ja-left'},
+        el('strong', {className: 'ja-mono'}, r.study || '—'),
+        r.field ? el('small', {className: 'ja-muted ja-hl-block-sub'}, r.field) : null,
+      ),
+      el('td', {className: 'ja-left'}, r.method || '—'),
+      el('td', {className: 'ja-left'}, [r.unit, r.design].filter(Boolean).join(' · ') || '—'),
+      el('td', {className: 'ja-left'}, r.source ? el('span', {className: 'ja-badge ja-badge-subtle'}, r.source) : '—'),
+      el('td', null, el('strong', null, fmt(r.results))),
+      ),
+    ));
+
+    const registryError = regError ? el('div') : null;
+    if (registryError) renderFailure(registryError, regError);
+    const tableBody = registryError || (!regData
+      ? el('p', {className: 'ja-loading-inline'}, 'Searching comparison registry…')
+      : !rows.length
+        ? el('div', {className: 'ja-empty-card'}, 'No comparisons match your search.')
+        : el('div', {className: 'ja-scroll ja-hl-reg-scroll'},
+            el('table', {className: 'ja-table ja-hl-table'},
+              sortableHead(cols, regSort, next => { regSort = next || '-results'; renderComparisons({comparison: false}); }),
+              tbody,
+            ),
+          ));
+
+    return el('section', {className: 'ja-card-surface ja-hl-registry-card'},
+      el('div', {className: 'ja-bar'},
+        el('div', null,
+          el('h2', null, 'Comparison registry', regData ? el('span', {className: 'ja-badge ja-badge-subtle ja-hl-title-cnt'}, fmt(rows.length)) : null),
+          el('p', {className: 'ja-muted'}, 'Search precomputed tissue, cancer-type, treatment, and disease splicing contrasts. Select any comparison to inspect volcano plots and differential junctions.'),
+        ),
+        el('div', {className: 'ja-action-group'},
+          el('a', {
+            className: 'ja-pill-link',
+            href: highlightsTsvUrl(api, {view: 'registry', q: regQuery.trim(), limit: LOCUS_PREVIEW_LIMIT}),
+            title: 'Includes returned search matches before local source and design filters',
+          }, 'Export returned registry rows TSV'),
+          activeCid
+            ? el('button', {
+                type: 'button',
+                className: 'ja-btn-ghost ja-btn-xs',
+                onClick: () => { registryCollapsed = !registryCollapsed; renderComparisons({comparison: false}); },
+              }, registryCollapsed ? 'Show registry' : 'Hide registry')
+            : null,
+        ),
+      ),
+      registryCollapsed && activeCid
+        ? null
+        : [
+            el('div', {className: 'ja-hl-controls'},
+              el('label', {className: 'ja-grow'}, 'Search comparisons', searchInput),
+              sources.length > 1
+                ? el('label', null, 'Source', el('select', {
+                    onChange: e => { regSource = e.target.value; renderComparisons({comparison: false}); },
+                  }, el('option', {value: 'all'}, 'All sources'), ...sources.map(s => el('option', {value: s, selected: s === regSource}, s))))
+                : null,
+              designs.length > 1
+                ? el('label', null, 'Design', el('select', {
+                    onChange: e => { regDesign = e.target.value; renderComparisons({comparison: false}); },
+                  }, el('option', {value: 'all'}, 'All designs'), ...designs.map(d => el('option', {value: d, selected: d === regDesign}, d))))
+                : null,
+            ),
+            allRows.length === LOCUS_PREVIEW_LIMIT
+              ? el('p', {className: 'ja-muted'}, `Source and design filters apply to the first ${fmt(LOCUS_PREVIEW_LIMIT)} search matches. Refine the search to narrow the results.`)
+              : null,
+            tableBody,
+          ],
+    );
+  }
+
+  function renderComparisonResultsCard(resultsOnly = false) {
+    if (!activeCid) return null;
+    const closeButton = el('button', {
+      type: 'button',
+      className: 'ja-btn-ghost ja-btn-xs',
+      onClick: () => closeComparison(),
+    }, 'Close comparison');
+    if (cmpError) {
+      const failure = el('div');
+      renderFailure(failure, cmpError);
+      return el('section', {className: 'ja-card-surface ja-hl-cmp-card'}, failure, closeButton);
+    }
+    if (!cmpData) {
+      return el('section', {className: 'ja-card-surface'},
+        el('p', {className: 'ja-loading-inline'}, `Loading differential splicing results for ${activeCid}…`), closeButton);
+    }
+    const def = cmpData.definition;
+    if (!def) {
+      return el('section', {className: 'ja-card-surface ja-hl-cmp-card'},
+        el('div', {className: 'ja-empty-card'}, `Comparison ${activeCid} was not found.`), closeButton);
+    }
+    const allRows = cmpData.rows || [];
+    const term = cmpFilter.trim().toLowerCase();
+    const filtered = allRows.filter(r => {
+      if (cmpGeneFilter && (r.symbol || '') !== cmpGeneFilter) return false;
+      if (term && !`${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.site_class || ''}`.toLowerCase().includes(term)) return false;
+      return true;
+    });
+    const knownRows = filtered.filter(r => r.known);
+    const novelRows = filtered.filter(r => !r.known);
+    const splitText = `Split (${fmt(knownRows.length)} known · ${fmt(novelRows.length)} novel)`;
+    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${fmt(cmpLimit)})`;
+    const countsMap = badgeCounts(allRows);
+
+    // Top genes in this comparison
+    const geneCounts = new Map();
+    for (const r of allRows) {
+      if (!r.symbol) continue;
+      geneCounts.set(r.symbol, (geneCounts.get(r.symbol) || 0) + 1);
+    }
+    const topGenes = [...geneCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+
+    const tsvHref = highlightsTsvUrl(api, {
+      view: 'comparison',
+      cid: activeCid,
+      kind: cmpKind === 'split' ? '' : cmpKind,
+      badge: cmpBadge,
+      order: cmpOrder,
+      limit: cmpLimit,
+    });
+
+    const defHeader = el('div', {className: 'ja-hl-def-banner'},
+          el('div', {className: 'ja-hl-def-main'},
+            el('h2', null, `${def.arm_a || 'Arm A'} vs ${def.arm_b || 'Arm B'}`),
+            el('div', {className: 'ja-meta-row'},
+              el('code', {className: 'ja-meta-chip'}, def.cid),
+              def.study ? el('span', {className: 'ja-meta-chip'}, def.study) : null,
+              def.field ? el('span', {className: 'ja-meta-chip'}, `Field: ${def.field}`) : null,
+              def.method ? el('span', {className: 'ja-meta-chip'}, def.method) : null,
+              def.unit ? el('span', {className: 'ja-meta-chip'}, `Unit: ${def.unit}`) : null,
+              def.design ? el('span', {className: 'ja-meta-chip'}, def.design) : null,
+              def.source ? el('span', {className: 'ja-meta-chip'}, def.source) : null,
+              def.results != null ? el('span', {className: 'ja-meta-chip'}, `${fmt(def.results)} total results`) : null,
+            ),
+          ),
+          el('div', {className: 'ja-action-group'},
+            el('a', {
+              className: 'ja-pill-link', href: tsvHref,
+              title: 'Includes every returned row before the local gene and text filters',
+            }, 'Export returned comparison rows TSV'),
+            closeButton,
+          ),
+        );
+
+    const kindSeg = el(
+      'div',
+      {className: 'ja-seg', role: 'group', 'aria-label': 'Known or novel comparison split'},
+      ...[
+        ['split', splitText],
+        ['known', 'Known only'],
+        ['novel', 'Novel only'],
+      ].map(([val, lbl]) =>
+        el('button', {
+          type: 'button',
+          className: 'ja-seg-btn',
+          dataset: val === 'split' ? {splitCount: '1'} : undefined,
+          'aria-pressed': String(cmpKind === val),
+          onClick: () => {
+            if (cmpKind === val) return;
+            cmpKind = val;
+            if (val === 'known' && cmpBadge === 'Unannotated') cmpBadge = '';
+            loadComparison(activeCid);
+          },
+        }, lbl),
+      ),
+    );
+
+    const controls = el(
+      'div',
+      {className: 'ja-hl-controls'},
+      kindSeg,
+      el('label', null, 'Order by', el('select', {
+        onChange: e => { cmpOrder = e.target.value; loadComparison(activeCid); },
+      }, ...Object.entries(ORDERS).map(([k, lbl]) => el('option', {value: k, selected: k === cmpOrder}, lbl)))),
+      el('label', null, 'Limit', el('select', {
+        onChange: e => { cmpLimit = Number(e.target.value); loadComparison(activeCid); },
+      }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === cmpLimit}, String(n))))),
+      el('label', {className: 'ja-hl-search-lbl'}, 'Filter rows', el('input', {
+        type: 'search',
+        className: 'ja-inline-search',
+        dataset: {focusKey: 'cmp-filter'},
+        value: cmpFilter,
+        placeholder: 'Gene, coordinates, badge…',
+        onInput: e => {
+          cmpFilter = e.target.value;
+          if (!e.isComposing) renderComparisonLocal();
+        },
+      })),
+      el('label', {className: 'ja-check ja-hl-check'},
+        el('input', {type: 'checkbox', checked: cmpVolcano, onChange: e => {
+          cmpVolcano = e.target.checked;
+          renderComparisonResultsCard(true);
+        }}),
+        'Volcano plot',
+      ),
+    );
+
+    const geneBar = topGenes.length
+      ? el('div', {className: 'ja-hl-gene-strip'},
+          el('span', {className: 'ja-muted'}, 'Most frequent genes in returned rows'),
+          cmpGeneFilter
+            ? el('button', {
+                type: 'button',
+                className: 'ja-hl-filter-chip',
+            onClick: () => { cmpGeneFilter = ''; renderComparisons({registry: false}); },
+              }, 'All genes')
+            : null,
+          ...topGenes.map(([sym, cnt]) =>
+            el('button', {
+              type: 'button',
+              className: 'ja-hl-filter-chip',
+              'aria-pressed': String(cmpGeneFilter === sym),
+              onClick: () => {
+                cmpGeneFilter = cmpGeneFilter === sym ? '' : sym;
+                renderComparisons({registry: false});
+              },
+            }, sym, el('span', {className: 'ja-hl-chip-count'}, fmt(cnt))),
+          ),
+        )
+      : null;
+
+    const vPlot = cmpVolcano && filtered.some(r => r.delta != null)
+      ? volcanoPlot(filtered, {
+          title: `Volcano plot · ${def ? `${def.arm_a} vs ${def.arm_b}` : activeCid}`,
+          subtitle: `From up to ${fmt(cmpLimit)} returned rows · Δ is ${def.arm_a || 'Arm A'} minus ${def.arm_b || 'Arm B'}`,
+          onSelect: onInspectJunction,
+          filename: `junctionatlas-comparison-${activeCid.replace(/[^A-Za-z0-9_.-]+/g, '_')}.svg`,
+          height: 315,
+        })
+      : null;
+
+    const sections = [];
+    if (cmpKind === 'split') {
+      sections.push(
+        el('div', {className: 'ja-hl-section'},
+          el('div', {className: 'ja-hl-section-head'},
+            el('h3', null, 'Known differential junctions ', el('span', {className: 'ja-badge ja-badge-ref'}, fmt(knownRows.length))),
+          ),
+          createSummaryTable({rows: knownRows, mode: 'comparison', comparison: def, tableState: cmpTables.known, showSymbol: true, onInspectJunction, onOpenGene}),
+        ),
+        el('div', {className: 'ja-hl-section'},
+          el('div', {className: 'ja-hl-section-head'},
+            el('h3', null, 'Novel differential junctions ', el('span', {className: 'ja-badge ja-badge-novel'}, fmt(novelRows.length))),
+          ),
+          createSummaryTable({rows: novelRows, mode: 'comparison', comparison: def, tableState: cmpTables.novel, showSymbol: true, onInspectJunction, onOpenGene}),
+        ),
+      );
+    } else {
+      sections.push(
+        el('div', {className: 'ja-hl-section'},
+          createSummaryTable({
+            rows: cmpKind === 'known' ? knownRows : novelRows,
+            mode: 'comparison',
+            comparison: def,
+            tableState: cmpTables[cmpKind],
+            showSymbol: true,
+            onInspectJunction,
+            onOpenGene,
+          }),
+        ),
+      );
+    }
+
+    const results = el('div', {className: 'ja-hl-local-results'}, vPlot, ...sections);
+    if (resultsOnly && updateLocalResults(comparisonSlot, results, countText, splitText)) return;
+    return el('section', {className: 'ja-card-surface ja-hl-cmp-card'},
+      defHeader,
+      controls,
+      el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
+      renderBadgeFilterBar(cmpBadge, countsMap, next => { cmpBadge = next; loadComparison(activeCid); },
+        cmpKind === 'known' ? ['Differential', 'Switch'] : ['Differential', 'Switch', 'Unannotated']),
+      geneBar,
+      results,
+    );
+  }
+
+  function renderComparisons({registry = true, comparison = true} = {}) {
+    if (!bodyEl.contains(registrySlot)) bodyEl.replaceChildren(registrySlot, comparisonSlot);
+    withPreservedFocus(bodyEl, () => {
+      if (registry) {
+        const scroll = registrySlot.querySelector('.ja-hl-reg-scroll')?.scrollTop ?? 0;
+        registrySlot.replaceChildren(renderRegistryCard());
+        const scrollBox = registrySlot.querySelector('.ja-hl-reg-scroll');
+        if (scrollBox) scrollBox.scrollTop = scroll;
+      }
+      if (comparison) {
+        const card = renderComparisonResultsCard();
+        comparisonSlot.replaceChildren(...(card ? [card] : []));
+        comparisonSlot.hidden = !card;
+      }
+    });
+  }
+
+  async function loadRegistry() {
+    regCtrl?.abort();
+    const request = new AbortController();
+    regCtrl = request;
+    regError = null;
+    const query = regQuery.trim();
+    try {
+      const data = await fetchHighlights(api, {
+        view: 'registry',
+        q: query,
+        limit: LOCUS_PREVIEW_LIMIT,
+      }, request.signal);
+      if (regCtrl !== request || request.signal.aborted || query !== regQuery.trim()) return;
+      meta = {available: data.available, analysis: data.analysis, reference: data.reference};
+      regData = data;
+      renderHeader();
+      if (mode === 'comparisons' && !regComposing) renderComparisons({comparison: false});
+    } catch (err) {
+      if (err.name === 'AbortError' || regCtrl !== request || query !== regQuery.trim()) return;
+      regError = err;
+      if (mode === 'comparisons' && !regComposing) renderComparisons({comparison: false});
+    } finally {
+      if (regCtrl === request) regCtrl = null;
+    }
+  }
+
+  async function loadComparison(cid) {
+    if (!cid) return;
+    cmpCtrl?.abort();
+    const request = new AbortController();
+    cmpCtrl = request;
+    cmpData = null;
+    cmpError = null;
+    if (mode === 'comparisons') renderComparisons({registry: false});
+    try {
+      const data = await fetchHighlights(api, {
+        view: 'comparison',
+        cid,
+        kind: cmpKind === 'split' ? '' : cmpKind,
+        badge: cmpBadge,
+        order: cmpOrder,
+        limit: cmpLimit,
+      }, request.signal);
+      if (cmpCtrl !== request || request.signal.aborted || cid !== activeCid) return;
+      meta = {available: data.available, analysis: data.analysis, reference: data.reference};
+      cmpData = data;
+      renderHeader();
+      if (mode === 'comparisons') renderComparisons({registry: false});
+    } catch (err) {
+      if (err.name === 'AbortError' || cmpCtrl !== request || cid !== activeCid) return;
+      cmpError = err;
+      if (mode === 'comparisons') renderComparisons({registry: false});
+    } finally {
+      if (cmpCtrl === request) cmpCtrl = null;
+    }
+  }
+
+  function closeComparison(remember = true) {
+    cmpCtrl?.abort();
+    cmpCtrl = null;
+    activeCid = '';
+    cmpData = null;
+    cmpError = null;
+    registryCollapsed = false;
+    if (remember !== false) onStateChange?.({tab: 'comparisons', cid: ''});
+    renderComparisons();
+  }
+
+  function openComparison(cid, {remember = true, force = false} = {}) {
+    mode = 'comparisons';
+    const changed = activeCid !== cid;
+    if (changed) {
+      activeCid = cid;
+      cmpData = null;
+      cmpError = null;
+      cmpGeneFilter = '';
+      cmpFilter = '';
+      cmpBadge = '';
+      cmpTables = {known: {}, novel: {}};
+    }
+    registryCollapsed = true;
+    if (remember) onStateChange?.({tab: 'comparisons', cid});
+    render();
+    if ((!regData && !regCtrl) || force) loadRegistry();
+    if (changed || force || (!cmpData && !cmpCtrl)) loadComparison(cid);
+  }
+
+  function render() {
+    renderHeader();
+    if (mode === 'discover') renderDiscover();
+    else renderComparisons();
+    if (!container.contains(headerBar)) {
+      container.replaceChildren(headerBar, bodyEl);
+    }
+  }
+
+  return {
+    open(nextMode = 'discover', options = {}) {
+      if (options.meta) meta = options.meta;
+      if (options.locusLabel !== undefined) locusLabel = options.locusLabel;
+      mode = nextMode === 'comparisons' ? 'comparisons' : 'discover';
+      container.hidden = false;
+      if (mode === 'comparisons' && options.cid) {
+        openComparison(options.cid, {remember: false, force: options.force});
+        return;
+      }
+      if (mode === 'comparisons') closeComparison(false);
+      render();
+      if (mode === 'discover') {
+        if ((!discData && !discCtrl) || options.force) loadDiscover();
+      } else {
+        if ((!regData && !regCtrl) || options.force) loadRegistry();
+      }
+    },
+    openComparison(cid, options = {}) {
+      if (options.meta) meta = options.meta;
+      if (options.locusLabel !== undefined) locusLabel = options.locusLabel;
+      container.hidden = false;
+      openComparison(cid, options);
+    },
+    setLocusLabel(label) {
+      locusLabel = label || '';
+      if (!container.hidden) renderHeader();
+    },
+    close() {
+      container.hidden = true;
+      regComposing = false;
+    },
+    isOpen() {
+      return !container.hidden;
+    },
+  };
+}

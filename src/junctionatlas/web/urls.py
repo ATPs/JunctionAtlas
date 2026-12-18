@@ -23,6 +23,7 @@ urlpatterns = [
     path("api/v1/options/", views.options, name="options"),
     path("api/v1/search/", views.search, name="search"),
     path("api/v1/detail/", views.detail, name="detail"),
+    path("api/v1/highlights/", views.highlights, name="highlights"),
     path("api/v1/runs/", views.runs, name="runs"),
     path("api/v1/export/", views.export, name="export"),
 ]

@@ -4,6 +4,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}?v={{ asset_v }}">
 <link rel="stylesheet" href="{% static 'junctionatlas/compare.css' %}?v={{ asset_v }}">
+<link rel="stylesheet" href="{% static 'junctionatlas/highlights.css' %}?v={{ asset_v }}">
 {% include "junctionatlas/importmap.html" %}
 <script type="module" src="{% static 'junctionatlas/atlas.js' %}?v={{ asset_v }}"></script>
 {% endblock %}
@@ -59,7 +60,20 @@
       </div>
     </form>
 
+    <div id="ja-atlas-nav" class="ja-atlas-nav" hidden>
+      <div class="ja-atlas-nav-left">
+        <span class="ja-atlas-nav-label">Global splicing atlas</span>
+        <span id="ja-atlas-scope" class="ja-hl-scope-pill"></span>
+      </div>
+      <div class="ja-atlas-nav-actions">
+        <button type="button" id="ja-open-discover" class="ja-atlas-nav-btn" aria-pressed="false">Genome-wide discovery</button>
+        <button type="button" id="ja-open-comparisons" class="ja-atlas-nav-btn" aria-pressed="false">Comparison browser</button>
+      </div>
+    </div>
+
     <div id="ja-message" role="status" aria-live="polite"></div>
+
+    <div id="ja-atlas-hub" class="ja-atlas-hub" hidden></div>
 
     <div id="ja-results" hidden>
       <div class="ja-locus-banner">
@@ -77,6 +91,7 @@
 
       <nav class="ja-tabs" aria-label="Results">
         <button type="button" data-tab="overview">Overview</button>
+        <button type="button" data-tab="highlights" hidden>Highlights <span class="ja-tab-badge ja-tab-badge-hl" hidden></span></button>
         <button type="button" data-tab="compare">Compare</button>
         <button type="button" data-tab="transcripts">Transcripts <span class="ja-tab-badge" hidden></span></button>
         <button type="button" data-tab="junctions">Junction list <span class="ja-tab-badge" hidden></span></button>
@@ -114,18 +129,22 @@
       </div>
 
       <div data-panel="overview">
+        <section id="ja-locus-highlights" class="ja-card-surface ja-hl-strip" hidden></section>
+
         <section class="ja-card-surface ja-landscape">
           <div class="ja-bar">
             <h2>Splicing landscape</h2>
             <div class="ja-legend" id="ja-overview-legend">
               <span>Reference pair</span>
               <span>Outside reference</span>
-              <span>Unknown strand</span>
+              <span class="ja-lg-unknown">Unknown strand</span>
+              <span id="ja-lg-hl" class="ja-lg-hl" hidden>Precomputed highlight</span>
             </div>
           </div>
           <div class="ja-toolbar">
             <label class="ja-tx-label">Reference transcript<select id="ja-tx"></select></label>
             <label class="ja-check ja-toolbar-check"><input id="ja-show-cds" type="checkbox" checked>Thick CDS</label>
+            <label class="ja-check ja-toolbar-check" id="ja-hl-toggle-wrap" hidden><input id="ja-show-hl" type="checkbox" checked>Highlight markers</label>
             <label class="ja-slider-label">
               <span>Line weight <strong id="ja-weight-val" class="ja-mono">1.0×</strong></span>
               <input id="ja-weight" type="range" min="0.25" max="2.5" step="0.25" value="1">
@@ -145,6 +164,8 @@
         <div id="ja-brief" class="ja-brief-card"></div>
         <section id="ja-recs" class="ja-card-surface" hidden></section>
       </div>
+
+      <div data-panel="highlights" id="ja-highlights-panel" hidden></div>
 
       <div data-panel="compare" id="ja-compare-panel" hidden></div>
 

@@ -31,6 +31,23 @@ import {junctionFigure, junctionBounds, EVIDENCE_COLORS, runsTable, tissueTable,
 import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, regionSelection, viewportControls} from './zoom.js';
 import {transcriptStudio} from './transcripts.js';
+import {
+  MAX_HIGHLIGHT_SPAN,
+  badgeList,
+  fetchHighlights,
+  fmtDelta,
+  fmtPval,
+  hlKey,
+  isHighlighted,
+  parseBadges,
+  probeHighlights,
+} from './highlights-api.js';
+import {
+  createGlobalExplorer,
+  createLocusHighlightsPanel,
+  renderEvidenceHighlights,
+  renderLocusHighlightsStrip,
+} from './highlights.js';
 
 const $ = id => document.getElementById('ja-' + id);
 const form = $('form');
@@ -371,6 +388,320 @@ const novel = novelBrowser({
   },
 });
 
+let atlasMeta = {available: false, analysis: null, reference: null};
+let locusHighlights = null;
+let highlightMap = new Map();
+let pendingHlPreset = {};
+let pendingAutoHlTab = false;
+let navigationId = 0;
+let highlightsProbe;
+const detailHlCache = new Map();
+
+function isHumanAssembly() {
+  return field('assembly')?.value === 'GRCh38';
+}
+
+function currentLocusLabel() {
+  const l = state?.location;
+  if (!l) return '';
+  return l.symbol || `${l.chrom}:${fmt(l.lo)}–${fmt(l.hi)}`;
+}
+
+function syncAtlasUi() {
+  const activeHuman = isHumanAssembly() && atlasMeta.available;
+  const nav = $('atlas-nav');
+  const scopePill = $('atlas-scope');
+  const hlTab = document.querySelector('#ja [data-tab="highlights"]');
+  const hlToggle = $('hl-toggle-wrap');
+  const hlLegend = $('lg-hl');
+  if (nav) nav.hidden = !activeHuman;
+  if (scopePill && activeHuman) {
+    scopePill.textContent = [atlasMeta.analysis || 'Precomputed', atlasMeta.reference || 'GRCh38', 'Global']
+      .filter(Boolean).join(' · ');
+  }
+  if (hlTab) hlTab.hidden = !activeHuman;
+  if (hlToggle) hlToggle.hidden = !activeHuman || !highlightMap.size;
+  if (hlLegend) hlLegend.hidden = !activeHuman || !highlightMap.size || $('show-hl')?.checked === false;
+  if (!activeHuman) {
+    globalHub.close();
+    if ($('locus-highlights')) {
+      $('locus-highlights').hidden = true;
+      $('locus-highlights').replaceChildren();
+    }
+    setTabBadge('highlights', 0);
+  }
+  syncHubButtons();
+}
+
+function syncHubButtons(activeHubMode = null) {
+  const open = globalHub.isOpen();
+  const discBtn = $('open-discover');
+  const cmpBtn = $('open-comparisons');
+  if (discBtn) discBtn.setAttribute('aria-pressed', String(open && activeHubMode === 'discover'));
+  if (cmpBtn) cmpBtn.setAttribute('aria-pressed', String(open && activeHubMode === 'comparisons'));
+}
+
+async function ensureHighlightsProbe(id = navigationId) {
+  if (!isHumanAssembly()) {
+    syncAtlasUi();
+    return {available: false};
+  }
+  highlightsProbe ||= probeHighlights(api).finally(() => { highlightsProbe = null; });
+  const info = await highlightsProbe;
+  if (id !== navigationId || !isHumanAssembly()) return info;
+  atlasMeta = info;
+  syncAtlasUi();
+  return info;
+}
+
+function openGlobalMode(targetMode, options = {}) {
+  if (!isHumanAssembly() || !atlasMeta.available) return;
+  $('message').replaceChildren();
+  $('results').hidden = true;
+  globalHub.open(targetMode, {
+    meta: atlasMeta,
+    locusLabel: currentLocusLabel(),
+    cid: options.cid || '',
+    force: options.force,
+  });
+  syncHubButtons(targetMode);
+  if (options.remember !== false) {
+    const base = state?.query ? {...state.query} : {assembly: 'GRCh38'};
+    delete base.cid;
+    const next = {...base, tab: targetMode};
+    if (targetMode === 'comparisons' && options.cid) next.cid = options.cid;
+    url(next, Boolean(options.replace));
+  }
+}
+
+function closeGlobalHub(remember = true) {
+  if (!globalHub.isOpen()) return;
+  globalHub.close();
+  syncHubButtons(null);
+  if (state) {
+    $('results').hidden = false;
+    if (remember) url({...state.query, tab: currentTab, pin: active?.key || ''});
+    if (currentTab === 'overview') draw();
+  }
+}
+
+function inspectHighlightJunction(row) {
+  if (!row) return;
+  const key = hlKey(row);
+  globalHub.close();
+  syncHubButtons(null);
+  const existing = state && [...(state.rows || []), ...(state.shown || [])].find(d => d.key === key);
+  if (existing) {
+    $('results').hidden = false;
+    select(existing, false);
+    showTab('evidence');
+    document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
+    return;
+  }
+  const base = state?.query ? {...state.query} : {assembly: 'GRCh38', cohort: field('cohort').value || 'bulk', min_reads: field('min_reads').value || '4'};
+  delete base.cid;
+  const next = {
+    ...base,
+    assembly: 'GRCh38',
+    q: key,
+    mode: 'exact',
+    strand: '',
+    page: 1,
+    sort: '',
+    pin: '',
+    transcript: '',
+    tab: 'evidence',
+  };
+  url(next);
+  restore();
+}
+
+function openGeneFromHighlight(symbol, pinKey = '') {
+  if (!symbol) return;
+  globalHub.close();
+  syncHubButtons(null);
+  const base = state?.query ? {...state.query} : {assembly: 'GRCh38', cohort: field('cohort').value || 'bulk', min_reads: field('min_reads').value || '4'};
+  delete base.cid;
+  const next = {
+    ...base,
+    assembly: 'GRCh38',
+    q: symbol,
+    mode: 'auto',
+    strand: '',
+    page: 1,
+    sort: '',
+    pin: pinKey || '',
+    transcript: '',
+    tab: 'overview',
+  };
+  url(next);
+  restore();
+}
+
+const locusHlPanel = createLocusHighlightsPanel($('highlights-panel'), {
+  api,
+  onInspectJunction: inspectHighlightJunction,
+  onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
+});
+
+const globalHub = createGlobalExplorer($('atlas-hub'), {
+  api,
+  onInspectJunction: inspectHighlightJunction,
+  onOpenGene: openGeneFromHighlight,
+  onClose: () => closeGlobalHub(true),
+  onStateChange: ({tab: hubTab, cid}) => {
+    syncHubButtons(hubTab);
+    const base = state?.query ? {...state.query} : {assembly: 'GRCh38'};
+    delete base.cid;
+    const next = {...base, tab: hubTab};
+    if (hubTab === 'comparisons' && cid) next.cid = cid;
+    url(next);
+  },
+});
+
+if ($('open-discover')) {
+  $('open-discover').onclick = () => {
+    if (globalHub.isOpen() && $('open-discover').getAttribute('aria-pressed') === 'true' && state) {
+      closeGlobalHub(true);
+    } else {
+      openGlobalMode('discover');
+    }
+  };
+}
+if ($('open-comparisons')) {
+  $('open-comparisons').onclick = () => {
+    if (globalHub.isOpen() && $('open-comparisons').getAttribute('aria-pressed') === 'true' && state) {
+      closeGlobalHub(true);
+    } else {
+      openGlobalMode('comparisons');
+    }
+  };
+}
+
+function renderBriefHighlights(row) {
+  const slot = $('brief-hl');
+  if (!slot) return;
+  const hl = row ? highlightMap.get(row.key) : null;
+  if (!hl) {
+    slot.replaceChildren();
+    slot.hidden = true;
+    return;
+  }
+  const badges = parseBadges(hl.badges);
+  slot.hidden = false;
+  slot.replaceChildren(
+    el('span', {className: 'ja-hl-scope-pill'}, 'Global highlight'),
+    badges.length ? badgeList(badges, {max: 4, compact: true}) : null,
+    hl.delta != null
+      ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'},
+          `Top Δ ${fmtDelta(hl.delta)}${hl.adjusted != null ? ` (adj. P ${fmtPval(hl.adjusted)})` : ''}`)
+      : null,
+  );
+}
+
+async function loadLocusHighlights(targetState) {
+  queries.get('hl-region')?.abort();
+  if (!targetState || targetState.version?.assembly !== 'GRCh38') return;
+  const loc = targetState.location;
+  if (!loc || loc.hi - loc.lo + 1 > MAX_HIGHLIGHT_SPAN) return;
+  const ctrl = new AbortController();
+  queries.set('hl-region', ctrl);
+  try {
+    const data = await fetchHighlights(api, {
+      view: 'region',
+      chrom: loc.chrom,
+      lo: loc.lo,
+      hi: loc.hi,
+      strand: loc.strand === '+' || loc.strand === '-' ? loc.strand : '',
+      order: 'rank',
+      limit: 250,
+    }, ctrl.signal);
+    if (state !== targetState || ctrl.signal.aborted) return;
+    atlasMeta = {available: Boolean(data.available), analysis: data.analysis, reference: data.reference};
+    locusHighlights = data.available ? data : null;
+    highlightMap = new Map();
+    if (data.available) {
+      for (const row of data.rows || []) {
+        if (isHighlighted(row)) highlightMap.set(hlKey(row), row);
+      }
+    }
+    syncAtlasUi();
+    if (!data.available) return;
+    setTabBadge('highlights', highlightMap.size);
+    renderLocusHighlightsStrip($('locus-highlights'), data, {
+      onInspectJunction: inspectHighlightJunction,
+      onOpenHighlightsTab: preset => {
+        pendingHlPreset = preset || {};
+        showTab('highlights');
+        document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
+      },
+      onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
+    });
+    if (active) renderBriefHighlights(active);
+    if (queries.get('hl-region') === ctrl) queries.delete('hl-region');
+    if (pendingAutoHlTab && !globalHub.isOpen()) {
+      pendingAutoHlTab = false;
+      showTab('highlights', false);
+      return;
+    }
+    if (currentTab === 'overview' && !globalHub.isOpen()) draw();
+    if (currentTab === 'highlights' && !globalHub.isOpen()) {
+      locusHlPanel.open(loc, pendingHlPreset, data, active?.key);
+      pendingHlPreset = {};
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    if (queries.get('hl-region') === ctrl) queries.delete('hl-region');
+    if (state === targetState && currentTab === 'highlights' && !globalHub.isOpen()) {
+      showTab('highlights', false);
+    }
+  } finally {
+    if (queries.get('hl-region') === ctrl) queries.delete('hl-region');
+  }
+}
+
+async function loadEvidenceHighlights(slot, row) {
+  queries.get('hl-detail')?.abort();
+  if (!slot || !row || state?.version?.assembly !== 'GRCh38') return;
+  if (row.strand !== '+' && row.strand !== '-') return;
+  const key = row.key;
+  if (detailHlCache.has(key)) {
+    const cached = detailHlCache.get(key);
+    if (slot.isConnected) {
+      renderEvidenceHighlights(slot, cached, {
+        api,
+        key,
+        onInspectJunction: inspectHighlightJunction,
+        onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
+      });
+    }
+    return;
+  }
+  const ctrl = new AbortController();
+  queries.set('hl-detail', ctrl);
+  try {
+    const data = await fetchHighlights(api, {view: 'detail', key, limit: 250}, ctrl.signal);
+    if (!slot.isConnected) return;
+    if (data.available) {
+      atlasMeta = {available: true, analysis: data.analysis, reference: data.reference};
+      syncAtlasUi();
+      if (detailHlCache.size >= 30) {
+        const oldest = detailHlCache.keys().next().value;
+        detailHlCache.delete(oldest);
+      }
+      detailHlCache.set(key, data);
+    }
+    renderEvidenceHighlights(slot, data, {
+      api,
+      key,
+      onInspectJunction: inspectHighlightJunction,
+      onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
+    });
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+  }
+}
+
 const tabs = document.querySelectorAll('#ja [data-tab]');
 
 function url(values, replace = false) {
@@ -383,7 +714,13 @@ function url(values, replace = false) {
 }
 
 function showTab(tab, remember = true, lookup = null) {
-  if (![...tabs].some(b => b.dataset.tab === tab && !b.disabled)) tab = 'overview';
+  if (remember) pendingAutoHlTab = false;
+  if (globalHub.isOpen()) {
+    globalHub.close();
+    syncHubButtons(null);
+    if (state) $('results').hidden = false;
+  }
+  if (![...tabs].some(b => b.dataset.tab === tab && !b.disabled && !b.hidden)) tab = 'overview';
   queries.get('comparison-usage')?.abort();
   if (tab === 'compare' && remember && (!state.profiles || (active && !state.shown.some(row => row.key === active.key)))) {
     navigate({tab, pin: active?.key || ''});
@@ -398,7 +735,7 @@ function showTab(tab, remember = true, lookup = null) {
   document.querySelectorAll('#ja [data-panel]').forEach(panel => {
     panel.hidden = panel.dataset.panel !== tab;
   });
-  $('observation-controls').hidden = tab === 'transcripts';
+  $('observation-controls').hidden = tab === 'transcripts' || tab === 'highlights';
   field('compare').closest('label').hidden = !field('compare').value && tab !== 'studies';
   $('source-label').textContent = field('compare').value || tab === 'studies' ? 'Group A source' : 'Collection';
   for (const key of ['min_runs', 'rank', 'min_reads']) {
@@ -411,6 +748,17 @@ function showTab(tab, remember = true, lookup = null) {
   if (tab === 'transcripts') studio(state, active);
   if (tab === 'studies') finder.start(lookup);
   if (tab === 'overview') draw();
+  if (tab === 'highlights' && state?.location) {
+    if (queries.has('hl-region')) {
+      if (!$('highlights-panel').childElementCount) {
+        $('highlights-panel').append(el('section', {className: 'ja-card-surface'},
+          el('p', {className: 'ja-loading-inline'}, 'Loading precomputed locus results…')));
+      }
+    } else {
+      locusHlPanel.open(state.location, pendingHlPreset, locusHighlights, active?.key);
+      pendingHlPreset = {};
+    }
+  }
   if (tab === 'compare') comparisonView($('compare-panel'), state, active, {
     browseUrl,
     choose: row => select(row, true, false),
@@ -505,6 +853,7 @@ function submit(keep = false, tab = currentTab) {
     if (state.query.size) p.size = state.query.size;
   }
   if (p.q.includes(':') && p.mode === 'auto') {
+    ++navigationId;
     promptCoordinateMode(p.q);
     return;
   }
@@ -565,7 +914,9 @@ rootEl.addEventListener('click', e => {
 });
 
 function restore() {
-  const rawParams = new URLSearchParams(location.search);
+  const id = ++navigationId;
+  const restoredSearch = location.search;
+  const rawParams = new URLSearchParams(restoredSearch);
   const p = Object.fromEntries(rawParams);
   form.reset();
   try {
@@ -596,11 +947,45 @@ function restore() {
   }
   syncRankOptions();
   finder.restore(p);
+  const wantsHub = p.tab === 'discover' || p.tab === 'comparisons' || Boolean(p.cid);
+  if (p.assembly === 'GRCh38') {
+    ensureHighlightsProbe(id).then(info => {
+      if (id !== navigationId || restoredSearch !== location.search || !isHumanAssembly()) return;
+      if (wantsHub && !p.q) {
+        if (info.available) {
+          openGlobalMode(p.tab === 'comparisons' || p.cid ? 'comparisons' : 'discover', {
+            cid: p.cid || '',
+            remember: false,
+          });
+        } else {
+          globalHub.close();
+          syncHubButtons(null);
+          $('results').hidden = true;
+          $('message').replaceChildren(
+            el('div', {className: 'ja-alert ja-alert-info'},
+              'Precomputed human splicing highlights are not published for this catalog. Search a gene, transcript or region above to explore observed junctions.'),
+          );
+        }
+      } else if (wantsHub && p.q && info.available) {
+        openGlobalMode(p.tab === 'comparisons' || p.cid ? 'comparisons' : 'discover', {
+          cid: p.cid || '',
+          remember: false,
+        });
+      }
+    });
+  } else {
+    syncAtlasUi();
+  }
+  if (wantsHub && !p.q && p.assembly === 'GRCh38') {
+    for (const ctrl of queries.values()) ctrl.abort();
+    $('results').hidden = true;
+    return;
+  }
   if (!p.q) {
     p.q = field('q').value = builds[p.assembly].gene;
     if (p.assembly === 'GRCh38') p.pin = 'chr8:79613938-79615701:+';
   }
-  load(p);
+  load(p, id);
 }
 
 window.addEventListener('popstate', restore);
@@ -764,8 +1149,24 @@ function geneStudies(data) {
   );
 }
 
-async function load(p) {
+async function load(p, id = ++navigationId) {
   for (const ctrl of queries.values()) ctrl.abort();
+  queries.delete('hl-region');
+  const keepHub = (p.tab === 'discover' || p.tab === 'comparisons' || Boolean(p.cid)) && p.assembly === 'GRCh38';
+  if (!keepHub && globalHub.isOpen()) {
+    globalHub.close();
+    syncHubButtons(null);
+  }
+  locusHighlights = null;
+  highlightMap = new Map();
+  pendingHlPreset = {};
+  pendingAutoHlTab = false;
+  locusHlPanel.clear();
+  if ($('locus-highlights')) {
+    $('locus-highlights').hidden = true;
+    $('locus-highlights').replaceChildren();
+  }
+  setTabBadge('highlights', 0);
   const hasVisibleResults = !$('results').hidden;
   if (hasVisibleResults) {
     $('results').dataset.loading = 'true';
@@ -779,12 +1180,14 @@ async function load(p) {
     if (p.tab === 'compare') params.profile ||= 'auto';
     else delete params.profile;
     const result = await request('search', params);
+    if (id !== navigationId) return;
     if (p.profile) result.query.profile = p.profile;
     state = result;
     view = null;
     $('message').replaceChildren();
-    $('results').hidden = false;
+    if (!keepHub) $('results').hidden = false;
     delete $('results').dataset.loading;
+    globalHub.setLocusLabel(currentLocusLabel());
 
     const q = state.query;
     const m = state.models;
@@ -825,8 +1228,16 @@ async function load(p) {
     renderPager($('pages'), state.total, q.page, q.size, page => navigate({page, pin: ''}));
     const pinned = state.shown.find(d => d.key === q.pin) || state.rows.find(d => d.key === q.pin);
     select(pinned || (p.tab === 'compare' && state.shown[0]) || state.rows[0] || state.shown[0], false);
-    showTab(p.tab || (q.mode === 'exact' ? 'evidence' : 'overview'), false);
+    const initialTab = keepHub ? 'overview' : (p.tab || (q.mode === 'exact' ? 'evidence' : 'overview'));
+    pendingAutoHlTab = !keepHub && initialTab === 'highlights' && state.version.assembly === 'GRCh38' && !atlasMeta.available;
+    if (state.version.assembly === 'GRCh38') {
+      loadLocusHighlights(state);
+    } else {
+      syncAtlasUi();
+    }
+    if (!keepHub) showTab(initialTab, false);
   } catch (e) {
+    if (id !== navigationId) return;
     delete $('results').dataset.loading;
     if (e.name === 'AbortError') return;
     $('results').hidden = true;
@@ -834,6 +1245,7 @@ async function load(p) {
     if (p.q && !p.q.includes(':') && e.code === 'region_too_large') {
       try {
         const gene = await request('transcripts', {q: p.q});
+        if (id !== navigationId) return;
         state = {query: p, models: {genes: [gene], transcripts: []}, location: gene};
         active = null;
         for (const tab of tabs) tab.disabled = tab.dataset.tab !== 'transcripts';
@@ -847,7 +1259,7 @@ async function load(p) {
         $('results').hidden = false;
         showTab('transcripts', false);
       } catch (error) {
-        if (error.name !== 'AbortError') renderFailure($('message'), error);
+        if (id === navigationId && error.name !== 'AbortError') renderFailure($('message'), error);
       }
     }
   }
@@ -968,10 +1380,14 @@ function draw() {
     const chooseArc = row => select(row, true, false);
     const legend = $('overview-legend');
     for (const name of ['pair', 'outside', 'unknown']) legend.style.setProperty('--ja-' + name, overviewColors[name]);
+    const showHl = $('show-hl')?.checked !== false;
+    if ($('lg-hl')) $('lg-hl').hidden = !atlasMeta.available || !highlightMap.size || !showHl;
     view = drawTracks(browser, state, active, view, chooseArc, $('caption'), {
       palette: overviewColors,
       showCDS: $('show-cds').checked,
       weight: Number($('weight').value),
+      highlights: highlightMap,
+      showHighlights: showHl,
       onZoom: moveOverview,
       onInspect: row => {
         select(row, false);
@@ -999,6 +1415,7 @@ $('weight').oninput = () => {
 };
 updateWeightReadout();
 $('show-cds').onchange = draw;
+if ($('show-hl')) $('show-hl').onchange = draw;
 $('zoom').append(viewportControls(browser, () => view, moveOverview, () => state?.cohorts && trackBounds(state.location)));
 $('overview-colors').append(plotPalette(overviewColors, {
   exon: 'Exons', cds: 'CDS', pair: 'Reference arcs', outside: 'Outside reference arcs', unknown: 'Unknown strand',
@@ -1015,9 +1432,12 @@ function select(row, remember = true, redraw = remember) {
   $('runs').hidden = true;
   queries.get('runs')?.abort();
   queries.get('detail')?.abort();
+  queries.get('hl-detail')?.abort();
+  if (currentTab === 'highlights') locusHlPanel.setSelected(row?.key || null);
   if (redraw) draw();
   $('brief').replaceChildren();
   delete $('caption').dataset.locked;
+  delete $('caption').dataset.hovered;
   if (!row) {
     const emptyMsg = !state.cohorts[0].eligible
       ? 'No eligible primary records. Check the selected sample filters.'
@@ -1053,6 +1473,7 @@ function select(row, remember = true, redraw = remember) {
         {className: 'ja-muted'},
         `${fmtSpan(row.lo, row.hi)} intron · ≥${fmt(state.query.min_reads)} reads per run`,
       ),
+      el('div', {id: 'ja-brief-hl', className: 'ja-brief-hl', hidden: true}),
     ),
     el(
       'div',
@@ -1094,6 +1515,7 @@ function select(row, remember = true, redraw = remember) {
     ),
   );
   detailPage = [1, 1];
+  renderBriefHighlights(row);
 }
 
 async function showProjection(element, id) {
@@ -1544,7 +1966,9 @@ async function loadEvidence() {
       return card;
     });
 
-    panel.replaceChildren(hero, locusFigure(d), el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
+    const hlSlot = el('div', {className: 'ja-hl-evidence-slot', hidden: true});
+    panel.replaceChildren(hero, locusFigure(d), hlSlot, el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
+    if (state.version.assembly === 'GRCh38') loadEvidenceHighlights(hlSlot, row);
 
     const projection = panel.querySelector('#ja-mapped-coordinate');
     if (projection && idTrack) showProjection(projection, idTrack.id);

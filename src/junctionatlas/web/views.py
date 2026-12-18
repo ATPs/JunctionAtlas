@@ -232,6 +232,43 @@ def runs(request):
     )
 
 
+@endpoint
+def highlights(request):
+    params = request.GET
+    fmt = params.get("format", "json")
+    if fmt not in ("json", "tsv"):
+        raise QueryError("Choose JSON or TSV format.")
+    filters = {
+        field: params[field]
+        for field in (
+            "view",
+            "chrom",
+            "lo",
+            "hi",
+            "strand",
+            "key",
+            "cid",
+            "q",
+            "kind",
+            "badge",
+            "order",
+            "limit",
+        )
+        if field in params
+    }
+    engine = atlas(params)
+    if fmt == "json":
+        return engine.highlights(**filters)
+    response = HttpResponse(
+        engine.export_highlights(**filters),
+        content_type="text/tab-separated-values; charset=utf-8",
+    )
+    response["Content-Disposition"] = (
+        'attachment; filename="junctionatlas-highlights.tsv"'
+    )
+    return response
+
+
 def _chunks(header, stream):
     try:
         yield header

@@ -2,6 +2,10 @@
 
 JunctionAtlas resolves a human or mouse gene, interval or exact splice junction, compares RNA-seq cohorts, ranks recurring junctions and links the results to studies and supporting records. The core works without Django. The optional web application renders the same results in a standalone browser or inside xcWebServer.
 
+## Global splicing evidence
+
+The optional human evidence release adds known and novel highlights, paired comparisons, tissue profiles, event paths and genome-wide discovery. See the [evidence guide](docs/analysis.md) for interpretation, limitations, Python and web queries, and reproducible builds.
+
 ## Local quick start
 
 On the lab server, the editable installation and release catalog are ready. The hosted browser is at `/database/junctionatlas/` for the database section's `xlab` audience. The following commands use the standalone interfaces.

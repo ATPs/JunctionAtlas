@@ -1,0 +1,269 @@
+// Precomputed human evidence API client, formatting helpers, and badge metadata.
+import {el, fmtFrac} from './dom.js';
+
+export const MAX_HIGHLIGHT_SPAN = 2_000_000;
+
+export const BADGES = [
+  'Differential',
+  'Switch',
+  'Recurrent',
+  'High usage',
+  'Tissue enriched',
+  'Hotspot',
+  'Repeated direction',
+  'Unannotated',
+];
+
+export const BADGE_META = {
+  Differential: {
+    tone: 'diff',
+    desc: 'Precomputed usage difference with Bonferroni-adjusted P ≤ 0.05.',
+  },
+  Switch: {
+    tone: 'switch',
+    desc: 'Two junctions sharing a splice site exchange dominance in the same comparison. Each has usage ≥60% in one arm and ≤40% in the other and adjusted P ≤0.05.',
+  },
+  Recurrent: {
+    tone: 'recurrent',
+    desc: 'At least two study accessions each have two distinct samples supported at the ≥4-read threshold.',
+  },
+  'High usage': {
+    tone: 'usage',
+    desc: 'Median splice-site usage ≥20% in a qualifying precomputed group.',
+  },
+  'Tissue enriched': {
+    tone: 'tissue',
+    desc: 'Among at least five qualifying GTEx tissues, the highest median usage is ≥20% and exceeds the next highest by ≥15 percentage points.',
+  },
+  Hotspot: {
+    tone: 'hotspot',
+    desc: 'Informative splice site with at least two supported alternatives and at least five records with ≥4 focal reads and ≥10% focal usage.',
+  },
+  'Repeated direction': {
+    tone: 'repeat',
+    desc: 'A material effect in the same direction across multiple curated SRA study cohorts.',
+  },
+  Unannotated: {
+    tone: 'novel',
+    desc: 'Absent from the configured reference gene annotation.',
+  },
+};
+
+export const ORDERS = {
+  rank: 'Highlight rank',
+  effect: 'Largest |Δ usage|',
+  support: 'Support (≥4 reads)',
+  position: 'Genomic position',
+};
+
+export const SITE_LABELS = {
+  donor: 'Donor usage (5′)',
+  acceptor: 'Acceptor usage (3′)',
+  cassette: 'Cassette exon inclusion PSI',
+};
+
+export const SITE_SHORT = {
+  donor: 'Donor',
+  acceptor: 'Acceptor',
+  cassette: 'Cassette inclusion',
+};
+
+const SITE_CLASS_LABELS = {
+  pair: 'Reference pair',
+  known: 'Reference pair',
+  pairing: 'Known sites, new pair',
+  recombined: 'Known sites, new pair',
+  donor: 'New donor site',
+  acceptor: 'New acceptor site',
+  'one site': 'One new splice site',
+  both: 'Both sites new',
+  neither: 'Both sites new',
+};
+
+const CANONICAL_PLUS = new Set(['GT-AG', 'GC-AG', 'AT-AC', 'GT/AG', 'GC/AG', 'AT/AC']);
+const CANONICAL_MINUS = new Set(['CT-AC', 'CT-GC', 'GT-AT', 'CT/AC', 'CT/GC', 'GT/AT']);
+
+export function hlKey(row) {
+  if (!row) return '';
+  if (row.key) return row.key;
+  return `${row.chrom}:${row.lo}-${row.hi}:${row.strand}`;
+}
+
+export function parseBadges(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map(s => String(s).trim()).filter(Boolean);
+  return String(raw).split(',').map(s => s.trim()).filter(Boolean);
+}
+
+export function isHighlighted(row) {
+  return parseBadges(row?.badges).some(name => BADGES.includes(name) && name !== 'Unannotated');
+}
+
+export function finiteNumber(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function pValue(value) {
+  const p = finiteNumber(value);
+  return p != null && p >= 0 && p <= 1 ? p : null;
+}
+
+export function fmtDelta(frac) {
+  const value = finiteNumber(frac);
+  if (value == null) return '—';
+  const pp = value * 100;
+  if (Math.abs(pp) < 0.005) return '0.0 pp';
+  const mag = Math.abs(pp);
+  const digits = mag >= 10 ? 1 : 2;
+  return `${pp > 0 ? '+' : '−'}${mag.toFixed(digits)} pp`;
+}
+
+export function fmtDeltaShort(frac) {
+  const value = finiteNumber(frac);
+  if (value == null) return '—';
+  const pp = value * 100;
+  if (Math.abs(pp) < 0.05) return '0 pp';
+  return `${pp > 0 ? '+' : '−'}${Math.abs(pp).toFixed(1)} pp`;
+}
+
+export function fmtPval(val) {
+  const p = pValue(val);
+  if (p == null) return '—';
+  if (p === 0) return '< 1e-300';
+  if (p < 0.001) return p.toExponential(1);
+  if (p < 0.01) return p.toFixed(4);
+  return p.toFixed(3);
+}
+
+export function fmtUsage(frac) {
+  const value = finiteNumber(frac);
+  return value == null ? '—' : fmtFrac(value);
+}
+
+export function fmtScore(val) {
+  const n = finiteNumber(val);
+  if (n == null) return '—';
+  return n >= 100 ? n.toFixed(0) : n.toFixed(2);
+}
+
+export function fmtSite(site) {
+  if (!site) return '—';
+  return SITE_LABELS[site] || site;
+}
+
+export function fmtSiteShort(site) {
+  if (!site) return '—';
+  return SITE_SHORT[site] || site;
+}
+
+export function fmtSiteClass(row) {
+  if (!row) return '—';
+  if (row.known) return 'Known intron';
+  const raw = (row.site_class || '').toLowerCase();
+  return SITE_CLASS_LABELS[raw] || row.site_class || 'Novel junction';
+}
+
+export function hlMotifBadge(motif, strand) {
+  if (!motif) return el('span', {className: 'ja-muted'}, '—');
+  const norm = String(motif).trim().toUpperCase().replace(/\s+/g, '');
+  const canonical = strand === '+' ? CANONICAL_PLUS.has(norm) : strand === '-' && CANONICAL_MINUS.has(norm);
+  return el(
+    'span',
+    {
+      className: `ja-motif ${canonical ? 'ja-motif-canonical' : 'ja-motif-noncanonical'}`,
+      title: strand !== '+' && strand !== '-' ? 'Strand unavailable' : canonical ? 'Canonical splice motif' : 'Non-canonical splice motif',
+    },
+    norm.replace('/', '–').replace('-', '–'),
+  );
+}
+
+export function badgePill(name, extra = {}) {
+  const meta = BADGE_META[name] || {tone: 'neutral', desc: name};
+  return el(
+    'span',
+    {
+      className: `ja-hl-badge ja-hl-badge-${meta.tone}${extra.compact ? ' ja-hl-badge-sm' : ''}`,
+      title: meta.desc,
+    },
+    name,
+  );
+}
+
+export function badgeList(raw, {max = 6, compact = false} = {}) {
+  const list = parseBadges(raw);
+  if (!list.length) return el('span', {className: 'ja-muted'}, '—');
+  const shown = list.slice(0, max);
+  const rest = list.length - shown.length;
+  return el(
+    'div',
+    {className: 'ja-hl-badges'},
+    ...shown.map(name => badgePill(name, {compact})),
+    rest > 0
+      ? el(
+          'span',
+          {
+            className: `ja-hl-badge ja-hl-badge-neutral${compact ? ' ja-hl-badge-sm' : ''}`,
+            title: list.slice(max).join(', '),
+          },
+          `+${rest}`,
+        )
+      : null,
+  );
+}
+
+export function highlightsParams(params = {}) {
+  const sp = new URLSearchParams();
+  sp.set('assembly', 'GRCh38');
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue;
+    sp.set(k, String(v));
+  }
+  return sp;
+}
+
+export function highlightsTsvUrl(api, params = {}) {
+  return `${api}highlights/?${highlightsParams({...params, format: 'tsv'})}`;
+}
+
+export async function fetchHighlights(api, params = {}, signal = undefined) {
+  const url = `${api}highlights/?${highlightsParams({...params, format: 'json'})}`;
+  const res = await fetch(url, {signal});
+  if (res.redirected || !res.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('This session may have expired. Reload the page and sign in again.');
+  }
+  const json = await res.json();
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+  if (!res.ok) {
+    throw Object.assign(new Error(json.error || 'Could not load precomputed evidence.'), {
+      code: json.code,
+      status: res.status,
+    });
+  }
+  return json;
+}
+
+const probes = new Map();
+
+export function resetHighlightProbe() {
+  probes.clear();
+}
+
+export async function probeHighlights(api) {
+  if (!probes.has(api)) {
+    const probe = fetchHighlights(api, {view: 'discover', limit: 1}).then(data => ({
+      available: Boolean(data?.available),
+      analysis: data?.analysis || null,
+      reference: data?.reference || null,
+      scope: data?.scope || 'global',
+    }), () => {
+      if (probes.get(api) === probe) probes.delete(api);
+      return {available: false, analysis: null, reference: null, scope: 'global'};
+    });
+    probes.set(api, probe);
+  }
+  return probes.get(api);
+}

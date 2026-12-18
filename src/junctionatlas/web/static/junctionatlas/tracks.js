@@ -1,5 +1,6 @@
 // Full precision genomic coordinates stay in the model; only drawing uses floats.
 import {el, fmt, fmtSpan, pct, refBadge} from './dom.js';
+import {badgeList, fmtDelta, fmtPval, fmtSiteShort, fmtUsage, parseBadges} from './highlights-api.js';
 import {regionSelection} from './zoom.js';
 
 // Round genomic tick positions (1, 2 or 5 × 10^n bp) spaced to fit the plot width.
@@ -24,6 +25,7 @@ export function trackBounds({lo, hi}) {
 export function drawTracks(elContainer, data, selected, view, choose, caption, options = {}) {
   const weight = options.weight ?? 1;
   const palette = options.palette || TRACK_COLORS;
+  const highlights = options.showHighlights !== false ? (options.highlights || null) : null;
   const NS = 'http://www.w3.org/2000/svg';
   function node(tag, attrs, parent, txt) {
     const n = document.createElementNS(NS, tag);
@@ -135,6 +137,8 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
   // Floating tooltip next to the pointer; fixed positioning escapes the scroll frame.
   const tip = el('div', {className: 'ja-arc-tip', role: 'tooltip', hidden: true});
   function showTip(row, clientX, clientY) {
+    const hl = highlights?.get(row.key) || null;
+    const hlBadges = hl ? parseBadges(hl.badges) : [];
     tip.replaceChildren(
       el(
         'div',
@@ -153,6 +157,31 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
           el('small', null, `${fmt(r.runs)} / ${fmt(cohort.eligible)} · ${fmt(r.reads)} reads`),
         );
       }),
+      hl && hl.delta != null
+        ? el(
+            'div',
+            {className: 'ja-arc-tip-row'},
+            el('span', null, 'Global top Δ usage (A − B)'),
+            el('strong', null, fmtDelta(hl.delta)),
+            el('small', null, [
+              hl.arm_a && hl.arm_b ? `${hl.arm_a} − ${hl.arm_b}` : hl.cid,
+              fmtSiteShort(hl.site),
+              hl.adjusted != null ? `adj. P ${fmtPval(hl.adjusted)}` : null,
+            ].filter(Boolean).join(' · ')),
+          )
+        : null,
+      hl && hl.peak_label
+        ? el(
+            'div',
+            {className: 'ja-arc-tip-row'},
+            el('span', null, 'Global peak usage'),
+            el('strong', null, fmtUsage(hl.peak_usage)),
+            el('small', null, hl.peak_label),
+          )
+        : null,
+      hlBadges.length
+        ? el('div', {className: 'ja-hl-tip-badges'}, badgeList(hlBadges, {max: 4, compact: true}))
+        : null,
       el('div', {className: 'ja-arc-tip-hint'}, 'Click to select · double-click for evidence'),
     );
     tip.hidden = false;
@@ -162,13 +191,25 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
   }
-  function setHot(key) {
+  function setHot(hotRow) {
+    const key = hotRow?.key ?? null;
     svg.classList.toggle('ja-hovering', key != null);
-    for (const t of targets) t.g.classList.toggle('ja-hot', key != null && t.row.key === key);
+    for (const t of targets) {
+      const isHot = key != null && t.row.key === key;
+      const isCompeting = hotRow != null && !isHot
+        && t.row.strand === hotRow.strand && (hotRow.strand === '+' || hotRow.strand === '-')
+        && (t.row.lo === hotRow.lo || t.row.hi === hotRow.hi);
+      t.g.classList.toggle('ja-hot', isHot);
+      t.g.classList.toggle('ja-hl-competing', isCompeting);
+    }
   }
   function clearHover() {
     tip.hidden = true;
     setHot(null);
+    if (caption?.dataset.hovered === '1') {
+      delete caption.dataset.hovered;
+      if (caption.dataset.locked !== '1') caption.replaceChildren(...captionBeforeHover);
+    }
   }
   svg.addEventListener('mouseleave', clearHover);
   svg.addEventListener('pointerdown', () => {
@@ -195,8 +236,11 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
     choose(row);
   }
 
+  let captionBeforeHover = [];
   function renderCaptionHover(cohort, row, r) {
     if (!caption || caption.dataset.locked === '1') return;
+    if (!caption.dataset.hovered) captionBeforeHover = [...caption.childNodes];
+    caption.dataset.hovered = '1';
     caption.replaceChildren(
       el(
         'div',
@@ -301,6 +345,24 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
         'stroke-linecap': 'round',
       }, group);
       const hit = path(d, 'transparent', g, {'stroke-width': 13});
+      const compHalo = path(d, '#6366f1', g, {
+        class: 'ja-hl-comp-halo',
+        'stroke-width': thick + 4.5,
+        opacity: 0.28,
+        visibility: 'hidden',
+        'pointer-events': 'none',
+      });
+      const hl = highlights?.get(row.key) || null;
+      if (hl && r.runs) {
+        const hlBadges = parseBadges(hl.badges);
+        const isSwitch = hlBadges.includes('Switch');
+        const haloColor = !hl.known ? '#d97706' : isSwitch ? '#5b3cc4' : '#0a7167';
+        path(d, haloColor, g, {
+          'stroke-width': thick + 4.8,
+          opacity: 0.24,
+          'pointer-events': 'none',
+        });
+      }
       const highlight = node('g', {'pointer-events': 'none'}, g);
       path(d, '#8ee0d0', highlight, {'stroke-width': thick + 5.5, opacity: 0.9});
       path(d, r.runs ? color : '#7e8990', g, {
@@ -308,20 +370,44 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
         'stroke-width': thick,
         'stroke-dasharray': options.colors || known || !r.runs ? 'none' : unknown ? '1 4' : '5 4',
       });
+      if (hl && r.runs && mid >= start + 4 && mid <= start + width - 4) {
+        const apexY = y - h;
+        const markerColor = hl.known ? '#0a7167' : '#d97706';
+        const marker = node('g', {class: 'ja-hl-apex-marker'}, g);
+        if (!hl.known) {
+          const s = 4.6;
+          node('polygon', {
+            points: `${mid},${apexY - s} ${mid + s},${apexY} ${mid},${apexY + s} ${mid - s},${apexY}`,
+            fill: markerColor,
+            stroke: '#ffffff',
+            'stroke-width': 1.2,
+          }, marker);
+        } else {
+          node('circle', {
+            cx: mid,
+            cy: apexY,
+            r: 4,
+            fill: markerColor,
+            stroke: '#ffffff',
+            'stroke-width': 1.2,
+          }, marker);
+        }
+      }
       if (r.runs) {
         node('circle', {cx: a, cy: y, r: 3, fill: '#0b7268'}, highlight);
         node('circle', {cx: b, cy: y, r: 3, fill: '#0b7268'}, highlight);
       }
-      targets.push({g, hit, highlight, row, i});
+      targets.push({g, hit, highlight, compHalo, row, i});
       g.onmouseenter = e => {
         renderCaptionHover(cohort, row, r);
-        setHot(row.key);
+        setHot(row);
         showTip(row, e.clientX, e.clientY);
       };
       g.onmousemove = e => showTip(row, e.clientX, e.clientY);
+      g.onmouseleave = clearHover;
       g.onfocus = () => {
         renderCaptionHover(cohort, row, r);
-        setHot(row.key);
+        setHot(row);
         const box = g.getBoundingClientRect();
         showTip(row, box.left + box.width / 2, box.top);
       };
