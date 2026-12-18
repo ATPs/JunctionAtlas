@@ -314,6 +314,7 @@ function sampleCell(x) {
   } else {
     lines.push(el('span', {className: 'ja-muted'}, 'No sample description'));
   }
+  if (x.group_labels) lines.push(el('div', {className: 'ja-run-facts'}, x.group_labels));
   if (x.attributes) {
     const attr = el('div', {className: 'ja-run-attrs', title: 'Click to expand'}, x.attributes);
     attr.onclick = () => attr.classList.toggle('ja-expanded');
@@ -337,7 +338,7 @@ export function runsTable(d, {sort, onSort, gtex, filterTerm = ''}) {
         const info = x.cell_line_info || {};
         return [
           x.run, x.sample_id, x.donor, x.study, x.tissue, x.cell_line, x.cancer_type,
-          x.title, x.attributes, x.sex, x.age,
+          x.title, x.group_labels, x.attributes, x.sex, x.age,
           info.disease, info.site, info.stage, info.sex, info.age,
         ].filter(Boolean).join(' ').toLowerCase().includes(term);
       })

@@ -54,6 +54,7 @@ function runDetails(row) {
   const demographics = wordList(row.sex || info?.sex, (row.age || info?.age) && 'age ' + (row.age || info?.age));
   return el('td', {className: 'ja-run-description', role: 'cell'},
     row.title ? el('strong', null, row.title) : null,
+    row.group_labels ? el('div', {className: 'ja-run-labels'}, row.group_labels) : null,
     context ? el('div', {className: 'ja-muted'}, context) : null,
     demographics ? el('small', {className: 'ja-run-demographics'}, demographics) : null,
     row.attributes ? el('details', {className: 'ja-run-attributes'},
@@ -63,7 +64,7 @@ function runDetails(row) {
       ),
       el('div', null, row.attributes),
     ) : null,
-    !row.title && !context && !demographics && !row.attributes ? el('span', {className: 'ja-muted'}, '—') : null,
+    !row.title && !context && !demographics && !row.attributes && !row.group_labels ? el('span', {className: 'ja-muted'}, '—') : null,
   );
 }
 
@@ -91,6 +92,7 @@ export class ProjectRuns {
     this.table = $('run-rows');
     this.pager = $('run-pages');
     this.summary = $('run-summary');
+    this.design = $('study-design');
     this.all = $('project-all');
     this.pageButtons = Object.fromEntries(GROUPS.map(key => [key, $('run-page-' + key)]));
     this.groupViews = Object.fromEntries(GROUPS.map(key => [key, this.makeGroup(key)]));
@@ -223,6 +225,8 @@ export class ProjectRuns {
     }
     this.projectViews.set(key, draft);
     this.current = draft;
+    this.design.hidden = true;
+    this.design.replaceChildren();
     this.search.value = draft.text;
     this.sort.value = draft.sort;
     this.setProjectHead();
@@ -309,6 +313,15 @@ export class ProjectRuns {
     if (this.current) {
       this.all.href = this.projectHref(this.current);
       this.all.textContent = (this.current.cohort === 'gtex' ? 'Open all records for ' : 'Open all runs for ') + gene;
+      this.design.querySelectorAll('[data-comparison]').forEach((link, i) => {
+        const {cohort, label, comparisons} = this.current;
+        const item = comparisons[i];
+        link.href = this.atlasHref({
+          cohort, compare: cohort, study: label, study2: label, rank: 'either', tab: 'compare',
+          rail_ids: item.a_ids.join(','), rail_ids2: item.b_ids.join(','),
+          name_a: item.group_a.slice(0, 40), name_b: item.group_b.slice(0, 40),
+        });
+      });
     }
     const keys = GROUPS.filter(key => this.groups[key].selected.size);
     const verified = key => {
@@ -402,7 +415,11 @@ export class ProjectRuns {
     const isGtex = this.collection.cohort === 'gtex';
     $('run-heading').textContent = isGtex ? 'Build GTEx record groups' : 'Build run groups';
     $('run-instructions').textContent = 'Assign ' + (isGtex ? 'records' : 'runs') + ' to A or B from any project in this collection. Select the same group again to remove a ' + pluralRuns(1, isGtex) + '.';
-    const ids = (group, key) => new Set([...group.selected.values()].map(entry => entry?.row[key]).filter(Boolean));
+    const ids = (group, key) => new Set([...group.selected.values()].map(entry => {
+      const row = entry?.row;
+      if (key === 'donor' && row?.study_donor) return [row.study, row.study_donor].join('\u0000');
+      return row?.[key];
+    }).filter(Boolean));
     const overlap = this.overlap();
     const warnings = [];
     if (overlap.length) {
@@ -565,6 +582,7 @@ export class ProjectRuns {
       this.summary.textContent = range + fmt(data.total) + ' ' + unit
         + (project.text ? ' matching “' + project.text + '”' : ' in ' + project.label)
         + (data.sample_index === false ? ' · Extended sample metadata unavailable' : '');
+      this.renderDesign(data.study_design);
       if (data.rows.length) this.renderTable(data.rows, isGtex);
       else this.table.append(el('div', {className: 'ja-empty-card'}, project.text ? 'Try a broader search.' : 'No eligible ' + unit + ' found.'));
       renderPager(this.pager, data.total, data.page, data.size, next => this.loadPage(next, {focus: true}));
@@ -579,6 +597,43 @@ export class ProjectRuns {
       this.summary.textContent = '';
       renderFailure(this.table, error);
     }
+  }
+
+  renderDesign(design) {
+    this.design.replaceChildren();
+    this.design.hidden = !design;
+    if (!design) return;
+    const descriptions = {
+      insufficient_samples: 'Limited sample replication',
+      single_group: 'One documented group',
+      inaccessible: 'Some design records require access',
+      partial: 'Partial grouping information',
+    };
+    const fields = design.fields?.replaceAll('_', ' ');
+    const partial = design.assessment === 'partial_groups';
+    this.design.append(el('div', null, fields
+      ? [partial ? 'Partial grouping fields · ' : 'Candidate grouping fields · ', fields]
+      : descriptions[design.assessment] || 'Study groups unresolved'));
+    if (design.recovery_fields) {
+      this.design.append(el('div', null, ['Additional run labels · ',
+        design.recovery_fields.replaceAll('_', ' ')]));
+    }
+    if (partial || design.recovery_fields) {
+      this.design.append(el('div', {className: 'ja-muted'},
+        'Some runs may lack labels. Groups can share a sample or reflect technical differences.'));
+    }
+    this.current.comparisons = design.comparisons;
+    if (!design.comparisons.length) return;
+    const options = el('details', null,
+      el('summary', null, 'Suggested comparisons (' + design.comparisons.length + ')'),
+      el('p', null, 'Open a descriptive comparison with the selected gene. Counts refer to SRA sample IDs. Check donor independence and study design before interpreting differences.'),
+    );
+    for (const item of design.comparisons) {
+      options.append(el('a', {dataset: {comparison: item.comparison_id}},
+        item.grouping_field.replaceAll('_', ' ') + ' · ' + item.group_a + ' (' + fmt(item.a_samples) +
+        ') vs ' + item.group_b + ' (' + fmt(item.b_samples) + ') →'));
+    }
+    this.design.append(options);
   }
 
   renderTable(rows, isGtex) {

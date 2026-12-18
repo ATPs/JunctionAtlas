@@ -387,8 +387,18 @@ def build_samples(config: dict) -> Path:
     return index
 
 
-@contextmanager
 def attached(connection, config, *, enabled=True):
+    return _attached(connection, index_path(config), enabled)
+
+
+def grouping_index(connection, config, dataset):
+    """Only human SRA has a run grouping release."""
+    index = Path(config["catalog"]).resolve().with_suffix(".groups.duckdb")
+    return _attached(connection, index, dataset == "srav3h", grouping=True)
+
+
+@contextmanager
+def _attached(connection, index, enabled, *, grouping=False):
     """Yield the alias of the read-only sample index when it is usable.
 
     DuckDB shares attachments across connections to the same catalog. Each
@@ -397,7 +407,6 @@ def attached(connection, config, *, enabled=True):
     if not enabled:
         yield None
         return
-    index = index_path(config)
     if not index.is_file():
         yield None
         return
@@ -411,8 +420,22 @@ def attached(connection, config, *, enabled=True):
                     f"SELECT key, value FROM {alias}.index_info"
                 ).fetchall()
             )
-            datasets = [k[7:] for k in stored if k.startswith("sha256:")]
+            datasets = (
+                ["srav3h"]
+                if grouping
+                else [k[7:] for k in stored if k.startswith("sha256:")]
+            )
             ready = stored == _identity(connection, datasets)
+            if grouping and ready:
+                # Reject incomplete copies before joining the otherwise optional index.
+                connection.execute(
+                    f"SELECT dataset,rail_id,labels,donor_id FROM {alias}.run_metadata LIMIT 0"
+                )
+                connection.execute(
+                    f"SELECT study,strategy,assessment,fields FROM {alias}.study_metadata LIMIT 0"
+                )
+                connection.execute(f"""SELECT study,strategy,comparison_id,group_a,group_b,
+                    grouping_field,a_ids,b_ids,a_samples,b_samples FROM {alias}.comparison_presets LIMIT 0""")
         except (duckdb.Error, OSError, KeyError):
             ready = False
         yield alias if ready else None

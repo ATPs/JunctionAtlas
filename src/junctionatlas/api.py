@@ -19,6 +19,7 @@ from .query import (
     junction_key,
     parse_sort,
     validate_filter,
+    MAX_SELECTED_RUNS,
 )
 from .ranking import rank, sort_rows, RULE
 
@@ -288,7 +289,11 @@ class JunctionAtlas:
         direction = "DESC" if desc else "ASC"
         with self._connection() as (c, _):
             dataset = source.dataset_for(self.config, q)
-            with samples.attached(c, self.config) as sample_db:
+            design = None
+            with (
+                samples.attached(c, self.config) as sample_db,
+                samples.grouping_index(c, self.config, dataset) as groups,
+            ):
                 relation, where, args, group_field = source.cohort_scope(
                     c, q, dataset, sample_db, field, value
                 )
@@ -307,6 +312,15 @@ class JunctionAtlas:
                 ]
                 joins = []
                 join_args = []
+                if groups:
+                    cols.extend(
+                        ["gm.labels AS group_labels", "gm.donor_id AS study_donor"]
+                    )
+                    joins.append(
+                        f"LEFT JOIN {groups}.run_metadata gm USING(dataset,rail_id)"
+                    )
+                    if field == "study" and value and not rail_ids:
+                        design = self._study_design(c, groups, cohort, value)
                 for column in ("title", "attributes", "sex", "age"):
                     cols.append(
                         f"si.{column} AS {column}"
@@ -353,6 +367,8 @@ class JunctionAtlas:
                         )
                     if group_field == "cancer_type":
                         fields.append("s.cancer_type")
+                    if groups:
+                        fields.append("gm.labels")
                     haystack = f"lower(concat_ws(' ', {', '.join(fields)}))"
                     checks = []
                     for phrase, word in terms:
@@ -406,7 +422,34 @@ class JunctionAtlas:
             )
             if values is not None:
                 result["values"] = q.filters()[field]
+            if design:
+                result["study_design"] = design
             return result
+
+    @staticmethod
+    def _study_design(c, groups, strategy, study):
+        summary = locus.rows(
+            c,
+            f"""
+            SELECT COLUMNS('^(assessment|fields|recovery_fields)$')
+            FROM {groups}.study_metadata
+            WHERE study=? AND strategy=?""",
+            [study, strategy],
+        )
+        if not summary:
+            return None
+        comparisons = locus.rows(
+            c,
+            f"""
+            SELECT comparison_id, grouping_field, group_a, group_b, a_ids, b_ids,
+                   a_samples, b_samples FROM {groups}.comparison_presets
+            WHERE study=? AND strategy=? AND len(a_ids) BETWEEN 1 AND ?
+              AND len(b_ids) BETWEEN 1 AND ?
+              AND least(a_samples,b_samples)>=2 AND NOT list_has_any(a_ids,b_ids)
+            ORDER BY comparison_id LIMIT 50""",
+            [study, strategy, MAX_SELECTED_RUNS, MAX_SELECTED_RUNS],
+        )
+        return dict(**summary[0], comparisons=comparisons)
 
     def options(self, q, field, prefix=""):
         with self._connection() as (c, _):
@@ -697,9 +740,14 @@ class JunctionAtlas:
                 raise QueryError("Select one strand.")
             row = next(iter(records.values()))
             has_usage = self._run_usage(c, q, row, track)
-            with samples.attached(c, self.config) as sample_db:
+            with (
+                samples.attached(c, self.config) as sample_db,
+                samples.grouping_index(
+                    c, self.config, result["cohorts"][track]["dataset"]
+                ) as groups,
+            ):
                 sql, args = self._run_sql(
-                    result, track, group, sort, has_usage, sample_db
+                    result, track, group, sort, has_usage, sample_db, groups=groups
                 )
                 page = locus.rows(
                     c, sql + " LIMIT ? OFFSET ?", [*args, q.size, (q.page - 1) * q.size]
@@ -711,7 +759,9 @@ class JunctionAtlas:
             return dict(**result, rows=page, sample_index=bool(sample_db))
 
     @staticmethod
-    def _run_sql(result, i, group, sort="", usage=False, sample_db=None, flat=False):
+    def _run_sql(
+        result, i, group, sort="", usage=False, sample_db=None, flat=False, groups=None
+    ):
         """Qualifying runs with optional splice-site usage and sample metadata.
 
         ``flat`` keeps only scalar columns for delimited export.
@@ -734,6 +784,12 @@ class JunctionAtlas:
         ]
         joins = []
         args = []
+        if groups:
+            columns.extend(["gm.labels AS group_labels", "gm.donor_id AS study_donor"])
+            joins.append(
+                f"LEFT JOIN {groups}.run_metadata gm ON gm.dataset=? AND gm.rail_id=h.rail_id"
+            )
+            args.append(dataset)
         for column, kind in (
             ("donor_psi", "DOUBLE"),
             ("acceptor_psi", "DOUBLE"),
@@ -752,7 +808,9 @@ class JunctionAtlas:
         )
         for column in wanted:
             columns.append(
-                f"si.{column} AS {column}" if sample_db else f"NULL::VARCHAR AS {column}"
+                f"si.{column} AS {column}"
+                if sample_db
+                else f"NULL::VARCHAR AS {column}"
             )
         if sample_db:
             joins.append(
@@ -861,9 +919,19 @@ class JunctionAtlas:
                         [group or None],
                     ).fetchone()[0]
                 has_usage = self._run_usage(c, q, ordered[0], track)
-                with samples.attached(c, self.config) as sample_db:
+                with (
+                    samples.attached(c, self.config) as sample_db,
+                    samples.grouping_index(c, self.config, cohort["dataset"]) as groups,
+                ):
                     sql, args = self._run_sql(
-                        result, track, group, sort, has_usage, sample_db, flat=True
+                        result,
+                        track,
+                        group,
+                        sort,
+                        has_usage,
+                        sample_db,
+                        flat=True,
+                        groups=groups,
                     )
                     cursor = c.execute(sql, args)
                     yield line(

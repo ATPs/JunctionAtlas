@@ -276,6 +276,31 @@
   margin-top: 15px;
 }
 
+.ja-study-design {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--green-hover);
+  overflow-wrap: anywhere;
+}
+
+.ja-study-design summary {
+  margin-top: 5px;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.ja-study-design a {
+  display: block;
+  margin-block: 6px;
+}
+
+.ja-run-labels {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow: auto;
+}
+
 .ja-run-filters {
   display: flex;
   flex: 1 1 430px;
