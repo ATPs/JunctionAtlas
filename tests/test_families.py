@@ -25,7 +25,7 @@ def family_inputs(tmp_path):
         """)
     review_rows = [
         (
-            "oxygen", "Hypoxia versus normoxia", 1, "SRP1", "false", "exact",
+            "oxygen", "Hypoxia versus normoxia", 1, "SRP1", "false", "related",
             "Study one", "Paired by donor.", "archive/SRP1", "hypoxia", "normoxia",
         ),
         (
@@ -110,3 +110,18 @@ def test_requires_reviewed_direction_and_distinct_studies(family_inputs):
     review.pop()
     with pytest.raises(ValueError, match="missing study"):
         build()
+
+
+def test_rejects_mixed_exact_and_related_designs(family_inputs):
+    # The ranking's matched-question bonus and divisor apply per family.
+    build, review, _ = family_inputs
+    changed = list(review[0])
+    changed[5] = "exact"
+    review[0] = changed
+    with pytest.raises(ValueError, match="mixed exact and related"):
+        build()
+    # Uncertain designs remain visible beside a matched study.
+    changed = list(review[1])
+    changed[5] = "uncertain"
+    review[1] = changed
+    build()

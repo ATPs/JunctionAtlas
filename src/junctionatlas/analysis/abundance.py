@@ -30,6 +30,18 @@ SCHEMAS = {
 }
 
 
+def partition_inputs(root, part):
+    """Digests of the partition's sparse counts and junction index.
+
+    A stage checkpoint must be invalidated when the ingest or the numeric
+    junction IDs change, even if library totals and the registry are unchanged.
+    """
+    return [
+        sha(root / "base" / part / "ingest.json"),
+        sha(root / "numeric" / part / "junctions.parquet"),
+    ]
+
+
 def compute(root, scratch, threads):
     require_staging(root)
     lib = library("abundance", scratch)
@@ -64,9 +76,10 @@ def compute(root, scratch, threads):
         folder = scratch / part
         mark = root / "base" / part / "abundance.json"
         files = {k: root / "web" / k / f"{part}.parquet" for k in SCHEMAS}
+        part_inputs = inputs + partition_inputs(root, part)
         if (
             mark.exists()
-            and json.loads(mark.read_text())["inputs"] == inputs
+            and json.loads(mark.read_text())["inputs"] == part_inputs
             and all(f.exists() for f in files.values())
         ):
             continue
@@ -112,7 +125,7 @@ def compute(root, scratch, threads):
                 f"copy (from '{tmp}' order by {ordering}) to '{f}' (format parquet,compression zstd,row_group_size 16384)"
             )
             tmp.unlink()
-        save_json(mark, dict(inputs=inputs, seconds=time.monotonic() - t, **stats))
+        save_json(mark, dict(inputs=part_inputs, seconds=time.monotonic() - t, **stats))
         print(part, stats, round(time.monotonic() - t, 2), flush=True)
 
 

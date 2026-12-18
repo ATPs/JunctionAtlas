@@ -11,6 +11,7 @@ import duckdb
 from . import require_staging
 from .ingest import PARTS, save_json, sha
 from .index import copy
+from .serving import CONTROL_FILTER, ORDERS
 
 
 def family_scores(c, root, part):
@@ -76,19 +77,24 @@ def rank(c, root, parent, part):
     )
 
 
+def discover_orders():
+    """Every genome-wide order offered by the API, keyed by its exact SQL order."""
+    return dict(ORDERS)
+
+
 def picks(c, root, parent, part):
-    # Existing discovery metrics plus independent local top-250 sets, with
-    # identical tie handling to the live query. Restrict windows to positive
-    # scores. The unchanged importance list fills the zero-score tail.
+    # Exact local top-250 sets for every API order, using the API's own sort
+    # expression so ties and zero-score tails match an exhaustive query. Keep
+    # the parent's candidates so badge filters still search a broad index.
+    # Spike-in controls are not genomic splice candidates.
     file = root / "web/region" / f"{part}.parquet"
     candidates = [
-        f"""select jid from '{file}' where {metric}>0
-        qualify row_number() over(partition by known,tier order by {metric} desc,
-        rank_score desc,chrom,lo,hi,strand)<=250"""
-        for metric in ("rare_score", "repeat_score")
+        f"""select jid from '{file}' where not {CONTROL_FILTER}
+        qualify row_number() over(partition by known,tier order by {order})<=250"""
+        for order in discover_orders().values()
     ]
     candidates.append(f"""select j.jid from '{file}' j semi join '{parent}/web/discover.parquet' d
-        using(chrom,lo,hi,strand)""")
+        using(chrom,lo,hi,strand) where not {CONTROL_FILTER}""")
     copy(
         c,
         root / "web/picks" / f"{part}.parquet",
@@ -96,9 +102,26 @@ def picks(c, root, parent, part):
     )
 
 
+def discovery(c, root, parent):
+    """Global discovery index: the exact top 250 per order, class and tier."""
+    ranks = " or ".join(
+        f"row_number() over(partition by known,tier order by {order})<=250"
+        for order in discover_orders().values()
+    )
+    return copy(
+        c,
+        root / "web/discover.parquet",
+        f"""select * from '{root}/web/picks/*.parquet'
+        qualify {ranks}
+        or (chrom,lo,hi,strand) in (select (chrom,lo,hi,strand) from '{parent}/web/discover.parquet')
+        order by rank_score desc,chrom,lo,hi,strand""",
+    )
+
+
 def build(root, scratch, parent, workers):
     require_staging(root)
-    source = sha(Path(__file__))
+    # Discovery sort expressions are shared with the serving layer.
+    source = [sha(Path(__file__)), sha(Path(__file__).with_name("serving.py"))]
 
     def worker(part):
         begin = time.monotonic()
@@ -108,7 +131,7 @@ def build(root, scratch, parent, workers):
             for k in ("families", "abundance", "abundance_changes", "protein")
         ]
         inputs = [
-            source,
+            *source,
             sha(parent / "manifest.json"),
             sha(root / "families.parquet"),
             *map(sha, files),
@@ -147,15 +170,7 @@ def build(root, scratch, parent, workers):
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(worker, PARTS))
     with duckdb.connect(config={"threads": 6}) as c:
-        copy(
-            c,
-            root / "web/discover.parquet",
-            f"""select * from '{root}/web/picks/*.parquet'
-        qualify row_number() over(partition by known,tier order by rare_score desc,rank_score desc,chrom,lo,hi,strand)<=250
-        or row_number() over(partition by known,tier order by repeat_score desc,rank_score desc,chrom,lo,hi,strand)<=250
-        or (chrom,lo,hi,strand) in (select (chrom,lo,hi,strand) from '{parent}/web/discover.parquet')
-        order by rank_score desc,chrom,lo,hi,strand""",
-        )
+        discovery(c, root, parent)
 
 
 if __name__ == "__main__":

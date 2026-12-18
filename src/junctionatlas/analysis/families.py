@@ -38,6 +38,12 @@ def validate_families(connection: duckdb.DuckDBPyConnection) -> None:
             SELECT family FROM selected GROUP BY family
             HAVING count(DISTINCT study) < 2 OR count(DISTINCT label) <> 1
         """,
+        # Ranking adds the matched-question bonus per family, so exact and related
+        # designs must not share a family and its divisor.
+        "mixed exact and related designs within a family": """
+            SELECT family FROM selected WHERE review <> 'uncertain'
+            GROUP BY family HAVING count(DISTINCT review) > 1
+        """,
         "fewer than two archived samples in an arm": """
             SELECT s.cid, arm.direction
             FROM selected s CROSS JOIN (VALUES ('positive'), ('reference')) arm(direction)

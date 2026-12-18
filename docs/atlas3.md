@@ -30,6 +30,8 @@ For ranking, exclude uncertain studies. Count changes of at least five percentag
 
 Use the same functional candidate set as the coding phase and GTEx long-read layers. Compare a reference coding transcript with either a path replacing intervening sequence with the observed junction or a compatible long-read exon chain. Translate from the projected reference start to the first stop. The latter model can contain multiple changes. The display distinguishes shifted frame, retained phase, alternative or premature termination, missing stops and unresolved predictions. A partial alignment is a window. Previews cover up to four alternatives. Different reference transcripts can give different consequences, and protein abundance or stability cannot be inferred from translation of a reference sequence. Check direct peptide evidence separately.
 
+A comparison requires the focal junction to lie inside the reference coding sequence, after the start codon and before the stop codon. Junctions in untranslated regions or overlapping the start codon are reported as unresolved. References with an internal stop, including selenoproteins, are excluded. A premature stop is defined relative to the projected reference stop. A long-read path with inserted coding sequence can therefore end early and still encode a protein longer than the reference. Compare the reference and predicted lengths before inferring truncation or nonsense-mediated decay.
+
 ## Query and build
 
 Use the existing highlights endpoint with these parameters, or the equivalent Python call.
@@ -42,7 +44,7 @@ atlas.highlights(view="detail", key="chr4:73413583-73418265:+")
 atlas.highlights(view="detail", key="chr1:44214899-44218587:+")
 ```
 
-The keys view accepts up to 100 pipe-delimited stranded keys spanning at most 2 Mb on one chromosome. Global discovery combines independent top-250 lists per known status and evidence tier before applying optional filters. Badge filtering therefore searches the index. For exhaustive queries use DuckDB directly.
+The keys view accepts up to 100 pipe-delimited stranded keys spanning at most 2 Mb on one chromosome. Global discovery stores the exact top 250 for every available order, known status and evidence tier, using the same sort and tie-breaking as the API. Release validation checks every combination against the full index. Badge filters search this index, so they are not exhaustive. ERCC and SIRV spike-in control sequences are excluded from genome-wide discovery but remain available in region queries. For exhaustive queries use DuckDB directly.
 
 | Table or view | Key and contents |
 | --- | --- |

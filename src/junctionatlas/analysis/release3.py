@@ -10,7 +10,7 @@ import duckdb
 from . import require_staging
 from .ingest import PARTS, sha, save_json
 from .release import require, catalog
-from .serving import HighlightQuery, load, compatible
+from .serving import CONTROL_FILTER, ORDERS, TIERS, HighlightQuery, load, compatible
 
 
 def validate(root, parent):
@@ -156,31 +156,36 @@ def validate(root, parent):
             "discovery": "select count(*) from discovery",
         }.items():
             totals[key] = c.execute(sql).fetchone()[0]
-        for order in ("rare", "replicated", "rank"):
-            metric = {
-                "rare": "rare_score",
-                "replicated": "repeat_score",
-                "rank": "rank_score",
-            }[order]
+        # Every genome-wide order must return the exact top 250 of the full
+        # index (identity, ties and zero-score tails), without spike-in controls.
+        for order, sort in ORDERS.items():
             for novel in (True, False):
-                q = HighlightQuery(
-                    view="discover",
-                    order=order,
-                    kind="novel" if novel else "known",
-                    limit=250,
-                )
-                hits = load(c, root, q, {"analysis": "atlas3"})["rows"]
-                require(
-                    len(hits) == 250
-                    and all(a[metric] >= b[metric] for a, b in zip(hits, hits[1:])),
-                    order,
-                )
-                if order != "rank":
-                    scores = c.execute(
-                        f"select {metric} from highlights where known=? order by 1 desc limit 250",
-                        [not novel],
+                for tier in ("", *TIERS):
+                    q = HighlightQuery(
+                        view="discover",
+                        order=order,
+                        kind="novel" if novel else "known",
+                        tier=tier,
+                        limit=250,
+                    )
+                    hits = load(c, root, q, {"analysis": "atlas3"})["rows"]
+                    expected = c.execute(
+                        f"""select chrom,lo,hi,strand from highlights
+                        where known=? and (?='' or tier=?) and not {CONTROL_FILTER}
+                        order by {sort} limit 250""",
+                        [not novel, tier, tier],
                     ).fetchall()
-                    require([r[metric] for r in hits] == [v[0] for v in scores], order)
+                    require(
+                        [(r["chrom"], r["lo"], r["hi"], r["strand"]) for r in hits]
+                        == [tuple(x) for x in expected],
+                        (order, novel, tier),
+                    )
+        require(
+            not c.execute(
+                f"select count(*) from discovery where {CONTROL_FILTER}"
+            ).fetchone()[0],
+            "control sequences in discovery",
+        )
         c.execute("checkpoint")
     print(totals, flush=True)
     sources = [
@@ -193,6 +198,7 @@ def validate(root, parent):
         "concordance.py",
         "ranking3.py",
         "release3.py",
+        "serving.py",
     ]
     inputs = {k: sha(Path(__file__).with_name(k)) for k in sources}
     inputs.update(

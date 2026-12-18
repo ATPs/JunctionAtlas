@@ -211,6 +211,9 @@ REGISTRY_ORDERS = {
         )
     },
 }
+# Spike-in controls (ERCC, SIRV) are excluded from genome-wide discovery lists.
+CONTROL_SEQUENCES = r"^(ERCC-[0-9]+|SIRV[0-9]+)$"
+CONTROL_FILTER = f"regexp_matches(chrom, '{CONTROL_SEQUENCES}')"
 EXACT = "chrom=? AND lo=? AND hi=? AND strand=?"
 CID_MATCH = "CAST(cid AS VARCHAR)=?"
 

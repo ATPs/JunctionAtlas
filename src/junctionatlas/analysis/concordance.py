@@ -11,6 +11,7 @@ import numpy as np
 
 from . import require_staging
 from .ingest import PARTS, save_json, sha
+from .abundance import partition_inputs
 from .longitudinal import _collect, _units
 
 
@@ -117,13 +118,18 @@ def build(root, scratch, samples, workers):
     def one(part):
         mark = root / "base" / part / "families.json"
         dest = folder / f"{part}.parquet"
+        part_inputs = inputs + partition_inputs(root, part)
         if (
             mark.exists()
-            and json.loads(mark.read_text())["inputs"] == inputs
+            and json.loads(mark.read_text())["inputs"] == part_inputs
             and dest.exists()
         ):
             return
         start = time.monotonic()
+        if json.loads((scratch / part / "ingest.json").read_text()) != json.loads(
+            (root / "base" / part / "ingest.json").read_text()
+        ):
+            raise ValueError(f"Mismatched ingest markers in {part}")
         counts = _collect(scratch / part, lookup)
         with duckdb.connect(config={"threads": 5, "memory_limit": "30GB"}) as c:
             c.execute("set enable_progress_bar=false")
@@ -135,7 +141,7 @@ def build(root, scratch, samples, workers):
         save_json(
             mark,
             dict(
-                inputs=inputs,
+                inputs=part_inputs,
                 seconds=time.monotonic() - start,
                 rows=n,
                 counts=counts.num_rows,
