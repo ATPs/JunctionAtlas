@@ -71,6 +71,14 @@ export const ATLAS2_ORDERS = {
   position: 'Genomic position',
 };
 
+export const ATLAS3_RANKINGS = {
+  rank: 'Importance score',
+  rare: 'Rare and specific',
+  replicated: 'Replicated differences',
+};
+
+export const ATLAS3_ORDERS = {...ATLAS3_RANKINGS, ...ATLAS2_ORDERS};
+
 export const SITE_LABELS = {
   donor: 'Donor usage (5′)',
   acceptor: 'Acceptor usage (3′)',

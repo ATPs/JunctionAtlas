@@ -141,6 +141,11 @@ ATLAS2_COLUMNS = {
         "large_effects",
     ),
 }
+ATLAS3_SUMMARY = ATLAS2_SUMMARY + ("rare_score", "repeat_score", "finding")
+ATLAS3_COLUMNS = {
+    **ATLAS2_COLUMNS,
+    **dict.fromkeys(("region", "discover", "detail", "keys"), ATLAS3_SUMMARY),
+}
 ADVANCED_COLUMNS = {
     "longitudinal": (
         "site",
@@ -180,6 +185,8 @@ POSITION = "chrom, lo, hi, strand, site, cid"
 SUPPORT = "n4 DESC NULLS LAST, reads DESC NULLS LAST"
 EFFECT = "abs(delta) DESC NULLS LAST, adjusted ASC NULLS LAST"
 ORDERS = {
+    "rare": f"rare_score DESC,rank_score DESC,{POSITION}",
+    "replicated": f"repeat_score DESC,rank_score DESC,{POSITION}",
     "rank": f"rank_score DESC NULLS LAST, {POSITION}",
     "support": f"{SUPPORT}, {POSITION}",
     "effect": f"{EFFECT}, {POSITION}",
@@ -224,6 +231,7 @@ class HighlightQuery:
     hi: int | str | None = None
     strand: str = ""
     key: str = ""
+    keys: str = ""
     cid: str = ""
     q: str = ""
     kind: str = ""
@@ -239,9 +247,9 @@ class HighlightQuery:
     registry_sort: str = "-results"
 
     def __post_init__(self):
-        if not isinstance(self.view, str) or self.view not in COLUMNS:
+        if not isinstance(self.view, str) or self.view not in ATLAS3_COLUMNS:
             raise QueryError(
-                "Choose region, discover, registry, comparison, detail, profiles or effects."
+                "Choose region, keys, discover, registry, comparison, detail, profiles or effects."
             )
         if self.kind not in ("", "known", "novel"):
             raise QueryError("Choose known or novel junctions.")
@@ -253,7 +261,25 @@ class HighlightQuery:
         if self.tier not in ("", *TIERS):
             raise QueryError("Choose an available evidence tier.")
 
-        if self.view == "region":
+        if self.view == "keys":
+            if (
+                not isinstance(self.keys, str)
+                or len(self.keys) > 12899
+                or not 1 <= len(self.keys.split("|")) <= 100
+            ):
+                raise QueryError("Choose up to 100 junctions.")
+            items = [parse_region(x) for x in self.keys.split("|")]
+            if any(
+                k["strand"] not in ("+", "-") or k["chrom"] != items[0]["chrom"]
+                for k in items
+            ):
+                raise QueryError("Choose stranded junctions on one chromosome.")
+            object.__setattr__(self, "chrom", items[0]["chrom"])
+            object.__setattr__(self, "lo", min(k["lo"] for k in items))
+            object.__setattr__(self, "hi", max(k["hi"] for k in items))
+            if self.hi - self.lo + 1 > MAX_SPAN:
+                raise RegionTooLarge("Choose junctions within 2 Mb.")
+        elif self.view == "region":
             if not isinstance(self.chrom, str) or not re.fullmatch(
                 r"[a-zA-Z0-9_.-]{1,100}", self.chrom
             ):
@@ -323,7 +349,7 @@ def release_manifest(path):
         manifest.get("status") != "PASS"
         or type(manifest.get("schema")) is not int
         or manifest["schema"] != 1
-        or manifest.get("analysis") not in ("atlas1", "atlas2")
+        or manifest.get("analysis") not in ("atlas1", "atlas2", "atlas3")
         or not isinstance(manifest.get("sources"), dict)
         or not manifest["sources"]
     ):
@@ -465,7 +491,7 @@ def _exact(connection, web, partition, query, columns):
     summary = _read(
         connection,
         region,
-        columns["detail"],
+        columns["detail"] + (("jid",) if columns is ATLAS3_COLUMNS else ()),
         EXACT,
         coords,
         ORDERS["rank"],
@@ -492,7 +518,15 @@ def _exact(connection, web, partition, query, columns):
         effects=effects,
         competitors=_competitors(connection, region, query, coords),
     )
-    if columns is ATLAS2_COLUMNS:
+    if columns is ATLAS3_COLUMNS and summary:
+        from . import findings
+
+        output.update(
+            findings.load(
+                connection, web, partition, coords, summary[0].pop("jid"), summary[0]
+            )
+        )
+    if columns is not COLUMNS:
         output["functional"] = []
         if (web / "functional" / partition).is_file():
             from . import functional
@@ -512,6 +546,8 @@ def _exact(connection, web, partition, query, columns):
                 )
             except Unavailable:
                 output[name] = []
+    if columns is ATLAS3_COLUMNS and summary:
+        findings.paired_intervals(output)
     return output
 
 
@@ -581,8 +617,15 @@ def _registry(connection, path, query, atlas2):
 def load(connection, root, query, manifest=None):
     """The caller holds the public API's bounded read-only connection slot."""
     web = root / "web"
-    atlas2 = bool(manifest and manifest["analysis"] == "atlas2")
-    columns = ATLAS2_COLUMNS if atlas2 else COLUMNS
+    atlas3 = bool(manifest and manifest["analysis"] == "atlas3")
+    atlas2 = atlas3 or bool(manifest and manifest["analysis"] == "atlas2")
+    columns = ATLAS3_COLUMNS if atlas3 else ATLAS2_COLUMNS if atlas2 else COLUMNS
+    if query.order in ("rare", "replicated") and (
+        not atlas3 or query.view not in ("region", "discover")
+    ):
+        raise QueryError(
+            "This ranking requires Atlas 3 regional or genome-wide results."
+        )
     if query.view in ("registry", "comparison"):
         registry = root / "comparisons.parquet"
         if query.view == "registry":
@@ -618,6 +661,29 @@ def load(connection, root, query, manifest=None):
             )
         )
     partition = f"{query.chrom if query.chrom in PARTITIONS else 'other'}.parquet"
+    if query.view == "keys":
+        if not atlas3:
+            return dict(rows=[])
+        items = [parse_region(k) for k in query.keys.split("|")]
+        placeholders = ",".join(["(?,?,?)"] * len(items))
+        args = [
+            query.chrom,
+            query.lo,
+            query.hi,
+            *[k[col] for k in items for col in ("lo", "hi", "strand")],
+        ]
+        return dict(
+            rows=_read(
+                connection,
+                web / "region" / partition,
+                columns["keys"],
+                f"chrom=? and lo between ? and ? and (lo,hi,strand) in ({placeholders})",
+                args,
+                ORDERS["position"],
+                len(items),
+                sparse=True,
+            )
+        )
     if query.view == "region":
         where = "chrom=? AND lo BETWEEN ? AND ? AND hi<=?"
         values = [query.chrom, query.lo, query.hi, query.hi]
@@ -661,7 +727,13 @@ def response(query, data=None, manifest=None):
 def to_tsv(payload):
     """Serialize a bounded highlights result with a stable header and provenance."""
     output = StringIO(newline="")
-    schema = ATLAS2_COLUMNS if payload["analysis"] == "atlas2" else COLUMNS
+    schema = (
+        ATLAS3_COLUMNS
+        if payload["analysis"] == "atlas3" or payload["view"] == "keys"
+        else ATLAS2_COLUMNS
+        if payload["analysis"] == "atlas2"
+        else COLUMNS
+    )
     columns = schema[payload["view"]]
     writer = csv.writer(output, delimiter="\t", lineterminator="\n")
     writer.writerow((*columns, "analysis", "reference", "scope"))

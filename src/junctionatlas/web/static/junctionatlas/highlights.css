@@ -1,5 +1,290 @@
 /* Precomputed human splicing highlights, global discovery & comparison browser */
 
+.ja-atlas3-rankings {
+  padding: 10px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.ja-atlas3-rankings .ja-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+
+.ja-atlas3-rankings .ja-seg-btn {
+  min-height: 37px;
+}
+
+.ja-atlas3-findings:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+
+.ja-atlas3-finding {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--green-border);
+  border-inline-start: 4px solid var(--green);
+  border-radius: var(--radius-md);
+  background: linear-gradient(120deg, var(--green-soft), var(--surface) 72%);
+}
+
+.ja-atlas3-finding h3 {
+  margin: 0;
+  color: var(--green-hover);
+  font-size: 13px;
+}
+
+.ja-atlas3-finding p {
+  margin: 0 0 3px;
+  color: var(--ink-strong);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.ja-atlas3-finding a {
+  margin-top: auto;
+  font-size: 12.5px;
+}
+
+.ja .ja-atlas3-row-finding {
+  min-width: 190px;
+  width: 22rem;
+  white-space: normal;
+}
+
+.ja .ja-atlas3-row-finding .ja-link {
+  text-align: start;
+  white-space: normal;
+}
+
+.ja-atlas3-details,
+#ja-global-usage,
+#ja-global-support {
+  scroll-margin-top: calc(var(--ja-tabs-h, 44px) + 16px);
+}
+
+.ja-atlas3-details > :not(summary) {
+  margin: 10px 0 0;
+}
+
+.ja-atlas3-details .ja-atlas3-table {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ja-atlas3-table tbody th {
+  font-weight: 650;
+  text-align: start;
+}
+
+.ja-atlas3-counts small,
+.ja-atlas3-study-design small,
+.ja-atlas3-study-design a,
+.ja-family-review {
+  display: block;
+}
+
+.ja-atlas3-study-design {
+  min-width: 13rem;
+  max-width: 24rem;
+  white-space: normal;
+  text-align: start;
+}
+
+.ja-family-review {
+  font-family: var(--font-sans, sans-serif);
+  color: var(--sub);
+}
+
+.ja-family-card,
+.ja-protein-model,
+.ja-atlas3-breadth {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  background: var(--surface);
+}
+
+.ja-family-card h4,
+.ja-protein-model h4,
+.ja-atlas3-breadth h4 {
+  margin: 0 0 6px;
+}
+
+.ja-atlas3-breadth p {
+  margin: 8px 0 0;
+}
+
+.ja-family-tally {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ja-family-tally li {
+  padding: 3px 8px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.ja-family-card [data-direction="positive"] {
+  --effect-color: #0b6d5b;
+}
+
+.ja-family-card [data-direction="negative"] {
+  --effect-color: #9d442b;
+}
+
+.ja-family-card [data-direction="neutral"] {
+  --effect-color: #415d86;
+}
+
+.ja-family-card [data-direction="missing"] {
+  --effect-color: #5a6878;
+}
+
+.ja-family-tally li,
+.ja-family-estimate > :last-child {
+  color: var(--effect-color);
+}
+
+.ja-family-forest {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  margin: 10px 0 12px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ja-family-axis,
+.ja-family-estimate {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, 5fr) minmax(76px, 1fr);
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+}
+
+.ja-family-axis {
+  font-weight: 650;
+}
+
+.ja-family-axis-labels {
+  display: flex;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+
+.ja-family-estimate > span {
+  overflow-wrap: anywhere;
+}
+
+.ja-family-track {
+  position: relative;
+  height: 20px;
+  border-inline: 1px solid var(--border);
+  background:
+    linear-gradient(to right, transparent calc(50% - .5px), #718293 calc(50% - .5px), #718293 calc(50% + .5px), transparent calc(50% + .5px)),
+    linear-gradient(to bottom, transparent calc(50% - .5px), #d2dbe1 calc(50% - .5px), #d2dbe1 calc(50% + .5px), transparent calc(50% + .5px));
+}
+
+.ja-family-estimate[data-direction="missing"] .ja-family-track {
+  opacity: 0.35;
+}
+
+.ja-family-point,
+.ja-family-interval {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--effect-color);
+}
+
+.ja-family-point {
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+
+.ja-family-interval {
+  min-width: 1px;
+  height: 2px;
+}
+
+.ja-protein-model h4 small {
+  margin-inline-start: 8px;
+}
+
+.ja-aa-alignment {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background: var(--surface-tint);
+}
+
+.ja-aa-alignment code {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 2px 12px;
+  color: var(--ink-strong);
+  white-space: pre;
+}
+
+.ja-aa-label,
+.ja-aa-match {
+  color: var(--sub);
+}
+
+.ja-atlas3-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  margin: 10px 0 0;
+}
+
+.ja-atlas3-metrics dt {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.ja-atlas3-metrics dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+@media (max-width: 520px) {
+  .ja-atlas3-rankings .ja-seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ja-family-axis,
+  .ja-family-estimate {
+    grid-template-columns: minmax(66px, 1fr) minmax(0, 2fr) minmax(48px, 1fr);
+    gap: 6px;
+  }
+
+  .ja-family-axis-labels {
+    font-size: 10px;
+  }
+}
+
 /* Top-level Atlas Global Evidence Bar (available even without an initial locus) */
 .ja-atlas-nav {
   display: flex;

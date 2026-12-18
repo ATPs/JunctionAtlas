@@ -32,7 +32,7 @@ def sha(path):
 def library(name, scratch):
     source = Path(__file__).with_name(name + ".cpp")
     key = sha(source)[:16]
-    if name == "discovery":
+    if name in ("discovery", "abundance", "concordance"):
         key += sha(source.with_name("reduce.cpp"))[:16]
     lib = scratch / (name + key + ".so")
     if not lib.exists():

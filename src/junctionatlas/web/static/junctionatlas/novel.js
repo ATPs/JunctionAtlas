@@ -13,6 +13,7 @@ import {
   sortableHead,
   topStudyCell,
 } from './dom.js';
+import {fetchHighlights, hlKey} from './highlights-api.js';
 import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, viewportControls} from './zoom.js';
 
@@ -49,6 +50,9 @@ export function novelBrowser({$, api, request, inspect}) {
   let activeKey = null;
   let loadedSig = null;
   let sort = '';
+  let withFindings = false;
+  let findings = new Map();
+  let findingsRequest;
   const filterBox = $('novel-filters');
   const FILTERS = ['motif', 'snaptron', 'compare_detected', 'min_studies', 'min_length', 'max_length'];
   const filterField = name => filterBox.querySelector(`[name="${name}"]`);
@@ -137,9 +141,11 @@ export function novelBrowser({$, api, request, inspect}) {
     const isGtex = data.query.cohort === 'gtex';
     const cancer = data.cohorts[0].group_field === 'cancer_type';
     const breadthHeader = isGtex ? 'Donors' : cancer ? 'Cancer types' : 'Recurrent / all studies';
+    const showFindings = findings.size > 0;
     const thead = sortableHead(
       [
         {label: `Intron · ${data.location.chrom}`, sort: 'position', first: 'asc'},
+        ...(showFindings ? [{label: 'Global finding', align: 'left'}] : []),
         {label: 'Length', sort: 'length'},
         {label: 'Splice sites', sort: 'site_class', first: 'asc'},
         {label: data.version.assembly === 'GRCm39' ? 'mm10 motifs' : 'Motifs'},
@@ -158,7 +164,7 @@ export function novelBrowser({$, api, request, inspect}) {
     const tbody = el('tbody');
     const term = filterField('text').value.trim().toLowerCase();
     const rows = term
-      ? data.rows.filter(r => `${r.key} ${pos(r)} ${CLASSES[r.site_class] || ''} ${r.top_study?.label || ''} ${r.top_study?.title || ''}`.toLowerCase().includes(term))
+      ? data.rows.filter(r => `${r.key} ${pos(r)} ${CLASSES[r.site_class] || ''} ${r.top_study?.label || ''} ${r.top_study?.title || ''} ${findings.get(r.key) || ''}`.toLowerCase().includes(term))
       : data.rows;
     if (!rows.length) {
       container.replaceChildren(el('div', {className: 'ja-empty-card'}, `No candidates on this page match “${term}”.`));
@@ -168,6 +174,7 @@ export function novelBrowser({$, api, request, inspect}) {
       const primary = row.tracks[0];
       const breadth = isGtex ? fmt(primary.donors) : cancer ? fmt(primary.group_count) : `${fmt(primary.repeated)} / ${fmt(primary.studies)}`;
       const color = COLORS[row.site_class] || '#3a5768';
+      const finding = findings.get(row.key);
       const tr = el(
         'tr',
         {
@@ -183,6 +190,8 @@ export function novelBrowser({$, api, request, inspect}) {
           null,
           el('button', {type: 'button', className: 'ja-link ja-mono'}, pos(row)),
         ),
+        showFindings ? el('td', {className: 'ja-left ja-atlas3-row-finding'},
+          finding ? el('button', {type: 'button', className: 'ja-link'}, finding) : '—') : null,
         el('td', {className: 'ja-muted'}, fmtSpan(row.lo, row.hi)),
         el(
           'td',
@@ -211,6 +220,23 @@ export function novelBrowser({$, api, request, inspect}) {
       tbody.append(tr);
     });
     container.replaceChildren(el('table', {className: 'ja-table'}, thead, tbody));
+  }
+
+  async function annotatePage(result) {
+    const keys = result.rows.filter(row => row.strand === '+' || row.strand === '-').map(row => row.key);
+    if (!withFindings || !keys.length) return;
+    const ctrl = new AbortController();
+    findingsRequest = ctrl;
+    try {
+      const annotations = await fetchHighlights(api, {view: 'keys', keys: keys.join('|')}, ctrl.signal);
+      if (findingsRequest !== ctrl || data !== result || !annotations.available) return;
+      findings = new Map((annotations.rows || []).filter(row => row.finding).map(row => [hlKey(row), row.finding]));
+      renderTable();
+    } catch (error) {
+      if (error.name !== 'AbortError') findings.clear();
+    } finally {
+      if (findingsRequest === ctrl) findingsRequest = null;
+    }
   }
 
   function signature(nextPage) {
@@ -249,6 +275,9 @@ export function novelBrowser({$, api, request, inspect}) {
     resetBtn.textContent = filterCount ? `Reset filters (${filterCount})` : 'Reset filters';
     data = null;
     loadedSig = null;
+    findingsRequest?.abort();
+    findingsRequest = null;
+    findings.clear();
     status.replaceChildren(el('span', {className: 'ja-loading-inline'}, 'Checking splice boundaries against the selected reference…'));
     for (const id of ['novel-arcs', 'novel-caption', 'novel-table', 'novel-pages', 'novel-download']) {
       $(id).replaceChildren();
@@ -281,6 +310,7 @@ export function novelBrowser({$, api, request, inspect}) {
       $('novel-download').replaceChildren(downloadGroup(api, params, 'Export candidates'));
       draw();
       renderTable();
+      annotatePage(data);
       renderPager($('novel-pages'), data.total, page, params.size, n => load(n));
     } catch (error) {
       renderFailure(status, error);
@@ -326,7 +356,9 @@ export function novelBrowser({$, api, request, inspect}) {
   };
   updateWeightReadout();
 
-  return (state, selectedRow) => {
+  return (state, selectedRow, showFindings = false) => {
+    const findingsChanged = showFindings !== withFindings;
+    withFindings = showFindings;
     activeKey = selectedRow?.key || null;
     const changed = current !== state;
     if (changed) {
@@ -347,6 +379,13 @@ export function novelBrowser({$, api, request, inspect}) {
     const option = order.querySelector('[value="recurrence"]');
     option.disabled = studiesCtrl.disabled;
     if (option.disabled && order.value === 'recurrence') order.value = 'support';
+    if (!changed && findingsChanged && data) {
+      if (withFindings) annotatePage(data);
+      else {
+        findingsRequest?.abort();
+        findings.clear();
+      }
+    }
     load(page);
   };
 }

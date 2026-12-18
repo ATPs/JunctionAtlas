@@ -247,6 +247,7 @@ def highlights(request):
             "hi",
             "strand",
             "key",
+            "keys",
             "cid",
             "q",
             "kind",

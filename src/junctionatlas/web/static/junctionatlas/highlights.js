@@ -16,6 +16,8 @@ import {
   BADGE_META,
   ATLAS2_BADGES,
   ATLAS2_ORDERS,
+  ATLAS3_ORDERS,
+  ATLAS3_RANKINGS,
   ORDERS,
   TIERS,
   badgeList,
@@ -33,6 +35,7 @@ import {
   hlMotifBadge,
   parseBadges,
 } from './highlights-api.js';
+import {atlas3Evidence} from './atlas3-evidence.js';
 import {
   comparisonForestPlot,
   competingSpliceGraph,
@@ -51,12 +54,27 @@ const IMPORTANCE_PARTS = [
 
 const ATLAS2_STATISTICS = 'Adjusted P values use Benjamini–Hochberg within each comparison. These are model-based screens. Small or highly skewed groups can give unreliable P values. Exploratory differences start at 5 percentage points.';
 
-function rankingOrders(data) {
-  return data?.analysis === 'atlas2' ? ATLAS2_ORDERS : ORDERS;
+function hasTiers(data) {
+  return ['atlas2', 'atlas3'].includes(data?.analysis);
+}
+
+function rankingOrders(data, comparisons = false) {
+  if (data?.analysis === 'atlas3' && !comparisons) return ATLAS3_ORDERS;
+  return hasTiers(data) ? ATLAS2_ORDERS : ORDERS;
+}
+
+const ATLAS3_ORDER_NOTES = {
+  rare: 'Ranks concentrated detection among fewer supporting studies using detections at ≥4 reads, repeated units and contrast strength.',
+  replicated: 'Ranks usage changes of at least 5 percentage points in the same direction across two or more studies with covered arms and repeated focal and competing reads. Scores above 50 indicate matched questions. Related contexts score up to 50 and remain exploratory. Small cohorts, disagreement and missing coverage reduce the score.',
+};
+
+function rankingNote(data, order) {
+  const note = data?.analysis === 'atlas3' && ATLAS3_ORDER_NOTES[order];
+  return note ? el('p', {className: 'ja-muted'}, note) : null;
 }
 
 function tierSelect(data, tier, change) {
-  if (data?.analysis !== 'atlas2') return null;
+  if (!hasTiers(data)) return null;
   return el('label', null, 'Evidence tier', el('select', {'aria-label': 'Evidence tier', onChange: e => change(e.target.value)},
     el('option', {value: ''}, 'All tiers'),
     ...TIERS.map(label => el('option', {value: label, selected: label === tier}, label)),
@@ -97,7 +115,8 @@ function updateLocalResults(container, next, countText, splitText) {
   if (!current) return false;
   current.replaceWith(next);
   container.querySelector('[data-result-count]').textContent = countText;
-  container.querySelector('[data-split-count]').textContent = splitText;
+  const split = container.querySelector('[data-split-count]');
+  if (split) split.textContent = splitText;
   return true;
 }
 
@@ -214,11 +233,14 @@ function createSummaryTable({
   onOpenGene = null,
   onOpenComparison = null,
   comparison = null,
+  order = '',
   tableState = {},
 }) {
   let {sort = '', page = 1} = tableState;
   const container = el('div', {className: 'ja-hl-table-wrap'});
   const showImportance = rows.some(r => r.tier);
+  const scoreField = {rare: 'rare_score', replicated: 'repeat_score'}[order];
+  const showFinding = mode === 'novel' && rows.some(r => r.finding);
 
   const getters = {
     position: r => `${r.chrom}:${String(r.lo).padStart(12, '0')}:${String(r.hi).padStart(12, '0')}`,
@@ -236,6 +258,7 @@ function createSummaryTable({
     studies: r => r.studies,
     replicated: r => r.replicated_studies,
     competitors: r => r.competitors,
+    mode_score: r => r[scoreField],
   };
 
   function columnsForMode() {
@@ -243,6 +266,7 @@ function createSummaryTable({
       ...(showSymbol ? [{label: 'Locus', sort: 'symbol', first: 'asc', align: 'left'}] : []),
       {label: 'Intron', sort: 'position', first: 'asc', align: 'left'},
       ...(showImportance ? [{label: 'Importance', sort: 'rank', title: 'Composite score out of 100 and evidence tier'}] : []),
+      ...(scoreField ? [{label: ATLAS3_RANKINGS[order], sort: 'mode_score'}] : []),
     ];
     if (mode === 'comparison') {
       return [
@@ -260,6 +284,7 @@ function createSummaryTable({
     if (mode === 'novel') {
       return [
         ...lead,
+        ...(showFinding ? [{label: 'Finding', align: 'left'}] : []),
         {label: 'Splice sites', align: 'left'},
         {label: 'Motif', align: 'left'},
         {label: 'Badges', align: 'left'},
@@ -362,6 +387,11 @@ function createSummaryTable({
         ];
       } else if (mode === 'novel') {
         restCells = [
+          ...(showFinding ? [el('td', {className: 'ja-left ja-atlas3-row-finding'},
+            r.finding && onInspectJunction
+              ? el('button', {type: 'button', className: 'ja-link', onClick: e => { e.stopPropagation(); onInspectJunction(r); }}, r.finding)
+              : r.finding || '—',
+          )] : []),
           el('td', {className: 'ja-left'}, el('span', {className: 'ja-badge ja-badge-novel'}, fmtSiteClass(r))),
           el('td', {className: 'ja-left'}, hlMotifBadge(r.motif, r.strand)),
           el('td', {className: 'ja-left'}, badgeList(r.badges, {max: 3, compact: true})),
@@ -419,6 +449,7 @@ function createSummaryTable({
             el('strong', {className: 'ja-mono'}, fmtScore(r.rank_score)),
             r.tier ? el('small', {className: 'ja-muted ja-hl-block-sub'}, screenTier(r)) : null,
           ) : null,
+          scoreField ? el('td', {className: 'ja-mono'}, fmtScore(r[scoreField])) : null,
           ...restCells,
         ),
       );
@@ -609,15 +640,15 @@ export function renderLocusHighlightsStrip(container, data, actions = {}) {
 // ---------------------------------------------------------------------------
 // 2. Locus Highlights Tab Controller
 // ---------------------------------------------------------------------------
-export function createLocusHighlightsPanel(container, {api, onInspectJunction, onOpenComparison}) {
+export function createLocusHighlightsPanel(container, {api, onInspectJunction, onOpenComparison, onOrderChange, onlyNovel = false}) {
   let locus = null;
-  let kindMode = 'split'; // 'split' | 'known' | 'novel'
+  let kindMode = onlyNovel ? 'novel' : 'split';
   let badge = '';
   let tier = '';
   let order = 'rank';
   let limit = 100;
   let filterText = '';
-  let showVolcano = true;
+  let showVolcano = !onlyNovel;
   let lastData = null;
   let dataQuery = null;
   let lastKey = null;
@@ -655,7 +686,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
     const allRows = lastData.rows || [];
     const filtered = term
       ? allRows.filter(r =>
-          `${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.arm_a || ''} ${r.arm_b || ''} ${r.cid || ''} ${r.peak_label || ''} ${r.site_class || ''}`
+          `${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.arm_a || ''} ${r.arm_b || ''} ${r.cid || ''} ${r.peak_label || ''} ${r.site_class || ''} ${r.finding || ''}`
             .toLowerCase().includes(term))
       : allRows;
 
@@ -692,11 +723,16 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
     const controls = el(
       'div',
       {className: 'ja-hl-controls'},
-      kindSeg,
-      el('label', null, 'Order by', el('select', {
+      onlyNovel ? null : kindSeg,
+      onlyNovel ? null : el('label', null, 'Order by', el('select', {
         'aria-label': 'Order by',
         value: order,
-        onChange: e => { order = e.target.value; load(); },
+        onChange: e => {
+          order = e.target.value;
+          onOrderChange?.(order);
+          tables = {known: {}, novel: {}};
+          load();
+        },
       }, ...Object.entries(rankingOrders(lastData)).map(([k, lbl]) => el('option', {value: k, selected: k === order}, lbl)))),
       tierSelect(lastData, tier, next => { tier = next; load(); }),
       el('label', null, 'Max rows', el('select', {
@@ -733,7 +769,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           selectedKey: lastKey,
           filename: `junctionatlas-locus-volcano-${locus?.symbol || locus?.chrom || 'region'}.svg`,
           height: 290,
-          materialPp: lastData.analysis === 'atlas2' ? 5 : 10,
+          materialPp: hasTiers(lastData) ? 5 : 10,
         })
       : null;
 
@@ -748,6 +784,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           createSummaryTable({
             rows: knownRows,
             mode: 'known',
+            order,
             tableState: tables.known,
             selectedKey: lastKey,
             onInspectJunction,
@@ -762,6 +799,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           createSummaryTable({
             rows: novelRows,
             mode: 'novel',
+            order,
             tableState: tables.novel,
             selectedKey: lastKey,
             onInspectJunction,
@@ -776,6 +814,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           createSummaryTable({
             rows: targetRows,
             mode: kindMode,
+            order,
             tableState: tables[kindMode],
             selectedKey: lastKey,
             onInspectJunction,
@@ -791,7 +830,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       el('section', {className: 'ja-card-surface ja-hl-panel-card'},
         el('div', {className: 'ja-bar'},
           el('div', null,
-            el('h2', null, `Precomputed splicing highlights · ${locus?.symbol || `${locus?.chrom}:${fmt(locus?.lo)}–${fmt(locus?.hi)}`}`),
+            el('h2', null, `${onlyNovel ? 'Ranked novel candidates' : 'Precomputed splicing highlights'} · ${locus?.symbol || `${locus?.chrom}:${fmt(locus?.lo)}–${fmt(locus?.hi)}`}`),
             el('div', {className: 'ja-hl-meta-line'},
               provenancePill(lastData, 'Independent from cohort filters'),
               el('span', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
@@ -799,8 +838,9 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           ),
         ),
         controls,
+        rankingNote(lastData, order),
         renderBadgeFilterBar(badge, countsMap, next => { badge = next; load(); },
-          lastData.analysis === 'atlas2' ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
+          hasTiers(lastData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
         results,
       ),
     );
@@ -845,7 +885,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       locus = nextLocus;
       lastKey = selectedKey;
       if (locusChanged || preset.reset) {
-        kindMode = 'split';
+        kindMode = onlyNovel ? 'novel' : 'split';
         badge = '';
         tier = '';
         order = 'rank';
@@ -856,7 +896,10 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       if (preset.kind) kindMode = preset.kind;
       if (preset.badge !== undefined) badge = preset.badge;
       if (preset.tier !== undefined) tier = preset.tier;
-      if (preset.order) order = preset.order;
+      if (preset.order && preset.order !== order) {
+        order = preset.order;
+        tables = {known: {}, novel: {}};
+      }
       if (initialData && kindMode === 'split' && !badge && !tier && order === 'rank' && limit <= LOCUS_PREVIEW_LIMIT) {
         controller?.abort();
         controller = null;
@@ -1007,7 +1050,9 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
 
   if (!summary && !profiles.length && !effects.length && !competitors.length
     && !detailData.context?.length && !detailData.functional?.length
-    && !detailData.longitudinal?.length && !detailData.hcc_meta?.length) {
+    && !detailData.longitudinal?.length && !detailData.hcc_meta?.length
+    && !detailData.protein?.length && !detailData.abundance?.length
+    && !detailData.abundance_changes?.length && !detailData.abundance_breadth && !detailData.families?.length) {
     container.hidden = false;
     container.replaceChildren(
       el('section', {className: 'ja-card-surface ja-hl-ev-empty'},
@@ -1033,7 +1078,7 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
   const defaultTab = vizTabs.find(t => t.count > 0)?.id || 'heatmap';
   let activeViz = defaultTab;
 
-  const vizStage = el('div', {className: 'ja-hl-viz-stage'});
+  const vizStage = el('div', {className: 'ja-hl-viz-stage', id: 'ja-global-usage', tabIndex: -1});
   const tabBtns = vizTabs.map(t =>
     el('button', {
       type: 'button',
@@ -1214,7 +1259,7 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
             ? el('div', {className: 'ja-hl-ev-meta'},
                 el('span', {className: `ja-badge ${summary.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, fmtSiteClass(summary)),
                 hlMotifBadge(summary.motif, summary.strand),
-                summary.rank_score != null && detailData.analysis !== 'atlas2' ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'}, `Rank ${fmtScore(summary.rank_score)}`) : null,
+                summary.rank_score != null && !hasTiers(detailData) ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'}, `Rank ${fmtScore(summary.rank_score)}`) : null,
                 badgeList(summary.badges, {max: 8}),
               )
             : null,
@@ -1227,12 +1272,13 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
       importanceBreakdown(summary),
       topContrastBanner,
       el('p', {className:'ja-muted'}, 'Support counts use ≥4 reads per record. Profiles pool records within each analysis unit. Effects show A minus B. Cassette values estimate inclusion from three junctions, anchored to the skipping intron. The plots and downloads show ranked subsets.'),
-      detailData.analysis === 'atlas2' ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
+      hasTiers(detailData) ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
+      atlas3Evidence(detailData, onOpenComparison),
       structuralEvidence(detailData, onInspectJunction),
       functionalEvidence(detailData.functional?.[0]),
       advancedEvidence(detailData),
       summary
-        ? el('div', {className: 'ja-hl-ev-overview'}, statTiles, supportLadder(summary))
+        ? el('div', {className: 'ja-hl-ev-overview', id: 'ja-global-support', tabIndex: -1}, statTiles, supportLadder(summary))
         : null,
       el('div', {className: 'ja-hl-subtabs', role: 'tablist', 'aria-label': 'Global evidence visualizations'}, ...tabBtns),
       vizStage,
@@ -1361,7 +1407,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     const allRows = discData.rows || [];
     const filtered = term
       ? allRows.filter(r =>
-          `${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.arm_a || ''} ${r.arm_b || ''} ${r.peak_label || ''} ${r.cid || ''}`
+          `${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.arm_a || ''} ${r.arm_b || ''} ${r.peak_label || ''} ${r.cid || ''} ${r.finding || ''}`
             .toLowerCase().includes(term))
       : allRows;
     const knownRows = filtered.filter(r => r.known);
@@ -1406,7 +1452,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       kindSeg,
       el('label', null, 'Order by', el('select', {
         'aria-label': 'Order by',
-        onChange: e => { discOrder = e.target.value; loadDiscover(); },
+        onChange: e => {
+          discOrder = e.target.value;
+          discTables.known = {};
+          discTables.novel = {};
+          onStateChange?.({tab: 'discover', order: discOrder});
+          loadDiscover();
+        },
       }, ...Object.entries(rankingOrders(discData)).map(([k, lbl]) => el('option', {value: k, selected: k === discOrder}, lbl)))),
       tierSelect(discData, discTier, next => { discTier = next; loadDiscover(); }),
       el('label', null, 'Limit', el('select', {
@@ -1441,7 +1493,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           onSelect: onInspectJunction,
           filename: 'junctionatlas-discover-volcano.svg',
           height: 300,
-          materialPp: discData.analysis === 'atlas2' ? 5 : 10,
+          materialPp: hasTiers(discData) ? 5 : 10,
         })
       : null;
 
@@ -1456,6 +1508,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           createSummaryTable({
             rows: knownRows,
             mode: 'known',
+            order: discOrder,
             tableState: discTables.known,
             showSymbol: true,
             onInspectJunction,
@@ -1471,6 +1524,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           createSummaryTable({
             rows: novelRows,
             mode: 'novel',
+            order: discOrder,
             tableState: discTables.novel,
             showSymbol: true,
             onInspectJunction,
@@ -1485,6 +1539,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           createSummaryTable({
             rows: discKind === 'known' ? knownRows : novelRows,
             mode: discKind,
+            order: discOrder,
             tableState: discTables[discKind],
             showSymbol: true,
             onInspectJunction,
@@ -1506,9 +1561,10 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           ),
         ),
         controls,
+        rankingNote(discData, discOrder),
         el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
         renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; loadDiscover(); },
-          discData.analysis === 'atlas2' ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
+          hasTiers(discData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
         results,
       ),
     );
@@ -1545,7 +1601,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   // ---- Comparisons view (Registry + Selected Comparison) ----
   function renderRegistryCard() {
     const allRows = regData?.rows || [];
-    const paged = meta.analysis === 'atlas2';
+    const paged = hasTiers(meta);
     const sources = paged ? regData?.facets?.source || [] : [...new Set(allRows.map(r => r.source).filter(Boolean))].sort();
     const designs = [...new Set(allRows.map(r => r.design).filter(Boolean))].sort();
     if (!paged && !sources.includes(regSource)) regSource = 'all';
@@ -1764,7 +1820,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
               def.n_matched > 0 ? el('span', {className: 'ja-meta-chip'}, `${fmt(def.n_matched)} matched units`) : null,
             ),
             def.eligibility_note ? el('p', {className: 'ja-muted'}, def.eligibility_note) : null,
-            cmpData.analysis === 'atlas2' ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
+            hasTiers(cmpData) ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
           ),
           el('div', {className: 'ja-action-group'},
             el('a', {
@@ -1805,7 +1861,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       el('label', null, 'Order by', el('select', {
         'aria-label': 'Order by',
         onChange: e => { cmpOrder = e.target.value; loadComparison(activeCid); },
-      }, ...Object.entries(rankingOrders(cmpData)).map(([k, lbl]) => el('option', {value: k, selected: k === cmpOrder}, lbl)))),
+      }, ...Object.entries(rankingOrders(cmpData, true)).map(([k, lbl]) => el('option', {value: k, selected: k === cmpOrder}, lbl)))),
       tierSelect(cmpData, cmpTier, next => { cmpTier = next; loadComparison(activeCid); }),
       el('label', null, 'Limit', el('select', {
         onChange: e => { cmpLimit = Number(e.target.value); loadComparison(activeCid); },
@@ -1861,7 +1917,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           onSelect: onInspectJunction,
           filename: `junctionatlas-comparison-${activeCid.replace(/[^A-Za-z0-9_.-]+/g, '_')}.svg`,
           height: 315,
-          materialPp: cmpData.analysis === 'atlas2' ? 5 : 10,
+          materialPp: hasTiers(cmpData) ? 5 : 10,
         })
       : null;
 
@@ -1904,7 +1960,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       controls,
       el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
       renderBadgeFilterBar(cmpBadge, countsMap, next => { cmpBadge = next; loadComparison(activeCid); },
-        ['Differential', 'Switch', ...(cmpKind === 'known' ? [] : ['Unannotated']), ...(cmpData.analysis === 'atlas2' ? ATLAS2_BADGES : [])]),
+        ['Differential', 'Switch', ...(cmpKind === 'known' ? [] : ['Unannotated']), ...(hasTiers(cmpData) ? ATLAS2_BADGES : [])]),
       geneBar,
       results,
     );
@@ -1928,7 +1984,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   }
 
   function registryParams() {
-    const paged = meta.analysis === 'atlas2';
+    const paged = hasTiers(meta);
     return {
       view: 'registry', q: regQuery.trim(), limit: paged ? TABLE_PAGE_SIZE : LOCUS_PREVIEW_LIMIT,
       ...(paged ? {
@@ -1948,7 +2004,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     try {
       const data = await fetchHighlights(api, params, request.signal);
       if (regCtrl !== request || request.signal.aborted || query !== JSON.stringify(registryParams())) return;
-      const upgraded = data.analysis === 'atlas2' && meta.analysis !== 'atlas2';
+      const upgraded = hasTiers(data) && !hasTiers(meta);
       meta = {available: data.available, analysis: data.analysis, reference: data.reference};
       if (upgraded) { loadRegistry(); return; }
       regData = data;
@@ -2040,6 +2096,17 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       if (options.meta) meta = options.meta;
       if (options.locusLabel !== undefined) locusLabel = options.locusLabel;
       mode = nextMode === 'comparisons' ? 'comparisons' : 'discover';
+      if (mode === 'discover' && options.order !== undefined) {
+        const nextOrder = Object.hasOwn(rankingOrders(meta), options.order) ? options.order : 'rank';
+        if (nextOrder !== discOrder) {
+          discOrder = nextOrder;
+          discTables.known = {};
+          discTables.novel = {};
+          discData = null;
+          discCtrl?.abort();
+          discCtrl = null;
+        }
+      }
       container.hidden = false;
       if (mode === 'comparisons' && options.cid) {
         openComparison(options.cid, {remember: false, force: options.force});

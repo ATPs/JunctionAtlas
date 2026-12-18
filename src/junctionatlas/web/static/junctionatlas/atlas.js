@@ -31,7 +31,12 @@ import {junctionFigure, junctionBounds, EVIDENCE_COLORS, runsTable, tissueTable,
 import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, regionSelection, viewportControls} from './zoom.js';
 import {transcriptStudio} from './transcripts.js';
+import {renderAtlas3Findings} from './atlas3-evidence.js';
 import {
+  ATLAS3_RANKINGS,
+  ATLAS3_ORDERS,
+  ATLAS2_ORDERS,
+  ORDERS,
   MAX_HIGHLIGHT_SPAN,
   badgeList,
   fetchHighlights,
@@ -396,6 +401,17 @@ let pendingAutoHlTab = false;
 let navigationId = 0;
 let highlightsProbe;
 const detailHlCache = new Map();
+const VIEW_PARAMS = ['novel_mode', 'highlights_order', 'discover_order'];
+
+function viewParam(name) {
+  return new URLSearchParams(location.search).get(name);
+}
+
+function regionOrder() {
+  const order = viewParam('highlights_order');
+  const orders = atlasMeta.analysis === 'atlas3' ? ATLAS3_ORDERS : atlasMeta.analysis === 'atlas2' ? ATLAS2_ORDERS : ORDERS;
+  return Object.hasOwn(orders, order) ? order : 'rank';
+}
 
 function isHumanAssembly() {
   return field('assembly')?.value === 'GRCh38';
@@ -405,6 +421,12 @@ function currentLocusLabel() {
   const l = state?.location;
   if (!l) return '';
   return l.symbol || `${l.chrom}:${fmt(l.lo)}–${fmt(l.hi)}`;
+}
+
+function hasNovelRankings() {
+  const loc = state?.location;
+  return isHumanAssembly() && atlasMeta.available && atlasMeta.analysis === 'atlas3'
+    && Boolean(loc && loc.hi - loc.lo + 1 <= MAX_HIGHLIGHT_SPAN);
 }
 
 function syncAtlasUi() {
@@ -422,6 +444,9 @@ function syncAtlasUi() {
   if (hlTab) hlTab.hidden = !activeHuman;
   if (hlToggle) hlToggle.hidden = !activeHuman || !highlightMap.size;
   if (hlLegend) hlLegend.hidden = !activeHuman || !highlightMap.size || $('show-hl')?.checked === false;
+  if (state && currentTab === 'novel' && $('novel-rankings').hidden === hasNovelRankings()) {
+    renderNovelTab();
+  }
   if (!activeHuman) {
     globalHub.close();
     if ($('locus-highlights')) {
@@ -462,6 +487,7 @@ function openGlobalMode(targetMode, options = {}) {
     meta: atlasMeta,
     locusLabel: currentLocusLabel(),
     cid: options.cid || '',
+    order: viewParam('discover_order') || 'rank',
     force: options.force,
   });
   syncHubButtons(targetMode);
@@ -542,19 +568,63 @@ const locusHlPanel = createLocusHighlightsPanel($('highlights-panel'), {
   api,
   onInspectJunction: inspectHighlightJunction,
   onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
+  onOrderChange: order => url({...state.query, tab: 'highlights', pin: active?.key, highlights_order: order}),
 });
+
+const rankedNovel = createLocusHighlightsPanel($('novel-ranked'), {
+  api,
+  onInspectJunction: inspectHighlightJunction,
+  onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
+  onlyNovel: true,
+});
+
+function renderNovelTab() {
+  const controls = $('novel-rankings');
+  const canRank = hasNovelRankings();
+  controls.hidden = !canRank;
+  const requestedMode = viewParam('novel_mode');
+  const mode = canRank
+    ? (requestedMode === 'live' || Object.hasOwn(ATLAS3_RANKINGS, requestedMode) ? requestedMode : 'rank')
+    : 'live';
+  const live = mode === 'live';
+  if (canRank && controls.dataset.mode !== mode) {
+    controls.replaceChildren(
+      el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Novel candidate ranking'},
+        ...Object.entries({...ATLAS3_RANKINGS, live: 'Live cohort'}).map(([key, label]) =>
+          el('button', {
+            type: 'button', className: 'ja-seg-btn', dataset: {mode: key},
+            'aria-pressed': String(key === mode),
+            onClick: () => {
+              if (key === mode) return;
+              url({...state.query, tab: 'novel', pin: active?.key, novel_mode: key});
+              renderNovelTab();
+              controls.querySelector(`[data-mode="${key}"]`)?.focus({preventScroll: true});
+            },
+          }, label),
+        ),
+      ),
+    );
+    controls.dataset.mode = mode;
+  }
+  $('observation-controls').hidden = !live;
+  $('novel-live').hidden = !live;
+  $('novel-ranked').hidden = live;
+  if (live) novel(state, active, canRank);
+  else rankedNovel.open(state.location, {order: mode}, null, active?.key);
+}
 
 const globalHub = createGlobalExplorer($('atlas-hub'), {
   api,
   onInspectJunction: inspectHighlightJunction,
   onOpenGene: openGeneFromHighlight,
   onClose: () => closeGlobalHub(true),
-  onStateChange: ({tab: hubTab, cid}) => {
+  onStateChange: ({tab: hubTab, cid, order}) => {
     syncHubButtons(hubTab);
     const base = state?.query ? {...state.query} : {assembly: 'GRCh38'};
     delete base.cid;
     const next = {...base, tab: hubTab};
     if (hubTab === 'comparisons' && cid) next.cid = cid;
+    if (hubTab === 'discover' && order) next.discover_order = order;
     url(next);
   },
 });
@@ -646,7 +716,7 @@ async function loadLocusHighlights(targetState) {
     }
     if (currentTab === 'overview' && !globalHub.isOpen()) draw();
     if (currentTab === 'highlights' && !globalHub.isOpen()) {
-      locusHlPanel.open(loc, pendingHlPreset, data, active?.key);
+      locusHlPanel.open(loc, {order: regionOrder(), ...pendingHlPreset}, data, active?.key);
       pendingHlPreset = {};
     }
   } catch (err) {
@@ -660,7 +730,7 @@ async function loadLocusHighlights(targetState) {
   }
 }
 
-async function loadEvidenceHighlights(slot, row) {
+async function loadEvidenceHighlights(slot, findingsSlot, row) {
   queries.get('hl-detail')?.abort();
   if (!slot || !row || state?.version?.assembly !== 'GRCh38') return;
   if (row.strand !== '+' && row.strand !== '-') return;
@@ -674,6 +744,7 @@ async function loadEvidenceHighlights(slot, row) {
         onInspectJunction: inspectHighlightJunction,
         onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
       });
+      renderAtlas3Findings(findingsSlot, cached);
     }
     return;
   }
@@ -697,6 +768,7 @@ async function loadEvidenceHighlights(slot, row) {
       onInspectJunction: inspectHighlightJunction,
       onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
     });
+    renderAtlas3Findings(findingsSlot, data);
   } catch (err) {
     if (err.name === 'AbortError') return;
   }
@@ -706,6 +778,10 @@ const tabs = document.querySelectorAll('#ja [data-tab]');
 
 function url(values, replace = false) {
   const params = new URLSearchParams();
+  for (const key of VIEW_PARAMS) {
+    const previous = viewParam(key);
+    if (previous && !Object.hasOwn(values, key)) params.set(key, previous);
+  }
   for (const [k, v] of Object.entries(values)) {
     if (v !== '' && v != null) params.set(k, v);
     else if (k === 'compare') params.set(k, '');
@@ -755,7 +831,7 @@ function showTab(tab, remember = true, lookup = null) {
           el('p', {className: 'ja-loading-inline'}, 'Loading precomputed locus results…')));
       }
     } else {
-      locusHlPanel.open(state.location, pendingHlPreset, locusHighlights, active?.key);
+      locusHlPanel.open(state.location, {order: regionOrder(), ...pendingHlPreset}, locusHighlights, active?.key);
       pendingHlPreset = {};
     }
   }
@@ -769,7 +845,7 @@ function showTab(tab, remember = true, lookup = null) {
     changeProfile: profile => navigate({profile, pin: active?.key || ''}),
     usage: () => request('detail', exact(), 'comparison-usage'),
   });
-  if (tab === 'novel') novel(state, active);
+  if (tab === 'novel') renderNovelTab();
   if (tab === 'evidence' && active) loadEvidence();
 }
 
@@ -1177,6 +1253,7 @@ async function load(p, id = ++navigationId) {
   $('runs').hidden = true;
   try {
     const params = {...p};
+    for (const key of VIEW_PARAMS) delete params[key];
     if (p.tab === 'compare') params.profile ||= 'auto';
     else delete params.profile;
     const result = await request('search', params);
@@ -1966,9 +2043,10 @@ async function loadEvidence() {
       return card;
     });
 
+    const findingsSlot = el('div', {className: 'ja-atlas3-findings', hidden: true, 'aria-label': 'Junction findings'});
     const hlSlot = el('div', {className: 'ja-hl-evidence-slot', hidden: true});
-    panel.replaceChildren(hero, locusFigure(d), hlSlot, el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
-    if (state.version.assembly === 'GRCh38') loadEvidenceHighlights(hlSlot, row);
+    panel.replaceChildren(hero, findingsSlot, locusFigure(d), hlSlot, el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
+    if (state.version.assembly === 'GRCh38') loadEvidenceHighlights(hlSlot, findingsSlot, row);
 
     const projection = panel.querySelector('#ja-mapped-coordinate');
     if (projection && idTrack) showProjection(projection, idTrack.id);

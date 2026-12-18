@@ -1,0 +1,174 @@
+"""Exercise Atlas 3 ranking and evidence in the complete JunctionAtlas page."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from fixture_catalog import make_catalog
+
+
+def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.sync_api")
+    django = pytest.importorskip("django")
+    from django.test import Client, override_settings
+
+    monkeypatch.setenv("DJANGO_SETTINGS_MODULE", "junctionatlas.standalone")
+    django.setup()
+    config = make_catalog(request.addfinalizer)
+    toml = tmp_path / "junctionatlas.toml"
+    toml.write_text("\n".join(f"{key} = {json.dumps(value)}" for key, value in config.items()))
+    assets = Path(__file__).resolve().parents[1] / "src/junctionatlas/web/static/junctionatlas"
+    meta = dict(analysis="atlas3", reference="GENCODE v50", available=True, scope="global")
+    finding = "Three studies detected this junction"
+    row = dict(
+        chrom="chr1", lo=100, hi=250, strand="-", symbol="ALPHA", known=False,
+        motif="CT/GC", n1=8, n4=5, rank_score=64, tier="Supported", reads=39,
+        rare_score=73, repeat_score=38, finding=finding, site_class="acceptor",
+    )
+    memberships = [
+        dict(study="SRP-A", cid=0, arm_a="Treated", arm_b="Vehicle", review="exact",
+             delta=0.18, ci_low=0.06, ci_high=0.28, n_a=8, n_b=9,
+             depth_a=210, depth_b=223, reads_a=83, reads_b=48, zero_a=2, zero_b=3),
+        dict(study="SRP-B", delta=-0.12, n_a=7, n_b=10),
+        dict(study="SRP-C", delta=0.01, n_a=5, n_b=8),
+        dict(study="SRP-D", review="uncertain", delta=None, n_a=0, n_b=1),
+    ]
+    detail = dict(
+        rows=[row],
+        findings=[
+            dict(kind="replicated", text="There were eligible studies in both directions."),
+            dict(kind="abundance", text="Treated samples averaged 5.6 JPM."),
+            dict(kind="protein", text="A conditional alignment predicts an amino acid change."),
+        ],
+        abundance=[
+            dict(study="SRP-A", label="Treated", unit="sample", eligible=10, detected=4,
+                 mean_jpm=5.6, median_jpm=0, reads=48),
+        ],
+        abundance_breadth=dict(
+            eligible_runs=9, strong_runs=5, strong_studies=3, strong_groups=2,
+            run="SRR12", study="SRP-A", dataset="srav3h", peak_jpm=17,
+        ),
+        families=[
+            dict(label="Treated vs vehicle", site="donor", positive=1, negative=1,
+                 neutral=1, missing=1, effects=memberships),
+        ],
+        protein=[
+            dict(predictions=[
+                dict(
+                    transcript_id="ENST000001.1", transcript_name="ALPHA-201",
+                    path_source="conditional_reference_path", frame_status="frame_preserved",
+                    ref_aa_start=101, alt_aa_start=101, alignment_reference="MCK",
+                    alignment_match="| |", alignment_predicted="MVK",
+                ),
+            ]),
+        ],
+    )
+    seen = []
+
+    with (
+        override_settings(ALLOWED_HOSTS=["testserver"], JUNCTIONATLAS_CONFIG=str(toml)),
+        ThreadPoolExecutor(max_workers=1) as django_thread,
+        playwright.sync_playwright() as driver,
+    ):
+        if not Path(driver.chromium.executable_path).is_file():
+            pytest.skip("Playwright Chromium is unavailable")
+        client = Client()
+        browser = driver.chromium.launch()
+        page = browser.new_page(viewport={"width": 1720, "height": 900})
+        page.set_default_timeout(7000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def serve(route):
+            url = urlsplit(route.request.url)
+            if url.path == "/api/v1/highlights/":
+                query = {key: val[0] for key, val in parse_qs(url.query).items()}
+                seen.append(query)
+                if query["view"] == "detail":
+                    payload = detail
+                elif query["view"] == "comparison":
+                    payload = {"rows": [], "definition": memberships[0]}
+                elif query["view"] == "registry":
+                    payload = {"rows": [], "facets": {}, "total": 0}
+                else:
+                    payload = {"rows": [row]}
+                route.fulfill(json={**meta, **payload})
+            elif url.path.startswith("/static/junctionatlas/"):
+                name = url.path.rsplit("/", 1)[-1]
+                route.fulfill(
+                    path=assets / name,
+                    content_type="text/css" if name.endswith(".css") else "text/javascript",
+                )
+            else:
+                response = django_thread.submit(client.get, url.path + "?" + url.query).result()
+                route.fulfill(
+                    body=response.content, status=response.status_code,
+                    content_type=response.headers["Content-Type"],
+                )
+
+        page.route("https://atlas3.test/**", serve)
+        page.goto("https://atlas3.test/?q=ALPHA&tab=novel&novel_mode=rare")
+        ranked = page.locator("#ja-novel-ranked")
+        rank_controls = page.get_by_role("group", name="Novel candidate ranking")
+        ranked.get_by_role("button", name=finding).wait_for()
+        assert rank_controls.get_by_role("button", name="Rare and specific").get_attribute("aria-pressed") == "true"
+        assert ranked.get_by_role("cell", name="73.00").is_visible()
+        assert any(q.get("order") == "rare" and q.get("kind") == "novel" for q in seen)
+
+        rank_controls.get_by_role("button", name="Replicated differences").click()
+        ranked.get_by_role("cell", name="38.00").wait_for()
+        export_url = ranked.get_by_role("link", name="Export returned rows TSV").get_attribute("href")
+        assert "order=replicated" in export_url and "kind=novel" in export_url
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width": 1720, "height": 900})
+
+        rank_controls.get_by_role("button", name="Live cohort").click()
+        live = page.locator("#ja-novel-live")
+        live.get_by_role("button", name=finding).wait_for()
+        live.get_by_label("Snaptron flag").select_option("unannotated")
+        live.get_by_role("button", name=finding).click()
+        page.get_by_role("link", name="View study estimates").click()
+        forest = page.locator("#ja-family-evidence")
+        assert forest.get_by_role("row").count() == 5
+        assert forest.locator(".ja-family-point").count() == 3
+        assert forest.locator(".ja-family-interval").count() == 1
+        assert forest.get_by_text("Competing reads 127 / 175").is_visible()
+        assert forest.get_by_role("cell", name="Insufficient coverage", exact=True).is_visible()
+        assert forest.get_by_text("Uncertain design · excluded from ranking").is_visible()
+        page.get_by_role("link", name="View group counts").click()
+        assert page.get_by_role("cell", name="4 / 10 (40%)").is_visible()
+        assert page.get_by_role("link", name="SRR12").is_visible()
+        page.get_by_role("link", name="View sequence alignment").click()
+        assert page.get_by_role("link", name="ALPHA-201").is_visible()
+        assert page.get_by_text("MVK").is_visible()
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        with page.expect_response(lambda response: "view=comparison&cid=0" in response.url):
+            forest.get_by_role("button", name="Treated vs Vehicle").click()
+        page.get_by_role("button", name="Return to ALPHA").click()
+        page.locator('[data-tab="highlights"]').click()
+        region = page.locator("#ja-highlights-panel")
+        region.get_by_label("Order by").select_option("rare")
+        region.get_by_role("cell", name="73.00").wait_for()
+        assert "highlights_order=rare" in page.url
+
+        page.goto("https://atlas3.test/?tab=discover&discover_order=replicated")
+        hub = page.locator("#ja-atlas-hub")
+        hub.get_by_role("cell", name="38.00").wait_for()
+        hub.get_by_label("Order by").select_option("rare")
+        hub.get_by_role("cell", name="73.00").wait_for()
+        assert "discover_order=rare" in page.url
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        meta["analysis"] = "atlas2"
+        seen.clear()
+        page.goto("https://atlas3.test/?q=ALPHA&tab=novel&novel_mode=rare")
+        live.get_by_role("button", name="100–250 (-)", exact=True).wait_for()
+        assert not rank_controls.is_visible()
+        assert all(q["view"] != "keys" for q in seen)
+        assert not errors
