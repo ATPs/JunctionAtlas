@@ -146,7 +146,7 @@ ESTIMATE = layout(
 )
 
 
-def run(root, scratch, part, threads, discovery=False):
+def run(root, scratch, part, threads, discovery=False, refresh_from=None):
     from . import require_staging
 
     require_staging(root)
@@ -167,6 +167,15 @@ def run(root, scratch, part, threads, discovery=False):
     }
     if discovery:
         inputs["discovery.cpp"] = sha(Path(__file__).with_name("discovery.cpp"))
+    if refresh_from:
+        from . import refresh
+
+        if not discovery:
+            raise ValueError("Only Atlas 2 discovery screens can be refreshed")
+        inputs["refresh.py"] = sha(refresh.__file__)
+        inputs["parent"] = sha(refresh_from / "manifest.json")
+        if part == "other":
+            refresh_from = None
     done = out / "summary.json"
     if (
         done.exists()
@@ -183,6 +192,10 @@ def run(root, scratch, part, threads, discovery=False):
     c.execute("set enable_progress_bar=false")
     lib = library("discovery" if discovery else "reduce", scratch)
     records, groups, units, members, contrasts, pairs = registry(c, root)
+    if refresh_from:
+        changed = refresh.changes(c, root, refresh_from, part)
+        groups, contrasts = refresh.select(groups, contrasts, changed)
+        print("Updated identifiers", changed, flush=True)
     off = np.load(folder / "offsets.npy")
     edges = np.memmap(folder / "edges.bin", dtype="u4", mode="r").reshape(-1, 2)
     if len(edges) != off[-1] or off[0] or np.any(off[1:] < off[:-1]):
@@ -225,7 +238,7 @@ def run(root, scratch, part, threads, discovery=False):
         if role < 2:
             coord = "if(strand='+',lo,hi)" if not role else "if(strand='+',hi,lo)"
             ordered = c.sql(f"""select jid, (dense_rank() over(order by chrom,strand,{coord}))::uinteger idx
-                from jm where strand in ('+','-') and (n1>0 or known) order by idx,jid""").fetchnumpy()
+                from jm where chrom<>'chrM' and strand in ('+','-') and (n1>0 or known) order by idx,jid""").fetchnumpy()
             ids = array(ordered["jid"])
             idx = ordered["idx"]
             starts = array(np.r_[0, np.flatnonzero(idx[1:] != idx[:-1]) + 1, len(ids)])
@@ -236,7 +249,7 @@ def run(root, scratch, part, threads, discovery=False):
                 join jm j using(chrom,lo,hi,strand)
                 join jm l on l.chrom=e.chrom and l.strand=e.strand and l.lo=e.lo and l.hi=e.left_hi
                 join jm r on r.chrom=e.chrom and r.strand=e.strand and r.lo=e.right_lo and r.hi=e.hi
-                order by j.jid""").fetchall()
+                where j.chrom<>'chrM' order by j.jid""").fetchall()
             ids = array(triples).ravel()
             starts = np.arange(0, len(ids) + 1, 3, dtype="u4")
         print(
@@ -274,7 +287,14 @@ def run(root, scratch, part, threads, discovery=False):
             if discovery and name == "effects":
                 dtype = ESTIMATE
             file = f"{site}_{name}.parquet"
-            results[file] = pack(folder, name, dtype, threads, out / file)
+            if refresh_from and name != "sites":
+                updated = folder / file
+                pack(folder, name, dtype, threads, updated)
+                results[file] = refresh.merge(
+                    c, refresh_from, part, file, name, updated, out / file
+                )
+            else:
+                results[file] = pack(folder, name, dtype, threads, out / file)
         print(part, site, "done", results, round(time.monotonic() - t, 2), flush=True)
     result = dict(
         inputs=inputs,
@@ -295,4 +315,5 @@ if __name__ == "__main__":
     parser.add_argument("part", choices=PARTS)
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--discovery", action="store_true")
+    parser.add_argument("--refresh-from", type=Path)
     run(**vars(parser.parse_args()))

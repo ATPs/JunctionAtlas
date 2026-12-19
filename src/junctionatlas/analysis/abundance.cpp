@@ -4,6 +4,9 @@ struct Abundance {
     U jid,gid,eligible,detected;
     L reads;
     double mean_jpm,median_jpm,weight;
+    // CID zero is valid. A zero comparator size denotes no positive contrast.
+    U contrast_cid,other_eligible,other_detected;
+    double specificity;
 };
 struct Breadth {
     U jid,rid,eligible_runs,strong_runs,strong_studies,strong_groups;
@@ -97,6 +100,18 @@ extern "C" void abundance(U threads,U n,U nr,const L *off,const Edge *edges,
                     double a=agg[c.a].mean_jpm,b=agg[c.b].mean_jpm;
                     // Only visit from the higher arm. Prefer repeat detection and large ratios.
                     if((g==c.a && a<=b)||(g==c.b && b<=a)) continue;
+                    // Rank-specific evidence must come from this same group.
+                    U h = g==c.a ? c.b : c.a;
+                    double gap = double(p.detected)/eligible[g] -
+                                 double(agg[h].detected)/eligible[h];
+                    double strength = gap * std::min(1.,std::min(eligible[g],eligible[h])/8.);
+                    if(strength>p.specificity ||
+                       (strength>0 && strength==p.specificity && c.cid<p.contrast_cid)){
+                        p.contrast_cid=c.cid;
+                        p.other_eligible=eligible[h];
+                        p.other_detected=agg[h].detected;
+                        p.specificity=strength;
+                    }
                     double w=std::abs(a-b)/(1+std::min(a,b)) *
                              std::min(5u,p.detected)*std::min(5u,std::min(eligible[c.a],eligible[c.b]));
                     auto &t=top[category[i]];

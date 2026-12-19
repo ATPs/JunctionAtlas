@@ -1,5 +1,5 @@
 // Profiles use the same ordered junctions and support thresholds as the landscape.
-import {deltaLabel, el, fmt, fmtFrac, pct, populateSelect, pos, refBadge, renderPager} from './dom.js';
+import {deltaLabel, el, fmt, fmtFrac, pct, populateSelect, pos, refBadge, isMitochondrial, renderPager} from './dom.js';
 
 const fields = {study: 'Studies', tissue: 'Tissues', cancer_type: 'Cancer types', cell_line: 'Cell lines', run: 'Runs / records'};
 const singularFields = {study: 'study', tissue: 'tissue', cancer_type: 'cancer type', cell_line: 'cell line'};
@@ -21,6 +21,7 @@ function groupName(group, index) {
 }
 
 function pairedPlot(state, selectColumn) {
+  const mt = isMitochondrial(state);
   const legend = el('div', {className: 'ja-pair-legend'},
     state.cohorts.map((group, i) => el('strong', null, groupName(group, i))));
   const chart = el('div', {className: 'ja-pair-chart'});
@@ -31,7 +32,7 @@ function pairedPlot(state, selectColumn) {
   });
   rows.sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
   chart.append(el('div', {className: 'ja-pair-head'},
-    el('span', null, 'Intron · ' + state.location.chrom),
+    el('span', null, (mt ? 'Interval · ' : 'Intron · ') + state.location.chrom),
     el('span', null, 'A'),
     el('span', {className: 'ja-pair-axis'}, ['0%', '50%', '100%'].map(t => el('span', null, t))),
     el('span', null, 'B'), el('span', null, 'Δ A − B')));
@@ -53,8 +54,8 @@ function pairedPlot(state, selectColumn) {
     el('strong', {className: delta > 0 ? 'ja-favors-a' : delta < 0 ? 'ja-favors-b' : ''}, deltaLabel(row.tracks))));
   }
   return el('div', {className: 'ja-pair-plot'},
-    el('h2', null, 'Detection by junction'), legend, chart,
-    el('p', {className: 'ja-muted'}, 'Select a junction to see splice-site usage and highlight its column below. Δ is in percentage points.'));
+    el('h2', null, mt ? 'Detection by split-read interval' : 'Detection by junction'), legend, chart,
+    el('p', {className: 'ja-muted'}, mt ? 'Select an interval to highlight its column below. Δ is a descriptive detection difference in percentage points.' : 'Select a junction to see splice-site usage and highlight its column below. Δ is in percentage points.'));
 }
 
 async function usagePlot(box, state, row, usage) {
@@ -101,6 +102,7 @@ function rowDescription(row) {
 }
 
 function heatmap(state, column, selectColumn, {changeProfile, browseUrl, inspect}) {
+  const mt = isMitochondrial(state);
   const {profiles, shown, query, cohorts} = state;
   const paired = cohorts.length === 2;
   const combined = profiles.flatMap((profile, i) => profile.rows.map(row => ({
@@ -134,7 +136,7 @@ function heatmap(state, column, selectColumn, {changeProfile, browseUrl, inspect
   const body = el('tbody');
   const header = el('tr');
   const head = el('thead', null, header);
-  frame.append(el('table', {className: 'ja-heat-table', 'aria-label': 'Junction support by group'},
+  frame.append(el('table', {className: 'ja-heat-table', 'aria-label': mt ? 'Split-read support by group' : 'Junction support by group'},
     head, body));
 
   function drawRows(page = 1) {
@@ -149,10 +151,10 @@ function heatmap(state, column, selectColumn, {changeProfile, browseUrl, inspect
     const visible = rows.slice((page - 1) * pageSize, page * pageSize);
     const junction = shown[column];
     const label = reads ? 'Qualifying reads / eligible record' : 'Detection';
-    caption.replaceChildren(el('strong', null, 'Column ' + (column + 1)), el('code', null, junction.key), refBadge(junction.reference),
-      el('button', {type: 'button', className: 'ja-link', onClick: inspect}, 'Junction evidence →'));
+    caption.replaceChildren(el('strong', null, 'Column ' + (column + 1)), el('code', null, junction.key), refBadge(junction.reference, mt),
+      el('button', {type: 'button', className: 'ja-link', onClick: inspect}, mt ? 'Split-read evidence →' : 'Junction evidence →'));
     scale.replaceChildren('0', el('span'), reads ? fmt(peak) + ' · log scale' : '100%');
-    readout.textContent = rows.length ? 'Point to a cell for counts. Select a column to rank rows by that junction.' : 'No matching rows.';
+    readout.textContent = rows.length ? mt ? 'Point to a cell for counts. Select a column to rank rows by that interval.' : 'Point to a cell for counts. Select a column to rank rows by that junction.' : 'No matching rows.';
     const focused = header.contains(document.activeElement) ? document.activeElement.dataset.column : null;
     header.replaceChildren(el('th', {scope: 'col'}, 'Group · eligible'),
       ...shown.map((item, j) => el('th', {scope: 'col'},
@@ -221,13 +223,13 @@ function heatmap(state, column, selectColumn, {changeProfile, browseUrl, inspect
       label = profile.total === 1 ? unit : unit + 's';
     }
     return prefix + (count < profile.total
-      ? fmt(count) + ' of ' + fmt(profile.total) + ' ' + label + ' with the most support across these junctions'
+      ? fmt(count) + ' of ' + fmt(profile.total) + ' ' + label + (mt ? ' with the most support across these intervals' : ' with the most support across these junctions')
       : fmt(count) + ' ' + label);
   });
   const panel = el('section', {className: 'ja-card-surface ja-heatmap'},
-    el('div', {className: 'ja-bar'}, el('h2', null, 'Junction heatmap'), controls),
+    el('div', {className: 'ja-bar'}, el('h2', null, mt ? 'Split-read heatmap' : 'Junction heatmap'), controls),
     el('p', {className: 'ja-muted'}, scope.join('  /  ') + ' · ' + fmt(shown.length) +
-      (shown.length === 1 ? ' junction shown · ' : ' junctions shown · ') + fmt(state.total) +
+      (mt ? (shown.length === 1 ? ' interval shown · ' : ' intervals shown · ') : (shown.length === 1 ? ' junction shown · ' : ' junctions shown · ')) + fmt(state.total) +
       ' matching · Reads below ' + fmt(query.min_reads) + ' per record count as zero.'),
     el('div', {className: 'ja-heat-key'}, caption, scale), readout, frame, pager);
   drawRows();
@@ -238,9 +240,10 @@ function heatmap(state, column, selectColumn, {changeProfile, browseUrl, inspect
 }
 
 export function comparisonView(panel, state, active, actions) {
+  const mt = isMitochondrial(state);
   panel.replaceChildren();
   if (!state.shown.length) {
-    panel.append(el('div', {className: 'ja-empty-card'}, 'No junctions to compare. Lower the read or run threshold, or change the selected groups.'));
+    panel.append(el('div', {className: 'ja-empty-card'}, mt ? 'No split-read intervals to compare. Lower the read or run threshold, or change the selected groups.' : 'No junctions to compare. Lower the read or run threshold, or change the selected groups.'));
     return;
   }
   const index = Math.max(0, state.shown.findIndex(row => row.key === active?.key));
@@ -262,6 +265,11 @@ export function comparisonView(panel, state, active, actions) {
     chart.querySelectorAll('.ja-pair-row').forEach(button => {
       button.setAttribute('aria-pressed', String(Number(button.dataset.column) === j));
     });
+    if (mt) {
+      focus.replaceChildren(el('h2', null, 'Selected split-read interval'), el('code', null, row.key),
+        el('button', {type: 'button', className: 'ja-btn-soft', onClick: actions.inspect}, 'Split-read evidence →'));
+      return;
+    }
     const bars = el('div', {className: 'ja-compare-usage'});
     focus.replaceChildren(el('div', {className: 'ja-compare-title'},
       el('h2', null, 'Splice-site usage'),

@@ -146,6 +146,24 @@ ATLAS3_COLUMNS = {
     **ATLAS2_COLUMNS,
     **dict.fromkeys(("region", "discover", "detail", "keys"), ATLAS3_SUMMARY),
 }
+RARE_FIELDS = (
+    "rare_study",
+    "rare_group",
+    "rare_assay",
+    "rare_detection",
+    "rare_units",
+    "rare_gid",
+    "rare_contrast",
+    "rare_specificity",
+    "rare_study_rank",
+    "rare_base",
+)
+UPDATED_COLUMNS = {
+    **ATLAS3_COLUMNS,
+    **dict.fromkeys(
+        ("region", "discover", "detail", "keys"), ATLAS3_SUMMARY + RARE_FIELDS
+    ),
+}
 ADVANCED_COLUMNS = {
     "longitudinal": (
         "site",
@@ -213,7 +231,7 @@ REGISTRY_ORDERS = {
 }
 # Spike-in controls (ERCC, SIRV) are excluded from genome-wide discovery lists.
 CONTROL_SEQUENCES = r"^(ERCC-[0-9]+|SIRV[0-9]+)$"
-CONTROL_FILTER = f"regexp_matches(chrom, '{CONTROL_SEQUENCES}')"
+CONTROL_FILTER = f"(chrom='chrM' or regexp_matches(chrom, '{CONTROL_SEQUENCES}'))"
 EXACT = "chrom=? AND lo=? AND hi=? AND strand=?"
 CID_MATCH = "CAST(cid AS VARCHAR)=?"
 
@@ -494,7 +512,8 @@ def _exact(connection, web, partition, query, columns):
     summary = _read(
         connection,
         region,
-        columns["detail"] + (("jid",) if columns is ATLAS3_COLUMNS else ()),
+        columns["detail"]
+        + (("jid",) if columns in (ATLAS3_COLUMNS, UPDATED_COLUMNS) else ()),
         EXACT,
         coords,
         ORDERS["rank"],
@@ -521,7 +540,7 @@ def _exact(connection, web, partition, query, columns):
         effects=effects,
         competitors=_competitors(connection, region, query, coords),
     )
-    if columns is ATLAS3_COLUMNS and summary:
+    if columns in (ATLAS3_COLUMNS, UPDATED_COLUMNS) and summary:
         from . import findings
 
         output.update(
@@ -549,7 +568,7 @@ def _exact(connection, web, partition, query, columns):
                 )
             except Unavailable:
                 output[name] = []
-    if columns is ATLAS3_COLUMNS and summary:
+    if columns in (ATLAS3_COLUMNS, UPDATED_COLUMNS) and summary:
         findings.paired_intervals(output)
     return output
 
@@ -623,6 +642,8 @@ def load(connection, root, query, manifest=None):
     atlas3 = bool(manifest and manifest["analysis"] == "atlas3")
     atlas2 = atlas3 or bool(manifest and manifest["analysis"] == "atlas2")
     columns = ATLAS3_COLUMNS if atlas3 else ATLAS2_COLUMNS if atlas2 else COLUMNS
+    if atlas3 and manifest.get("rare_model"):
+        columns = UPDATED_COLUMNS
     if query.order in ("rare", "replicated") and (
         not atlas3 or query.view not in ("region", "discover")
     ):
@@ -633,9 +654,36 @@ def load(connection, root, query, manifest=None):
         registry = root / "comparisons.parquet"
         if query.view == "registry":
             return _registry(connection, registry, query, atlas2)
+        alias = None
+        audit = root / "registry/audit/comparisons.parquet"
+        if columns is UPDATED_COLUMNS and audit.is_file() and query.cid.isdecimal():
+            old = _read(
+                connection,
+                audit,
+                ("new_cid", "action"),
+                "old_cid=?",
+                [int(query.cid)],
+                "old_cid",
+                1,
+            )
+            if old and old[0]["action"] == "self":
+                raise QueryError(
+                    "This comparison was retired because both labels describe the same group."
+                )
+            if old and old[0]["action"] == "duplicate":
+                from dataclasses import replace
+
+                alias = query.cid
+                query = replace(query, cid=str(old[0]["new_cid"]))
         definition = _read(
             connection, registry, columns["registry"], CID_MATCH, [query.cid], "cid", 1
         )
+        if definition and alias:
+            definition[0]["merged_from"] = alias
+            definition[0]["design"] = (
+                f"Comparison {alias} merged into {query.cid} after label correction. "
+                + (definition[0].get("design") or "")
+            )
         selected_path = web / "comparison" / f"{query.cid}.parquet"
         cid_filter, cid = CID_MATCH, query.cid
         if atlas2 and definition and query.cid.isdecimal():
@@ -664,6 +712,25 @@ def load(connection, root, query, manifest=None):
             )
         )
     partition = f"{query.chrom if query.chrom in PARTITIONS else 'other'}.parquet"
+    if columns is UPDATED_COLUMNS and query.chrom == "chrM":
+        if query.kind or query.view in ("effects", "profiles"):
+            return dict(rows=[])
+        if query.view == "detail":
+            return dict(
+                rows=_read(
+                    connection,
+                    web / "region" / partition,
+                    columns["detail"],
+                    EXACT,
+                    (query.chrom, query.lo, query.hi, query.strand),
+                    ORDERS["position"],
+                    1,
+                ),
+                profiles=[],
+                effects=[],
+                competitors=[],
+                evidence_type="mitochondrial_split_read",
+            )
     if query.view == "keys":
         if not atlas3:
             return dict(rows=[])
@@ -723,6 +790,10 @@ def response(query, data=None, manifest=None):
         payload["definition"] = None
     if manifest is not None:
         payload.update(analysis=manifest["analysis"], reference=manifest["reference"])
+        if manifest.get("rare_model"):
+            payload.update(
+                rare_model=manifest["rare_model"], snapshot=manifest["snapshot"]
+            )
         payload.update(data)
     return payload
 
@@ -737,10 +808,15 @@ def to_tsv(payload):
         if payload["analysis"] == "atlas2"
         else COLUMNS
     )
+    if payload.get("rare_model"):
+        schema = UPDATED_COLUMNS
     columns = schema[payload["view"]]
     writer = csv.writer(output, delimiter="\t", lineterminator="\n")
-    writer.writerow((*columns, "analysis", "reference", "scope"))
-    context = (payload["analysis"], payload["reference"], payload["scope"])
+    fields = ("analysis", "reference", "scope") + (
+        ("snapshot", "rare_model") if payload.get("rare_model") else ()
+    )
+    writer.writerow((*columns, *fields))
+    context = tuple(payload[k] for k in fields)
     for row in payload["rows"]:
         writer.writerow([*(row[name] for name in columns), *context])
     return output.getvalue()

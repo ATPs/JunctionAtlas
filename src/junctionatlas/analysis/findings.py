@@ -75,12 +75,43 @@ def load(c, web, partition, coords, jid, summary):
         "registry/groups.parquet",
         "comparisons.parquet",
     )
+    for profile in profiles:
+        if "other_eligible" in profile and not profile["other_eligible"]:
+            profile["contrast_cid"] = None
+    if summary.get("rare_gid") is not None:
+        profiles.sort(key=lambda x: x["gid"] != summary["rare_gid"])
+        lead = profiles[0]
+        if lead.get("contrast_cid") is not None:
+            other = rows(
+                c,
+                """select if(ga=?,arm_b,arm_a) as label from read_parquet(?)
+                where cid=? and ? in (ga,gb) limit 1""",
+                [
+                    lead["gid"],
+                    str(root / "comparisons.parquet"),
+                    lead["contrast_cid"],
+                    lead["gid"],
+                ],
+            )
+            if other:
+                lead["other_label"] = other[0]["label"]
+        if summary.get("rare_assay"):
+            evidence = rows(
+                c,
+                "select reason from read_parquet(?) where gid=? limit 1",
+                [str(root / "assays.parquet"), lead["gid"]],
+            )
+            if evidence:
+                lead["assay_evidence"] = evidence[0]["reason"]
     breadth = read(
         "abundance_breadth",
         """select a.* exclude(jid,rid),r.study,r.dataset,r.run,r.rail_id
         from read_parquet(?) a left join read_parquet(?) r on a.rid=r.rid and a.eligible_runs>0 where jid=? limit 1""",
         "registry/runs.parquet",
     )
+    if breadth and not breadth[0]["eligible_runs"]:
+        # A pooled sample can clear the depth threshold when no library does.
+        breadth[0]["peak_jpm"] = None
     contrasts = read(
         "abundance_changes",
         """select a.* exclude(jid,cid,weight),cast(cid as varchar) cid,

@@ -8,7 +8,7 @@ import time
 
 import duckdb
 
-from . import require_staging
+from . import require_staging, rare
 from .ingest import PARTS, save_json, sha
 from .index import copy
 from .serving import CONTROL_FILTER, ORDERS
@@ -43,13 +43,61 @@ def rank(c, root, parent, part):
     web = root / "web"
     family_scores(c, root, part)
     c.execute(f"""create temp table peaks as
-        with g as (select *,detected/eligible*least(1,detected/5) concentration
-            from '{web}/abundance/{part}.parquet'
-            qualify row_number() over(partition by jid order by concentration desc,weight desc,gid)=1),
-        d as (select jid,max(weight) contrast_weight from '{web}/abundance_changes/{part}.parquet' group by jid)
-        select jid,concentration,coalesce(contrast_weight,0) w,detected,eligible,
-               mean_jpm,substr(label,1,55) label from g join '{root}/registry/groups.parquet' using(gid)
-               left join d using(jid)""")
+        select a.jid,r.gid,r.rare_score,r.study_rank,r.raw_score,a.specificity,
+        if(a.other_eligible>0,a.contrast_cid,null) contrast_cid,
+        a.detected,a.eligible,a.mean_jpm,g.study,g.label,x.assay
+        from '{root}/rare_rank/{part}.parquet' r
+        join '{web}/abundance/{part}.parquet' a using(jid,gid)
+        join '{root}/registry/groups.parquet' g using(gid)
+        left join '{root}/assays.parquet' x using(gid)""")
+    # Human mitochondrial alignments have support only. They remain addressable
+    # by their original keys but cannot become splice candidates via a filter.
+    replacements = {
+        "badges": "'Mitochondrial'",
+        "tier": "'Split read'",
+        **dict.fromkeys(
+            (
+                "usage_score",
+                "effect_score",
+                "structure_score",
+                "replication_score",
+                "support_score",
+                "rank_score",
+                "competitors",
+            ),
+            "0",
+        ),
+        **dict.fromkeys(
+            (
+                "known",
+                "site_class",
+                "motif",
+                "peak_usage",
+                "peak_label",
+                "site",
+                "cid",
+                "arm_a",
+                "arm_b",
+                "delta",
+                "adjusted",
+                "n_a",
+                "n_b",
+                "method",
+                "study",
+                "p",
+                "se",
+            ),
+            "null",
+        ),
+    }
+    project = (
+        "j.* replace ("
+        + ",".join(
+            f"if(j.chrom='chrM',{value},j.{key}) as {key}"
+            for key, value in replacements.items()
+        )
+        + ")"
+    )
     return copy(
         c,
         web / "region" / f"{part}.parquet",
@@ -58,15 +106,19 @@ def rank(c, root, parent, part):
           (partition by jid order by score desc,family,site)=1),
         protein as (select chrom,lo,hi,strand,protein_label from '{web}/protein/{part}.parquet'
           where prediction_count>0)
-        select j.*,
-            round(coalesce(100*p.concentration*(0.5+0.5*p.w/(p.w+25))
-                /sqrt(greatest(1,j.studies)),0),5)::float rare_score,
+        select {project},
+            p.study rare_study,p.label rare_group,p.assay rare_assay,
+            p.detected/p.eligible rare_detection,p.detected rare_units,
+            p.gid rare_gid,p.contrast_cid rare_contrast,p.specificity rare_specificity,
+            p.study_rank rare_study_rank,p.raw_score rare_base,
+            coalesce(p.rare_score,0)::float rare_score,
             round(coalesce(b.score,0),5)::float repeat_score,
-            case when b.jid is not null then concat(if(b.review='exact','Matched','Related'),
+            case when j.chrom='chrM' then 'Mitochondrial split reads · possible deletion, RNA processing or mapping artifact'
+              when b.jid is not null then concat(if(b.review='exact','Matched','Related'),
                 ' · ',b.label,' · ',greatest(b.pos,b.neg),'/',b.studies,' ',b.site,
                 if(b.pos>b.neg,' increases',' decreases'))
               when protein_label is not null then protein_label
-              when p.detected>0 then concat(p.label,' · ',p.detected,'/',p.eligible,' detected · ',
+              when p.detected>0 then concat(substr(p.label,1,55),' · ',p.detected,'/',p.eligible,' detected · ',
                 printf('%.3g',p.mean_jpm),' mean JPM')
               when j.n4>0 then concat(j.n4,' records with ≥4 reads')
               when j.n1=1 then 'Single supporting record'
@@ -120,6 +172,7 @@ def discovery(c, root, parent):
 
 def build(root, scratch, parent, workers):
     require_staging(root)
+    rare.build(root, scratch, parent)
     # Discovery sort expressions are shared with the serving layer.
     source = [sha(Path(__file__)), sha(Path(__file__).with_name("serving.py"))]
 
@@ -134,6 +187,8 @@ def build(root, scratch, parent, workers):
             *source,
             sha(parent / "manifest.json"),
             sha(root / "families.parquet"),
+            sha(root / "rare.json"),
+            sha(root / "rare_rank" / f"{part}.parquet"),
             *map(sha, files),
         ]
         if (

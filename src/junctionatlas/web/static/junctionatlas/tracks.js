@@ -1,5 +1,5 @@
 // Full precision genomic coordinates stay in the model; only drawing uses floats.
-import {el, fmt, fmtSpan, pct, refBadge} from './dom.js';
+import {el, fmt, fmtSpan, pct, refBadge, isMitochondrial} from './dom.js';
 import {badgeList, fmtDelta, fmtPval, fmtSiteShort, fmtUsage, parseBadges} from './highlights-api.js';
 import {regionSelection} from './zoom.js';
 
@@ -23,9 +23,10 @@ export function trackBounds({lo, hi}) {
 }
 
 export function drawTracks(elContainer, data, selected, view, choose, caption, options = {}) {
+  const mt = isMitochondrial(data);
   const weight = options.weight ?? 1;
   const palette = options.palette || TRACK_COLORS;
-  const highlights = options.showHighlights !== false ? (options.highlights || null) : null;
+  const highlights = !mt && options.showHighlights !== false ? (options.highlights || null) : null;
   const NS = 'http://www.w3.org/2000/svg';
   function node(tag, attrs, parent, txt) {
     const n = document.createElementNS(NS, tag);
@@ -47,7 +48,7 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
   const svg = node('svg', {
     class: 'ja-tracks',
     viewBox: `0 0 ${svgWidth} ${H}`,
-    'aria-label': 'Exons and observed splice junctions',
+    'aria-label': mt ? 'Reference annotation and observed mitochondrial split reads' : 'Exons and observed splice junctions',
   });
   const label = (xPos, yPos, s, attrs = {}) => node('text', {x: xPos, y: yPos, ...attrs}, svg, s);
   const path = (d, stroke, parent = svg, other = {}) => node('path', {d, fill: 'none', stroke, ...other}, parent);
@@ -144,9 +145,9 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
         'div',
         {className: 'ja-arc-tip-head'},
         el('strong', {className: 'ja-mono'}, row.key),
-        refBadge(row.reference),
+        refBadge(row.reference, mt),
       ),
-      el('div', {className: 'ja-arc-tip-sub'}, `${fmtSpan(row.lo, row.hi)} intron`),
+      el('div', {className: 'ja-arc-tip-sub'}, `${fmtSpan(row.lo, row.hi)} ${mt ? 'interval' : 'intron'}`),
       ...sets.map((cohort, j) => {
         const r = row.tracks[j] || {};
         return el(
@@ -196,7 +197,7 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
     svg.classList.toggle('ja-hovering', key != null);
     for (const t of targets) {
       const isHot = key != null && t.row.key === key;
-      const isCompeting = hotRow != null && !isHot
+      const isCompeting = !mt && hotRow != null && !isHot
         && t.row.strand === hotRow.strand && (hotRow.strand === '+' || hotRow.strand === '-')
         && (t.row.lo === hotRow.lo || t.row.hi === hotRow.hi);
       t.g.classList.toggle('ja-hot', isHot);
@@ -246,7 +247,7 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
         'div',
         {className: 'ja-caption-row'},
         el('strong', {className: 'ja-mono'}, row.key),
-        refBadge(row.reference),
+        refBadge(row.reference, mt),
         el('span', {className: 'ja-muted'}, fmtSpan(row.lo, row.hi)),
         el(
           'span',
@@ -286,7 +287,7 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
           delete caption.dataset.locked;
           if (selected) {
             caption.replaceChildren(
-              el('span', {className: 'ja-caption-row'}, 'Selected: ', el('strong', {className: 'ja-mono'}, selected.key), refBadge(selected.reference)),
+              el('span', {className: 'ja-caption-row'}, 'Selected: ', el('strong', {className: 'ja-mono'}, selected.key), refBadge(selected.reference, mt)),
             );
           } else {
             caption.replaceChildren();
@@ -299,7 +300,7 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
       el(
         'div',
         {className: 'ja-disambig-bar'},
-        el('span', {className: 'ja-disambig-label'}, `${matches.length} overlapping junctions — choose one:`),
+        el('span', {className: 'ja-disambig-label'}, `${matches.length} overlapping ${mt ? 'split-read intervals' : 'junctions'} — choose one:`),
         el('div', {className: 'ja-disambig-list'}, ...items),
         dismiss,
       ),
@@ -332,12 +333,12 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
       const h = Math.min(laneH - 34, 14 + (laneH - 50) * Math.sqrt(Math.min(1, spanPx / width)));
       const known = row.reference === 'pair';
       const unknown = row.reference === 'unknown';
-      const color = options.colors?.[row.site_class] || palette[unknown ? 'unknown' : known ? 'pair' : 'outside'];
+      const color = mt ? palette.pair : options.colors?.[row.site_class] || palette[unknown ? 'unknown' : known ? 'pair' : 'outside'];
       const thick = weight * (1.5 + Math.log1p(100 * (r.fraction || 0)) * 1.65);
       const d = r.runs
         ? `M${a} ${y}Q${mid} ${y - 2 * h} ${b} ${y}`
         : `M${mid - 4.5} ${y - 4.5}l9 9m0-9l-9 9`;
-      const title = `${cohort.displayName} · ${row.key} · ${row.reference} · ${fmt(r.runs)} / ${fmt(cohort.eligible)} eligible (${pct(r.runs, cohort.eligible)}) · ${fmt(r.reads)} reads`;
+      const title = `${cohort.displayName} · ${row.key} · ${mt ? 'Mitochondrial split read' : row.reference} · ${fmt(r.runs)} / ${fmt(cohort.eligible)} eligible (${pct(r.runs, cohort.eligible)}) · ${fmt(r.reads)} reads`;
       const g = node('g', {
         tabindex: 0,
         role: 'button',
@@ -368,7 +369,7 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
       path(d, r.runs ? color : '#7e8990', g, {
         class: 'ja-line',
         'stroke-width': thick,
-        'stroke-dasharray': options.colors || known || !r.runs ? 'none' : unknown ? '1 4' : '5 4',
+        'stroke-dasharray': mt || options.colors || known || !r.runs ? 'none' : unknown ? '1 4' : '5 4',
       });
       if (hl && r.runs && mid >= start + 4 && mid <= start + width - 4) {
         const apexY = y - h;

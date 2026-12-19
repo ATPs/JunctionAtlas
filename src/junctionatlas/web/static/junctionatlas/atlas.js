@@ -13,6 +13,7 @@ import {
   fmtFrac,
   fmtSpan,
   motifBadge,
+  isMitochondrial,
   pct,
   pctWidth,
   plotPalette,
@@ -72,7 +73,7 @@ const builds = {
     label: 'Human · GRCh38 / GENCODE v50',
     gene: 'STMN2',
     compare: 'gtex',
-    examples: ['STMN2', 'TP53', 'MAPT', 'ENSG00000104435', 'ENST00000220876.12', 'chr8:79613938-79615701 (+)', ['chr17:7668000-7690000 (-)', 'contained']],
+    examples: ['STMN2', 'TP53', 'MAPT', 'ENSG00000104435', 'ENST00000220876.12', 'chr8:79613938-79615701 (+)', ['chr17:7668000-7690000 (-)', 'contained'], ['chrM:1-1000', 'contained']],
     placeholder: 'STMN2, ENSG00000104435 or chr8:79613938-79615701 (+)',
   },
   GRCm39: {
@@ -212,7 +213,7 @@ function renderExamples(spec) {
           title: kind ? `Search ${kind === 'region' ? `junctions ${mode === 'contained' ? 'contained in' : 'overlapping'} this region` : 'this exact junction'}` : undefined,
         },
         kind ? el('span', {className: 'ja-eg-kind'}, kind) : null,
-        term,
+        term.startsWith('chrM:') ? 'Mitochondrial split reads' : term,
       );
     }),
   );
@@ -425,7 +426,7 @@ function currentLocusLabel() {
 
 function hasNovelRankings() {
   const loc = state?.location;
-  return isHumanAssembly() && atlasMeta.available && atlasMeta.analysis === 'atlas3'
+  return !isMitochondrial(state) && isHumanAssembly() && atlasMeta.available && atlasMeta.analysis === 'atlas3'
     && Boolean(loc && loc.hi - loc.lo + 1 <= MAX_HIGHLIGHT_SPAN);
 }
 
@@ -444,7 +445,7 @@ function syncAtlasUi() {
   if (hlTab) hlTab.hidden = !activeHuman;
   if (hlToggle) hlToggle.hidden = !activeHuman || !highlightMap.size;
   if (hlLegend) hlLegend.hidden = !activeHuman || !highlightMap.size || $('show-hl')?.checked === false;
-  if (state && currentTab === 'novel' && $('novel-rankings').hidden === hasNovelRankings()) {
+  if (state && !isMitochondrial(state) && currentTab === 'novel' && $('novel-rankings').hidden === hasNovelRankings()) {
     renderNovelTab();
   }
   if (!activeHuman) {
@@ -683,22 +684,23 @@ async function loadLocusHighlights(targetState) {
       lo: loc.lo,
       hi: loc.hi,
       strand: loc.strand === '+' || loc.strand === '-' ? loc.strand : '',
-      order: 'rank',
+      order: isMitochondrial(targetState) ? 'support' : 'rank',
       limit: 250,
     }, ctrl.signal);
     if (state !== targetState || ctrl.signal.aborted) return;
     atlasMeta = {available: Boolean(data.available), analysis: data.analysis, reference: data.reference};
     locusHighlights = data.available ? data : null;
     highlightMap = new Map();
-    if (data.available) {
+    if (data.available && !isMitochondrial(targetState)) {
       for (const row of data.rows || []) {
         if (isHighlighted(row)) highlightMap.set(hlKey(row), row);
       }
     }
     syncAtlasUi();
     if (!data.available) return;
-    setTabBadge('highlights', highlightMap.size);
+    setTabBadge('highlights', isMitochondrial(targetState) ? data.rows.length : highlightMap.size);
     renderLocusHighlightsStrip($('locus-highlights'), data, {
+      mitochondrial: isMitochondrial(targetState),
       onInspectJunction: inspectHighlightJunction,
       onOpenHighlightsTab: preset => {
         pendingHlPreset = preset || {};
@@ -744,7 +746,7 @@ async function loadEvidenceHighlights(slot, findingsSlot, row) {
         onInspectJunction: inspectHighlightJunction,
         onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
       });
-      renderAtlas3Findings(findingsSlot, cached);
+      if (!isMitochondrial(state)) renderAtlas3Findings(findingsSlot, cached);
     }
     return;
   }
@@ -768,7 +770,7 @@ async function loadEvidenceHighlights(slot, findingsSlot, row) {
       onInspectJunction: inspectHighlightJunction,
       onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
     });
-    renderAtlas3Findings(findingsSlot, data);
+    if (!isMitochondrial(state)) renderAtlas3Findings(findingsSlot, data);
   } catch (err) {
     if (err.name === 'AbortError') return;
   }
@@ -796,6 +798,7 @@ function showTab(tab, remember = true, lookup = null) {
     syncHubButtons(null);
     if (state) $('results').hidden = false;
   }
+  if (isMitochondrial(state) && tab === 'novel') tab = 'junctions';
   if (![...tabs].some(b => b.dataset.tab === tab && !b.disabled && !b.hidden)) tab = 'overview';
   queries.get('comparison-usage')?.abort();
   if (tab === 'compare' && remember && (!state.profiles || (active && !state.shown.some(row => row.key === active.key)))) {
@@ -949,10 +952,12 @@ function syncRankOptions() {
   const rankSel = field('rank');
   const hasCompare = Boolean(field('compare').value);
   const cohortVal = field('cohort').value;
+  const mitochondrial = field('assembly').value === 'GRCh38' && /^chrM:/i.test(field('q').value.trim());
+  for (const key of ['balanced', 'outside']) rankSel.querySelector(`[value="${key}"]`).disabled = mitochondrial;
   const eitherOpt = rankSel.querySelector('[value="either"]');
   if (eitherOpt) eitherOpt.disabled = !hasCompare;
   const recurringOpt = rankSel.querySelector('[value="recurring"]');
-  if (recurringOpt) recurringOpt.disabled = cohortVal === 'gtex' || cohortVal === 'ccle';
+  if (recurringOpt) recurringOpt.disabled = mitochondrial || cohortVal === 'gtex' || cohortVal === 'ccle';
 }
 
 for (const key of ['cohort', 'compare', 'min_runs', 'min_reads', 'rank']) {
@@ -1085,9 +1090,29 @@ function studyLink(r) {
   );
 }
 
+function syncMitochondrialUi() {
+  const mt = isMitochondrial(state);
+  $('mitochondrial').hidden = !mt;
+  $('list-tab-label').textContent = mt ? 'Split-read list' : 'Junction list';
+  $('list-heading').textContent = mt ? 'Split-read list' : 'Junction list';
+  $('evidence-tab-label').textContent = mt ? 'Split-read evidence' : 'Junction evidence';
+  $('landscape-label').textContent = mt ? 'Mitochondrial split-read landscape' : 'Splicing landscape';
+  $('order-label').textContent = mt ? 'Detection order' : 'Discovery order';
+  $('lg-reference').textContent = mt ? 'Split-read alignment' : 'Reference pair';
+  $('lg-outside').hidden = mt;
+  $('overview-legend').querySelector('.ja-lg-unknown').hidden = mt;
+  $('overview-colors').hidden = mt;
+  for (const key of ['balanced', 'outside']) field('rank').querySelector(`[value="${key}"]`).disabled = mt;
+  field('rank').querySelector('[value="recurring"]').disabled = mt || state.cohorts?.[0].group_field !== 'study';
+  $('tx').closest('label').hidden = mt;
+  field('rank').querySelector('[value="all"]').textContent = mt ? 'All split-read intervals' : 'All source junctions';
+  document.querySelector('#ja [data-tab="novel"]').hidden = mt;
+}
+
 function renderLocusHeader(data) {
   const l = data.location;
   const c = data.counts;
+  const mt = isMitochondrial(data);
   const title = l.symbol || `${l.chrom}:${fmt(l.lo)}–${fmt(l.hi)}${l.strand ? ` (${l.strand})` : ''}`;
   $('heading').textContent = title;
 
@@ -1121,7 +1146,7 @@ function renderLocusHeader(data) {
       const unit = primary.cohort === 'gtex' ? 'record' : 'run';
       const threshold = `≥${fmt(data.query.min_runs)} ${unit}${data.query.min_runs === 1 ? '' : 's'}`;
       kpis.replaceChildren(...[
-        ['Either group', data.total, 'View junctions →'],
+        ['Either group', data.total, mt ? 'View split reads →' : 'View junctions →'],
         ['A only', c.primary_only, threshold],
         ['Both groups', c.shared, threshold + ' each'],
         ['B only', c.comparison_only, threshold],
@@ -1138,7 +1163,7 @@ function renderLocusHeader(data) {
       el(
         'button',
         {type: 'button', className: 'ja-kpi', onClick: () => showTab('junctions')},
-        el('span', {className: 'ja-kpi-label'}, 'Matching junctions'),
+        el('span', {className: 'ja-kpi-label'}, mt ? 'Matching split-read intervals' : 'Matching junctions'),
         el('strong', {className: 'ja-kpi-value'}, fmt(data.total)),
         el('span', {className: 'ja-kpi-sub'}, `of ${fmt(data.unfiltered)} observed`),
       ),
@@ -1149,14 +1174,14 @@ function renderLocusHeader(data) {
         el('strong', {className: 'ja-kpi-value'}, fmt(c.prevalent)),
         el('span', {className: 'ja-kpi-sub'}, `≥${fmt(data.query.min_reads)} reads · ≥${fmt(data.query.min_runs)} runs`),
       ),
-      el(
+      ...(mt ? [] : [el(
         'button',
         {type: 'button', className: 'ja-kpi ja-kpi-novel', onClick: () => showTab('novel')},
         el('span', {className: 'ja-kpi-label'}, 'Outside reference'),
         el('strong', {className: 'ja-kpi-value'}, fmt(c.uncatalogued)),
         el('span', {className: 'ja-kpi-sub'}, 'Explore candidates →'),
-      ),
-      grouped ? el(
+      )]),
+      ...(mt && !grouped ? [] : [grouped ? el(
         'button',
         {type: 'button', className: 'ja-kpi', onClick: () => showTab('studies')},
         el('span', {className: 'ja-kpi-label'}, primary.group_field === 'tissue' ? 'Tissues' : 'Cancer types'),
@@ -1175,13 +1200,14 @@ function renderLocusHeader(data) {
         el('span', {className: 'ja-kpi-label'}, 'Recurring'),
         el('strong', {className: 'ja-kpi-value'}, fmt(c.recurring)),
         el('span', {className: 'ja-kpi-sub'}, '≥2 studies × ≥2 samples'),
-      ),
+      )]),
     );
   }
 }
 
 function geneStudies(data) {
   const recs = $('recs');
+  const mt = isMitochondrial(data);
   const cancer = data.cohorts[0].group_field === 'cancer_type';
   recs.hidden = !data.recommendations.length || data.query.mode === 'exact';
   if (recs.hidden) {
@@ -1219,7 +1245,7 @@ function geneStudies(data) {
       'div',
       {className: 'ja-section-head'},
       el('h2', null, `Top ${cancer ? 'cancer types' : 'studies'} supporting the selected arcs`),
-      el('p', {className: 'ja-muted'}, 'Ranked by junctions with ≥2 supporting sample IDs, then distinct sample IDs.'),
+      el('p', {className: 'ja-muted'}, mt ? 'Ranked by split-read intervals with ≥2 supporting sample IDs, then distinct sample IDs.' : 'Ranked by junctions with ≥2 supporting sample IDs, then distinct sample IDs.'),
     ),
     el('div', {className: 'ja-recommendations'}, ...cards),
   );
@@ -1254,12 +1280,22 @@ async function load(p, id = ++navigationId) {
   try {
     const params = {...p};
     for (const key of VIEW_PARAMS) delete params[key];
+    const nonSplicingRank = rank => !['prevalent', 'all', 'either'].includes(rank);
+    if (p.assembly === 'GRCh38' && /^chrM:/i.test(p.q) && nonSplicingRank(p.rank)) {
+      params.rank = field('rank').value = 'prevalent';
+    }
     if (p.tab === 'compare') params.profile ||= 'auto';
     else delete params.profile;
     const result = await request('search', params);
     if (id !== navigationId) return;
     if (p.profile) result.query.profile = p.profile;
     state = result;
+    if (isMitochondrial(state) && nonSplicingRank(state.query.rank)) {
+      field('rank').value = 'prevalent';
+      const adjusted = {...p, rank: 'prevalent'};
+      url(adjusted, true);
+      return load(adjusted, id);
+    }
     view = null;
     $('message').replaceChildren();
     if (!keepHub) $('results').hidden = false;
@@ -1270,12 +1306,13 @@ async function load(p, id = ++navigationId) {
     const m = state.models;
     field('rank').querySelector('[value="either"]').disabled = !q.compare;
     field('rank').querySelector('[value="recurring"]').disabled = state.cohorts[0].group_field !== 'study';
+    syncMitochondrialUi();
     renderLocusHeader(state);
-
-    for (const tab of tabs) tab.disabled = tab.dataset.tab === 'transcripts' && !m.genes.length;
-    setTabBadge('transcripts', m.transcripts.length);
+    const mt = isMitochondrial(state);
+    for (const tab of tabs) tab.disabled = tab.dataset.tab === 'transcripts' && (mt || !m.genes.length);
+    setTabBadge('transcripts', mt ? 0 : m.transcripts.length);
     setTabBadge('junctions', state.total);
-    setTabBadge('novel', state.counts.uncatalogued);
+    setTabBadge('novel', mt ? 0 : state.counts.uncatalogued);
 
     populateSelect(
       $('tx'),
@@ -1295,8 +1332,8 @@ async function load(p, id = ++navigationId) {
     if ($('row-filter')) $('row-filter').value = '';
 
     const c = state.counts;
-    const recurring = state.cohorts[0].group_field === 'study' ? ` · ${fmt(c.recurring)} recurring` : '';
-    $('count').textContent = `${fmt(state.total)} matching · Primary cohort · ${fmt(c.prevalent)} meet support · ${fmt(c.outside)} outside reference${recurring}`;
+    const recurring = !mt && state.cohorts[0].group_field === 'study' ? ` · ${fmt(c.recurring)} recurring` : '';
+    $('count').textContent = `${fmt(state.total)} matching · Primary cohort · ${fmt(c.prevalent)} meet support${mt ? '' : ` · ${fmt(c.outside)} outside reference`}${recurring}`;
     $('limit').textContent = `${state.shown.length} arcs shown from ${fmt(state.unfiltered)} source pairs · Width scales with log detection % · Crosses mark zero qualifying runs · ` +
       state.cohorts.map(g => `${g.displayName}: ${fmt(g.eligible)} eligible (${fmt(g.excluded)} excluded)`).join(' / ');
 
@@ -1324,6 +1361,7 @@ async function load(p, id = ++navigationId) {
         const gene = await request('transcripts', {q: p.q});
         if (id !== navigationId) return;
         state = {query: p, models: {genes: [gene], transcripts: []}, location: gene};
+        syncMitochondrialUi();
         active = null;
         for (const tab of tabs) tab.disabled = tab.dataset.tab !== 'transcripts';
         $('heading').textContent = gene.symbol;
@@ -1350,13 +1388,14 @@ function table() {
       )
     : state.rows;
 
+  const mt = isMitochondrial(state);
   const isGtex = state.query.cohort === 'gtex';
   const cancer = state.cohorts[0].group_field === 'cancer_type';
   const thead = sortableHead(
     [
-      {label: `Intron · ${state.location.chrom}`, sort: 'position', first: 'asc'},
+      {label: `${mt ? 'Interval' : 'Intron'} · ${state.location.chrom}`, sort: 'position', first: 'asc'},
       {label: 'Length', sort: 'length'},
-      {label: 'Reference', sort: 'reference', first: 'asc'},
+      ...(mt ? [] : [{label: 'Reference', sort: 'reference', first: 'asc'}]),
       ...state.cohorts.map((g, i) => ({label: `${g.displayName} detection`, sort: i ? 'runs2' : 'runs'})),
       ...(state.cohorts.length === 2 ? [{label: 'Δ detection', sort: 'delta', title: 'Primary minus comparison, in percentage points'}] : []),
       {label: 'Primary reads', sort: 'reads'},
@@ -1379,7 +1418,7 @@ function table() {
         },
         el('td', null, el('button', {type: 'button', className: 'ja-link ja-mono'}, pos(d))),
         el('td', {className: 'ja-muted'}, fmtSpan(d.lo, d.hi)),
-        el('td', null, refBadge(d.reference)),
+        mt ? null : el('td', null, refBadge(d.reference)),
         ...d.tracks.map((r, i) => el('td', null, detectionCell(r.runs, state.cohorts[i].eligible))),
         d.tracks.length === 2 ? el('td', null, deltaLabel(d.tracks)) : null,
         el('td', null, fmt(d.tracks[0].reads)),
@@ -1398,7 +1437,7 @@ function table() {
         {className: 'ja-empty-card'},
         filterTerm
           ? `No junctions on this page match “${filterTerm}”.`
-          : 'No qualifying junctions in this view. Lower the support threshold or choose All source junctions.',
+          : mt ? 'No qualifying split-read intervals. Lower the support threshold or choose All split-read intervals.' : 'No qualifying junctions in this view. Lower the support threshold or choose All source junctions.',
       ),
     );
     return;
@@ -1409,7 +1448,7 @@ function table() {
       ? el('p', {className: 'ja-table-note ja-filter-status'}, `Showing ${fmt(visibleRows.length)} of ${fmt(state.rows.length)} rows on this page matching “${filterTerm}”.`)
       : null,
     el('table', {className: 'ja-table'}, thead, tbody),
-    el('p', {className: 'ja-table-note'}, 'Read totals, medians and distinct IDs summarize qualifying primary records. Select any intron to open its evidence.'),
+    el('p', {className: 'ja-table-note'}, mt ? 'Read totals, medians and distinct IDs summarize qualifying primary records. Select any interval to open its evidence.' : 'Read totals, medians and distinct IDs summarize qualifying primary records. Select any intron to open its evidence.'),
   );
 }
 
@@ -1503,6 +1542,7 @@ function exact() {
 }
 
 function select(row, remember = true, redraw = remember) {
+  const mt = isMitochondrial(state);
   active = row;
   if (remember) url({...state.query, tab: currentTab, pin: row?.key || ''}, true);
   $('rows').querySelectorAll('[data-k]').forEach(tr => tr.classList.toggle('ja-active', tr.dataset.k === row?.key));
@@ -1519,8 +1559,8 @@ function select(row, remember = true, redraw = remember) {
     const emptyMsg = !state.cohorts[0].eligible
       ? 'No eligible primary records. Check the selected sample filters.'
       : state.rows.length
-        ? 'Select an arc on the plot or an intron in the junction list.'
-        : 'No qualifying junctions. Lower the minimum support or choose All source junctions.';
+        ? (mt ? 'Select an arc or a split-read interval.' : 'Select an arc on the plot or an intron in the junction list.')
+        : (mt ? 'No qualifying split-read intervals. Lower the minimum support.' : 'No qualifying junctions. Lower the minimum support or choose All source junctions.');
     $('evidence').replaceChildren(el('div', {className: 'ja-empty-card'}, emptyMsg));
     $('caption').textContent = emptyMsg;
     return;
@@ -1531,7 +1571,7 @@ function select(row, remember = true, redraw = remember) {
       {className: 'ja-caption-row'},
       el('span', {className: 'ja-muted'}, 'Selected:'),
       el('strong', {className: 'ja-mono'}, row.key),
-      refBadge(row.reference),
+      refBadge(row.reference, mt),
       el('span', {className: 'ja-muted'}, fmtSpan(row.lo, row.hi)),
     ),
   );
@@ -1543,12 +1583,12 @@ function select(row, remember = true, redraw = remember) {
         'div',
         {className: 'ja-brief-title'},
         el('strong', {className: 'ja-mono'}, `${row.chrom}:${pos(row)}`),
-        refBadge(row.reference),
+        refBadge(row.reference, mt),
       ),
       el(
         'p',
         {className: 'ja-muted'},
-        `${fmtSpan(row.lo, row.hi)} intron · ≥${fmt(state.query.min_reads)} reads per run`,
+        `${fmtSpan(row.lo, row.hi)} ${mt ? 'interval' : 'intron'} · ≥${fmt(state.query.min_reads)} reads per run`,
       ),
       el('div', {id: 'ja-brief-hl', className: 'ja-brief-hl', hidden: true}),
     ),
@@ -1771,9 +1811,10 @@ function locusFigure(d) {
 }
 
 async function loadEvidence() {
+  const mt = isMitochondrial(state);
   const panel = $('evidence');
   panel.replaceChildren(
-    el('h2', null, 'Junction evidence'),
+    el('h2', null, mt ? 'Split-read evidence' : 'Junction evidence'),
     el('p', {className: 'ja-loading-inline'}, 'Loading observed support across cohorts…'),
   );
   try {
@@ -1801,7 +1842,7 @@ async function loadEvidence() {
       liftoverNode = el('span', {id: 'ja-mapped-coordinate', role: 'status', className: 'ja-muted'}, 'Checking mm39 coordinates…');
     }
 
-    const transcripts = d.matching_transcripts || [];
+    const transcripts = mt ? [] : d.matching_transcripts || [];
     const geneButtons = [...new Map(transcripts.map(t => [t.gene_id, t.symbol])).entries()].map(([id, symbol]) =>
       el(
         'button',
@@ -1832,7 +1873,7 @@ async function loadEvidence() {
       tx: row.key,
     })}`;
 
-    const siteChips = row.strand === '.'
+    const siteChips = mt ? [] : row.strand === '.'
       ? [el('span', {className: 'ja-badge ja-badge-muted'}, 'Unresolved strand')]
       : [
           el(
@@ -1855,19 +1896,19 @@ async function loadEvidence() {
     };
     const span = row.hi - row.lo + 1;
     const pad = Math.max(2000, Math.min(50000, span));
-    const hostGene = (state.models?.genes || []).find(g => g.lo <= row.lo && g.hi >= row.hi && (row.strand === '.' || g.strand === row.strand));
+    const hostGene = !mt && (state.models?.genes || []).find(g => g.lo <= row.lo && g.hi >= row.hi && (row.strand === '.' || g.strand === row.strand));
     const strandSuffix = row.strand === '+' || row.strand === '-' ? ` (${row.strand})` : '';
     const missingNote = unobserved
       ? el(
           'div',
           {className: 'ja-alert ja-alert-info ja-missing'},
-          el('strong', null, 'This exact junction is not observed in the selected source datasets. '),
-          el('span', null, 'Its boundaries may still be used by other junctions. Explore the region instead:'),
+          el('strong', null, mt ? 'This exact split-read interval is absent from the selected datasets. ' : 'This exact junction is not observed in the selected source datasets. '),
+          el('span', null, mt ? 'Explore overlapping split-read intervals.' : 'Its boundaries may still be used by other junctions. Explore the region instead:'),
           el(
             'div',
             {className: 'ja-choice-pills'},
             el('button', {type: 'button', className: 'ja-chip-btn ja-chip-accent', onClick: () => goRegion(`${row.chrom}:${row.lo}-${row.hi}${strandSuffix}`, 'overlap')},
-              'Junctions overlapping this intron'),
+              mt ? 'Overlapping split-read intervals' : 'Junctions overlapping this intron'),
             el('button', {type: 'button', className: 'ja-chip-btn ja-chip-accent', onClick: () => goRegion(`${row.chrom}:${Math.max(1, row.lo - pad)}-${row.hi + pad}${strandSuffix}`, 'contained')},
               `Region ±${fmtSpan(1, pad)}`),
             hostGene
@@ -1883,8 +1924,8 @@ async function loadEvidence() {
       el(
         'div',
         {className: 'ja-evidence-title-row'},
-        refBadge(row.reference),
-        el('span', {className: 'ja-badge ja-badge-subtle'}, `${fmtSpan(row.lo, row.hi)} intron`),
+        refBadge(row.reference, mt),
+        el('span', {className: 'ja-badge ja-badge-subtle'}, `${fmtSpan(row.lo, row.hi)} ${mt ? 'interval' : 'intron'}`),
         el('span', {className: 'ja-badge ja-badge-subtle'}, `≥${fmt(state.query.min_reads)} reads / run`),
         row.tracks.length === 2
           ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono', title: 'Difference in detection, primary minus comparison'}, `Δ ${deltaLabel(row.tracks)}`)
@@ -1918,7 +1959,7 @@ async function loadEvidence() {
             },
             'Copy link',
           ),
-          el('a', {className: 'ja-pill-link', href: isoHref, title: 'Open this junction in Isoform check'}, 'Isoform check ↗'),
+          mt ? null : el('a', {className: 'ja-pill-link', href: isoHref, title: 'Open this junction in Isoform check'}, 'Isoform check ↗'),
           el('a', {className: 'ja-pill-link', href: exactHref}, 'Permalink'),
           downloadGroup(api, exact(), 'Export'),
         ),
@@ -1974,13 +2015,15 @@ async function loadEvidence() {
       } else {
         sourceInfo.append(
           el('code', null, `${state.version.assembly === 'GRCm39' ? 'mm10 ' : ''}Snaptron #${r.id}`),
-          el('span', {className: `ja-badge ${r.snaptron_annotated ? 'ja-badge-subtle' : 'ja-badge-warn'}`}, r.snaptron_annotated ? 'Annotated' : 'Unannotated'),
-          motifBadge(r.left_motif, r.right_motif, r.mm10_strand ?? row.strand),
+          ...(mt ? [] : [
+            el('span', {className: `ja-badge ${r.snaptron_annotated ? 'ja-badge-subtle' : 'ja-badge-warn'}`}, r.snaptron_annotated ? 'Annotated' : 'Unannotated'),
+            motifBadge(r.left_motif, r.right_motif, r.mm10_strand ?? row.strand),
+          ]),
         );
       }
       sourceInfo.append(el('span', {className: 'ja-muted'}, `${fmt(g.excluded)} excluded`));
       card.append(sourceInfo);
-      const usage = usageStrip(d.usage?.[i]);
+      const usage = mt ? null : usageStrip(d.usage?.[i]);
       if (usage) card.append(usage);
 
       if (r.runs) {
@@ -1994,7 +2037,7 @@ async function loadEvidence() {
           el('h4', null, `${gt ? 'Tissue distribution' : cancer ? 'Cancer types by supporting sample IDs' : 'Studies ranked by supporting sample IDs'} (${fmt(list[0].total)})`),
         );
         if (gt) {
-          card.append(tissueTable(list, i));
+          card.append(tissueTable(list, i, mt));
         } else {
           const cardsWrap = el('div', {className: 'ja-study-list'});
           list.forEach((x, j) => {
@@ -2016,7 +2059,7 @@ async function loadEvidence() {
                     'span',
                     {className: 'ja-muted'},
                     `${fmt(x.samples)} sample IDs · median ${fmt(x.med)} reads`,
-                    'donor_psi' in x
+                    !mt && 'donor_psi' in x
                       ? ` · donor use ${fmtFrac(x.donor_psi)} · acceptor use ${fmtFrac(x.acceptor_psi)} · gene share ${fmtFrac(x.gene_share)}`
                       : '',
                   ),
@@ -2045,7 +2088,7 @@ async function loadEvidence() {
 
     const findingsSlot = el('div', {className: 'ja-atlas3-findings', hidden: true, 'aria-label': 'Junction findings'});
     const hlSlot = el('div', {className: 'ja-hl-evidence-slot', hidden: true});
-    panel.replaceChildren(hero, findingsSlot, locusFigure(d), hlSlot, el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
+    panel.replaceChildren(hero, findingsSlot, ...(mt ? [] : [locusFigure(d)]), hlSlot, el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
     if (state.version.assembly === 'GRCh38') loadEvidenceHighlights(hlSlot, findingsSlot, row);
 
     const projection = panel.querySelector('#ja-mapped-coordinate');

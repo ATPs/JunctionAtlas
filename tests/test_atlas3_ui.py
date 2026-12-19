@@ -27,6 +27,8 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         chrom="chr1", lo=100, hi=250, strand="-", symbol="ALPHA", known=False,
         motif="CT/GC", n1=8, n4=5, rank_score=64, tier="Supported", reads=39,
         rare_score=73, repeat_score=38, finding=finding, site_class="acceptor",
+        rare_study="SRP-A", rare_group="Treated", rare_assay="RNA-seq",
+        rare_units=5, rare_detection=0.5,
     )
     memberships = [
         dict(study="SRP-A", cid=0, arm_a="Treated", arm_b="Vehicle", review="exact",
@@ -87,7 +89,12 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
             if url.path == "/api/v1/highlights/":
                 query = {key: val[0] for key, val in parse_qs(url.query).items()}
                 seen.append(query)
-                if query["view"] == "detail":
+                if query.get("chrom") == "chrM" or query.get("key", "").startswith("chrM:"):
+                    # Include inherited splicing fields to verify that the interface
+                    # presents only support even when an older catalog is served.
+                    payload = {**detail, "rows": [{**row, "chrom": "chrM", "tier": "Split read",
+                                                   "badges": "Mitochondrial", "studies": 3}]}
+                elif query["view"] == "detail":
                     payload = detail
                 elif query["view"] == "comparison":
                     payload = {"rows": [], "definition": memberships[0]}
@@ -103,7 +110,12 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                     content_type="text/css" if name.endswith(".css") else "text/javascript",
                 )
             else:
-                response = django_thread.submit(client.get, url.path + "?" + url.query).result()
+                mitochondrial = url.path.startswith("/api/v1/") and "chrM" in url.query
+                query = url.query.replace("chrM", "chr1") if mitochondrial else url.query
+                response = django_thread.submit(client.get, url.path + "?" + query).result()
+                if mitochondrial and response.status_code == 200:
+                    route.fulfill(json=json.loads(response.content.replace(b"chr1", b"chrM")))
+                    return
                 route.fulfill(
                     body=response.content, status=response.status_code,
                     content_type=response.headers["Content-Type"],
@@ -116,6 +128,10 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         ranked.get_by_role("button", name=finding).wait_for()
         assert rank_controls.get_by_role("button", name="Rare and specific").get_attribute("aria-pressed") == "true"
         assert ranked.get_by_role("cell", name="73.00").is_visible()
+        assert ranked.get_by_text("SRP-A", exact=True).is_visible()
+        assert ranked.get_by_text("RNA-seq", exact=True).is_visible()
+        assert ranked.get_by_text("5 detected units · 50", exact=False).is_visible()
+        assert ranked.get_by_text("Rare score balances", exact=False).is_visible()
         assert any(q.get("order") == "rare" and q.get("kind") == "novel" for q in seen)
 
         rank_controls.get_by_role("button", name="Replicated differences").click()
@@ -165,10 +181,36 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert "discover_order=rare" in page.url
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
+        assert hub.get_by_text("RNA-seq", exact=True).is_visible()
+
+        page.goto("https://atlas3.test/?q=chrM%3A50-400&mode=contained&compare=gtex&tab=overview")
+        page.get_by_role("heading", name="Mitochondrial split-read landscape").wait_for()
+        assert page.locator("#ja-mitochondrial").is_visible()
+        assert not page.locator('[data-tab="novel"]').is_visible()
+        assert not page.locator("#ja-lg-outside").is_visible()
+        page.get_by_role("button", name="View global support").click()
+        split = page.locator("#ja-highlights-panel")
+        split.get_by_role("heading", name="Precomputed mitochondrial split reads").wait_for()
+        assert split.get_by_role("columnheader", name="Records ≥4 reads").is_visible()
+        assert not split.get_by_text("73.00").is_visible()
+        split.get_by_role("button", name="100–250 (-)").click()
+        evidence = page.locator("#ja-evidence")
+        evidence.get_by_role("heading", name="Precomputed mitochondrial split reads").wait_for()
+        assert not evidence.get_by_text("Splice-site usage", exact=False).is_visible()
+        assert not evidence.get_by_role("link", name="Isoform check", exact=False).is_visible()
+        assert not evidence.get_by_text("Donor 250", exact=False).is_visible()
+        page.locator('[data-tab="compare"]').click()
+        comparison = page.locator("#ja-compare-panel")
+        comparison.get_by_role("heading", name="Split-read heatmap").wait_for()
+        assert not comparison.get_by_text("Splice-site usage", exact=False).is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
         meta["analysis"] = "atlas2"
         seen.clear()
         page.goto("https://atlas3.test/?q=ALPHA&tab=novel&novel_mode=rare")
         live.get_by_role("button", name="100–250 (-)", exact=True).wait_for()
         assert not rank_controls.is_visible()
+        assert not page.locator("#ja-mitochondrial").is_visible()
+        assert page.locator('[data-tab="novel"]').is_visible()
         assert all(q["view"] != "keys" for q in seen)
         assert not errors

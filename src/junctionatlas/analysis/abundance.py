@@ -23,6 +23,8 @@ SCHEMAS = {
         ("u4", "jid gid eligible detected"),
         ("u8", "reads"),
         ("f8", "mean_jpm median_jpm weight"),
+        ("u4", "contrast_cid other_eligible other_detected"),
+        ("f8", "specificity"),
     ),
     "abundance_changes": layout(
         ("u4", "jid cid n_a n_b"), ("f8", "jpm_a jpm_b weight")
@@ -86,7 +88,7 @@ def compute(root, scratch, threads):
         t = time.monotonic()
         off, edges = load_edges(root, scratch, part)
         flags = c.sql(
-            f"""select (strand in ('+','-'))::uinteger flag from '{root}/numeric/{part}/junctions.parquet' order by jid"""
+            f"""select (chrom<>'chrM' and strand in ('+','-'))::uinteger flag from '{root}/numeric/{part}/junctions.parquet' order by jid"""
         ).fetchnumpy()["flag"]
         if len(flags) + 1 != len(off):
             raise ValueError("Junction index length mismatch")

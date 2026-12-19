@@ -69,6 +69,9 @@ const ATLAS3_ORDER_NOTES = {
 };
 
 function rankingNote(data, order) {
+  if (data?.analysis === 'atlas3' && order === 'rare' && data.rows?.some(r => 'rare_study' in r)) {
+    return el('p', {className: 'ja-muted'}, 'Rare score balances concentration of detection at ≥4 reads, within-comparison signal, rarity, structural support and independent corroboration. Specialized assays and studies producing many extreme signals receive less weight. Inspect the leading study, protocol and detected units to assess the context.');
+  }
   const note = data?.analysis === 'atlas3' && ATLAS3_ORDER_NOTES[order];
   return note ? el('p', {className: 'ja-muted'}, note) : null;
 }
@@ -241,6 +244,7 @@ function createSummaryTable({
   const showImportance = rows.some(r => r.tier);
   const scoreField = {rare: 'rare_score', replicated: 'repeat_score'}[order];
   const showFinding = mode === 'novel' && rows.some(r => r.finding);
+  const showRareContext = order === 'rare' && rows.some(r => 'rare_study' in r);
 
   const getters = {
     position: r => `${r.chrom}:${String(r.lo).padStart(12, '0')}:${String(r.hi).padStart(12, '0')}`,
@@ -267,6 +271,7 @@ function createSummaryTable({
       {label: 'Intron', sort: 'position', first: 'asc', align: 'left'},
       ...(showImportance ? [{label: 'Importance', sort: 'rank', title: 'Composite score out of 100 and evidence tier'}] : []),
       ...(scoreField ? [{label: ATLAS3_RANKINGS[order], sort: 'mode_score'}] : []),
+      ...(showRareContext ? [{label: 'Leading study / assay', align: 'left', title: 'Group with concentrated qualifying detection'}] : []),
     ];
     if (mode === 'comparison') {
       return [
@@ -450,6 +455,12 @@ function createSummaryTable({
             r.tier ? el('small', {className: 'ja-muted ja-hl-block-sub'}, screenTier(r)) : null,
           ) : null,
           scoreField ? el('td', {className: 'ja-mono'}, fmtScore(r[scoreField])) : null,
+          showRareContext ? el('td', {className: 'ja-left'},
+            el('strong', null, r.rare_study || '—'),
+            r.rare_group ? el('small', {className: 'ja-muted ja-hl-block-sub'}, r.rare_group) : null,
+            r.rare_study ? el('small', {className: 'ja-muted ja-hl-block-sub'}, r.rare_assay || 'Assay unspecified') : null,
+            r.rare_units != null ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(r.rare_units)} detected units · ${fmtUsage(r.rare_detection)}`) : null,
+          ) : null,
           ...restCells,
         ),
       );
@@ -483,9 +494,42 @@ function createSummaryTable({
 // ---------------------------------------------------------------------------
 // 1. Immediate Locus Highlights Strip (Overview Tab)
 // ---------------------------------------------------------------------------
+function mitochondrialSummary(data, inspect, exportUrl = '') {
+  const rows = data?.rows || [];
+  return el('section', {className: 'ja-card-surface'},
+    el('div', {className: 'ja-bar'},
+      el('h2', null, 'Precomputed mitochondrial split reads'),
+      provenancePill(data),
+      exportUrl ? el('a', {className: 'ja-pill-link', href: exportUrl}, 'Export returned rows TSV') : null,
+    ),
+    inspect ? el('p', {className: 'ja-muted'}, `${fmt(rows.length)} intervals returned (up to 250; ordered by support).`) : null,
+    el('p', {className: 'ja-muted'}, 'Global support counts for split-read alignments on chrM. Evidence is descriptive and may reflect mtDNA deletions, RNA processing or mapping artifacts.'),
+    rows.length ? el('div', {className: 'ja-scroll'},
+      el('table', {className: 'ja-table'},
+        el('thead', null, el('tr', null, ...['Interval', 'Records ≥1 read', 'Records ≥4 reads', 'Total reads', 'Supporting studies'].map(label => el('th', null, label)))),
+        el('tbody', null, ...rows.map(row => el('tr', null,
+          el('td', null, inspect ? el('button', {type: 'button', className: 'ja-link ja-mono', onClick: () => inspect(row)}, pos(row)) : pos(row)),
+          el('td', null, fmt(row.n1)), el('td', null, fmt(row.n4)), el('td', null, fmt(row.reads)), el('td', null, fmt(row.studies)),
+        ))),
+      ),
+    ) : el('div', {className: 'ja-empty-card'}, 'No precomputed split-read records in this selection.'),
+  );
+}
+
 export function renderLocusHighlightsStrip(container, data, actions = {}) {
   const {onInspectJunction, onOpenHighlightsTab, onOpenComparison} = actions;
   if (!container) return;
+  if (actions.mitochondrial) {
+    container.hidden = !data?.available;
+    container.replaceChildren(el('div', {className: 'ja-bar'},
+      el('div', null,
+        el('h2', null, 'Mitochondrial split reads'),
+        el('p', {className: 'ja-muted'}, 'Browse precomputed detection and read counts from the human catalog.'),
+      ),
+      el('button', {type: 'button', className: 'ja-btn-soft', onClick: () => onOpenHighlightsTab?.({reset: true})}, 'View global support →'),
+    ));
+    return;
+  }
   const highlighted = data?.available ? (data.rows || []).filter(isHighlighted) : [];
   if (!highlighted.length) {
     container.hidden = true;
@@ -642,6 +686,7 @@ export function renderLocusHighlightsStrip(container, data, actions = {}) {
 // ---------------------------------------------------------------------------
 export function createLocusHighlightsPanel(container, {api, onInspectJunction, onOpenComparison, onOrderChange, onlyNovel = false}) {
   let locus = null;
+  let wholeMitochondrion = false;
   let kindMode = onlyNovel ? 'novel' : 'split';
   let badge = '';
   let tier = '';
@@ -658,6 +703,9 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
 
   function queryParams() {
     if (!locus) return null;
+    if (locus.chrom === 'chrM' && wholeMitochondrion) {
+      return {view: 'region', chrom: 'chrM', lo: 1, hi: 16569, order: 'support', limit: 250};
+    }
     return {
       view: 'region',
       chrom: locus.chrom,
@@ -667,8 +715,8 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       kind: kindMode === 'split' ? '' : kindMode,
       badge,
       tier,
-      order,
-      limit,
+      order: locus.chrom === 'chrM' ? 'support' : order,
+      limit: locus.chrom === 'chrM' ? 250 : limit,
     };
   }
 
@@ -679,6 +727,18 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
         el('section', {className: 'ja-card-surface'},
           el('div', {className: 'ja-empty-card'}, 'Precomputed human evidence release is not available for this catalog.')),
       );
+      return;
+    }
+
+    if (locus?.chrom === 'chrM') {
+      const scope = wholeMitochondrion ? 'All chrM · both strands' : 'Selected interval';
+      container.replaceChildren(el('div', {className: 'ja-bar'},
+        el('strong', null, scope),
+        el('button', {type: 'button', className: 'ja-btn-soft', onClick: () => {
+          wholeMitochondrion = !wholeMitochondrion;
+          load();
+        }}, wholeMitochondrion ? 'Return to selected interval' : 'View all chrM support')),
+        mitochondrialSummary(lastData, onInspectJunction, highlightsTsvUrl(api, queryParams())));
       return;
     }
 
@@ -885,6 +945,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
       locus = nextLocus;
       lastKey = selectedKey;
       if (locusChanged || preset.reset) {
+        wholeMitochondrion = false;
         kindMode = onlyNovel ? 'novel' : 'split';
         badge = '';
         tier = '';
@@ -900,7 +961,15 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
         order = preset.order;
         tables = {known: {}, novel: {}};
       }
-      if (initialData && kindMode === 'split' && !badge && !tier && order === 'rank' && limit <= LOCUS_PREVIEW_LIMIT) {
+      if (locus.chrom === 'chrM') {
+        if (initialData && !wholeMitochondrion) {
+          controller?.abort();
+          controller = null;
+          lastData = initialData;
+          dataQuery = JSON.stringify(queryParams());
+          renderContent();
+        } else load();
+      } else if (initialData && kindMode === 'split' && !badge && !tier && order === 'rank' && limit <= LOCUS_PREVIEW_LIMIT) {
         controller?.abort();
         controller = null;
         lastData = {...initialData, rows: (initialData.rows || []).slice(0, limit)};
@@ -1040,6 +1109,12 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
   if (!detailData?.available) {
     container.hidden = true;
     container.replaceChildren();
+    return;
+  }
+
+  if (key.startsWith('chrM:')) {
+    container.hidden = false;
+    container.replaceChildren(mitochondrialSummary(detailData));
     return;
   }
 
@@ -1557,7 +1632,8 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         el('div', {className: 'ja-bar'},
           el('div', null,
             el('h2', null, 'Genome-wide splicing discovery'),
-            el('p', {className: 'ja-muted'}, 'Explore top-ranked known and novel splicing events across the human genome without needing a starting gene.'),
+            el('p', {className: 'ja-muted'}, 'Explore top-ranked nuclear splicing events across the human genome without needing a starting gene.'),
+            el('a', {className: 'ja-pill-link', href: '?assembly=GRCh38&q=chrM%3A1-1000&mode=contained&tab=overview'}, 'Mitochondrial split reads ↗'),
           ),
         ),
         controls,

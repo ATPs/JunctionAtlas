@@ -53,6 +53,9 @@ def prepare(config, root, scratch, part, threads):
     require_staging(root)
     t = time.monotonic()
     c, _ = connect(config, root, scratch / part / "prep", threads)
+    # Rank compact group keys only. Wide profile columns are fetched after
+    # truncation so common junctions do not force a sort of all measurements.
+    c.execute("set memory_limit='36GB'")
     macros(c)
     web = root / "web"
     num = root / "numeric" / part
@@ -90,36 +93,35 @@ def prepare(config, root, scratch, part, threads):
     # Narrow physical subsets ahead of window ranking. The complete numerical
     # tables remain available for alternative ranking rules and small effects.
     c.execute("""create temp table contexts as
-        select p.*,g.mode from ps p join (select gid,mode from grp) g using(gid)
-        where g.mode='gtex' or (p.covered>=2 and p.conditional>=1 and p.mean>=.03)""")
+        select jid,site,gid,covered,conditional,mean,median,mode='gtex' tissue,depth>=30 deep
+        from ps p join (select gid,mode from grp) g using(gid)
+        where mode='gtex' or (p.covered>=2 and p.conditional>=1 and p.mean>=.03)""")
     st(
         "peaks",
-        """with t as (
-        select jid,site,gid,median,covered,conditional,mode,
-          row_number() over(partition by jid,site,mode order by median desc,covered desc,gid) r
-        from contexts where covered>=3 and depth>=30),
-        grouped as (select jid,site,
-        max(median) filter(where mode='gtex' and r=1) tissue_peak,
-        max(median) filter(where mode='gtex' and r=2) runner,
-        count(*) filter(where mode='gtex') tissues,
+        """with grouped as (select jid,site,
+        max(median,2) filter(where tissue) top_two,
+        count(*) filter(where tissue) tissues,
         arg_max(gid,struct_pack(m:=median,n:=covered,g:=-gid::bigint)) filter(where conditional>=2) peak_gid,
         max(median) filter(where conditional>=2) peak_usage,
         max(covered) filter(where conditional>=2) unit_max
-        from t group by jid,site)
-        select *,coalesce(tissues>=5 and tissue_peak>=.15 and tissue_peak-runner>=.1,false) enriched
+        from contexts where covered>=3 and deep group by jid,site)
+        select jid,site,top_two[1] tissue_peak,top_two[2] runner,tissues,peak_gid,peak_usage,unit_max,
+          coalesce(tissues>=5 and tissue_peak>=.15 and tissue_peak-runner>=.1,false) enriched
         from grouped where peak_usage>0 order by jid,site""",
     )
+    c.execute("""create temp table display as
+        select jid,site,gid from contexts qualify row_number() over(partition by jid,site
+        order by tissue desc,covered desc,mean desc,gid)<=80""")
+    c.execute("drop table contexts")
     st(
         "profiles",
-        """with display as (
-        select * from contexts qualify row_number() over(partition by jid,site
-        order by (mode='gtex') desc,covered desc,mean desc,gid)<=80)
-        select j.chrom,j.lo,j.hi,j.strand,site_name(d.site) site,d.gid,g.study,g.field,g.label,
+        """select j.chrom,j.lo,j.hi,j.strand,site_name(d.site) site,d.gid,g.study,g.field,g.label,
           eligible,covered,detected,conditional,reads,depth,mean,median,q1,q3
-        from display d join grp g using(gid) join j using(jid)
+        from ps d semi join display using(jid,site,gid)
+        join grp g using(gid) join j using(jid)
         order by j.lo,j.hi,j.strand,d.site,d.gid""",
     )
-    c.execute("drop table contexts")
+    c.execute("drop table display")
     replication.build(c, root, part)
     st(
         "replication",

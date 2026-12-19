@@ -314,7 +314,10 @@ class JunctionAtlas:
                 join_args = []
                 if groups:
                     cols.extend(
-                        ["gm.labels AS group_labels", "gm.donor_id AS study_donor"]
+                        [
+                            "replace(gm.labels,repeat(chr(39),2),chr(39)) AS group_labels",
+                            "gm.donor_id AS study_donor",
+                        ]
                     )
                     joins.append(
                         f"LEFT JOIN {groups}.run_metadata gm USING(dataset,rail_id)"
@@ -368,7 +371,7 @@ class JunctionAtlas:
                     if group_field == "cancer_type":
                         fields.append("s.cancer_type")
                     if groups:
-                        fields.append("gm.labels")
+                        fields.append("replace(gm.labels,repeat(chr(39),2),chr(39))")
                     haystack = f"lower(concat_ws(' ', {', '.join(fields)}))"
                     checks = []
                     for phrase, word in terms:
@@ -517,7 +520,16 @@ class JunctionAtlas:
                     a["runs"] / group["eligible"] if group["eligible"] else None
                 )
                 row["tracks"].append(a)
-        locus.annotate(c, loc, list(records.values()))
+        if self.species == "human" and loc["chrom"] == "chrM":
+            for row in records.values():
+                row.update(
+                    reference="mitochondrial split read",
+                    genes=[],
+                    donor_known=None,
+                    acceptor_known=None,
+                )
+        else:
+            locus.annotate(c, loc, list(records.values()))
         return dict(
             location=loc,
             cohorts=cohorts,
@@ -651,6 +663,8 @@ class JunctionAtlas:
 
     def _usage(self, c, item, row, gene, i):
         """Create u{i} and return its JSON summary, or None for an unknown strand."""
+        if self.species == "human" and row["chrom"] == "chrM":
+            return None
         state = source.usage(c, self.config, item, row, gene, i)
         if state is None:
             return None
@@ -667,6 +681,8 @@ class JunctionAtlas:
 
     def _run_usage(self, c, q, row, track):
         """Create u{track} for the run table; False when the strand is unknown."""
+        if self.species == "human" and row["chrom"] == "chrM":
+            return False
         gene = self._usage_gene(c, row, self._matching(c, row))
         item = q.second() if track else q
         return source.usage(c, self.config, item, row, gene, track) is not None
@@ -785,7 +801,12 @@ class JunctionAtlas:
         joins = []
         args = []
         if groups:
-            columns.extend(["gm.labels AS group_labels", "gm.donor_id AS study_donor"])
+            columns.extend(
+                [
+                    "replace(gm.labels,repeat(chr(39),2),chr(39)) AS group_labels",
+                    "gm.donor_id AS study_donor",
+                ]
+            )
             joins.append(
                 f"LEFT JOIN {groups}.run_metadata gm ON gm.dataset=? AND gm.rail_id=h.rail_id"
             )

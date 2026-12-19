@@ -7,7 +7,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import require_staging
+from . import require_staging, rare
 from .ingest import PARTS, sha, save_json
 from .release import require, catalog
 from .serving import CONTROL_FILTER, ORDERS, TIERS, HighlightQuery, load, compatible
@@ -58,6 +58,8 @@ def validate(root, parent):
                 == original.stat().st_size,
                 str(original),
             )
+    model = json.loads((root / "rare.json").read_text())
+    require(model["model"] == rare.MODEL, "Unexpected ranking version")
     paths = [
         "abundance",
         "abundance_changes",
@@ -97,6 +99,14 @@ def validate(root, parent):
                 regexp_extract(filename,'/([^/]+)[.]parquet$',1) as part
                 from read_parquet('{root}/web/{name}/*.parquet',filename=true)""")
             totals[table] = c.execute(f"select count(*) from {table}").fetchone()[0]
+        c.execute(f"create table assays as from '{root}/assays.parquet'")
+        for source, target in (
+            ("groups", "group_history"),
+            ("comparisons", "comparison_history"),
+        ):
+            audit = root / "registry" / "audit" / f"{source}.parquet"
+            if audit.is_file():
+                c.execute(f"create table {target} as from '{audit}'")
         c.execute(f"create view discovery as from '{root}/web/discover.parquet'")
         c.execute(f"""create view ranked as select * exclude(filename),
              regexp_extract(filename,'/([^/]+)[.]parquet$',1) as part
@@ -130,7 +140,45 @@ def validate(root, parent):
             "from protein where prediction_count<len(predictions) or len(predictions)>4",
             "prediction previews",
         )
+        check("from functional where chrom='chrM'", "Splicing annotation on chrM")
+        check("from assays anti join groups using(gid)", "Unknown assay group")
+        check(
+            "select gid from assays group by gid having count(*)<>1",
+            "Duplicate assay group",
+        )
+        check(
+            "from abundance where specificity not between 0 and 1 or other_detected>other_eligible or (specificity>0)<>(other_eligible>0)",
+            "Invalid detection contrast",
+        )
+        check(
+            "from comparisons where ga=gb or contains(label_a||label_b,repeat(chr(39),2))",
+            "Uncorrected comparisons",
+        )
+        check(
+            """from highlights where chrom='chrM' and (tier is distinct from 'Split read' or known is not null
+            or badges is distinct from 'Mitochondrial' or rank_score<>0 or rare_score<>0 or repeat_score<>0
+            or delta is not null or cid is not null or adjusted is not null or site is not null)""",
+            "Splicing claim on chrM",
+        )
+        for table in [
+            "splice_sites",
+            "group_statistics",
+            "differential",
+            "family_effects",
+            "abundance",
+            "abundance_changes",
+            "abundance_breadth",
+        ]:
+            check(
+                f"""select 1 from {table} a
+                where a.part='other' and a.jid in (select jid from junctions where part='other' and chrom='chrM')""",
+                f"chrM in {table}",
+            )
         result = c.execute("""select count(*) indexed_rows,countif(known) known_rows,
+            countif(chrom='chrM') mitochondrial_split_reads,
+            countif(not known) splicing_novel,
+            countif(tier='Trace') trace,countif(contains(badges,'Recurrent')) recurrent,
+            countif(rare_assay is not null) specialized_peaks,
             countif(rare_score>0) rare_ranked,countif(repeat_score>0) repeat_ranked,
             countif(repeat_score>0 and not known) repeat_novel,
             countif(repeat_score>0 and starts_with(finding,'Matched')) repeat_matched,
@@ -145,7 +193,16 @@ def validate(root, parent):
             and not stats["invalid"],
             stats,
         )
+        require(
+            stats["splicing_novel"] + stats["mitochondrial_split_reads"]
+            == totals["indexed_novel"],
+            "Incomplete classification",
+        )
         totals.update(stats)
+        totals["indexed_novel"] = totals["novel"] = stats["splicing_novel"]
+        totals["comparisons"] = c.execute(
+            "select count(*) from comparisons"
+        ).fetchone()[0]
         for key, sql in {
             "predicted": "select countif(prediction_count>0) from protein",
             "contrasts_reestimated": "select count(*) from families",
@@ -168,7 +225,9 @@ def validate(root, parent):
                         tier=tier,
                         limit=250,
                     )
-                    hits = load(c, root, q, {"analysis": "atlas3"})["rows"]
+                    hits = load(
+                        c, root, q, {"analysis": "atlas3", "rare_model": rare.MODEL}
+                    )["rows"]
                     expected = c.execute(
                         f"""select chrom,lo,hi,strand from highlights
                         where known=? and (?='' or tier=?) and not {CONTROL_FILTER}
@@ -197,12 +256,19 @@ def validate(root, parent):
         "families.py",
         "concordance.py",
         "ranking3.py",
+        "rare.py",
+        "assays.py",
+        "normalize.py",
+        "refresh.py",
         "release3.py",
         "serving.py",
     ]
     inputs = {k: sha(Path(__file__).with_name(k)) for k in sources}
     inputs.update(
         parent=sha(parent / "manifest.json"),
+        assays=sha(root / "assays.parquet"),
+        rare=sha(root / "rare.json"),
+        registry=sha(root / "registry/manifest.json"),
         families=sha(root / "families.parquet"),
         libraries=libs["digest"],
     )
@@ -210,6 +276,7 @@ def validate(root, parent):
         previous,
         analysis="atlas3",
         snapshot=root.name,
+        rare_model=rare.MODEL,
         parent=parent.name,
         inputs=inputs,
         catalog_sha256=sha(root / "catalog.duckdb"),

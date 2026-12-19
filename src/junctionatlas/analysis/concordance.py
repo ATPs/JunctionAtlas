@@ -68,7 +68,7 @@ def estimate(c, mapping, counts, units):
         select j.jid,j.chrom,j.strand,u.family,u.uid,n.reads,
                if(strand='+',lo,hi) as donor,if(strand='+',hi,lo) as acceptor
         from sums n join cohort u using(uid) join '{mapping}' j using(jid)
-        where strand in ('+','-')""")
+        where j.chrom<>'chrM' and strand in ('+','-')""")
     for site in ("donor", "acceptor"):
         c.execute(f"""create or replace temp table support as
           select jid,chrom,strand,family,{site} pos from numer where reads>=4 group by 1,2,3,4,5

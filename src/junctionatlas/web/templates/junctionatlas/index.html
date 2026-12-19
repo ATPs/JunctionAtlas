@@ -89,14 +89,18 @@
         <a href="{{ help_url }}#mouse">Mapping details</a>
       </p>
 
+      <p id="ja-mitochondrial" class="ja-projection-banner" hidden>
+        <strong>Mitochondrial split reads.</strong> These alignments may reflect mitochondrial deletions, RNA processing or mapping artifacts. Splice-site usage, conventional novelty and splicing scores are inapplicable.
+      </p>
+
       <nav class="ja-tabs" aria-label="Results">
         <button type="button" data-tab="overview">Overview</button>
         <button type="button" data-tab="highlights" hidden>Highlights <span class="ja-tab-badge ja-tab-badge-hl" hidden></span></button>
         <button type="button" data-tab="compare">Compare</button>
         <button type="button" data-tab="transcripts">Transcripts <span class="ja-tab-badge" hidden></span></button>
-        <button type="button" data-tab="junctions">Junction list <span class="ja-tab-badge" hidden></span></button>
+        <button type="button" data-tab="junctions"><span id="ja-list-tab-label">Junction list</span> <span class="ja-tab-badge" hidden></span></button>
         <button type="button" data-tab="novel">Novel candidates <span class="ja-tab-badge ja-tab-badge-novel" hidden></span></button>
-        <button type="button" data-tab="evidence">Junction evidence</button>
+        <button type="button" data-tab="evidence"><span id="ja-evidence-tab-label">Junction evidence</span></button>
         <button type="button" data-tab="studies">Find samples <span class="ja-tab-badge ja-tab-badge-filter" hidden></span></button>
         <button type="button" class="ja-tab-locus" id="ja-tab-locus" tabindex="-1" title="Back to top"></button>
       </nav>
@@ -107,7 +111,7 @@
           <label>Group B source (optional)<select form="ja-form" name="compare"></select></label>
           <label>Reads / run ≥<input form="ja-form" name="min_reads" type="number" value="4" min="1" max="4294967295" required></label>
           <label><span id="ja-min-runs-label">Primary runs ≥</span><input form="ja-form" name="min_runs" type="number" value="1" min="1" max="4294967295" required></label>
-          <label class="ja-grow">Discovery order
+          <label class="ja-grow"><span id="ja-order-label">Discovery order</span>
             <select form="ja-form" name="rank">
               <option value="balanced">Balanced selection</option>
               <option value="either">Either group · largest difference</option>
@@ -133,10 +137,10 @@
 
         <section class="ja-card-surface ja-landscape">
           <div class="ja-bar">
-            <h2>Splicing landscape</h2>
+            <h2 id="ja-landscape-label">Splicing landscape</h2>
             <div class="ja-legend" id="ja-overview-legend">
-              <span>Reference pair</span>
-              <span>Outside reference</span>
+              <span id="ja-lg-reference">Reference pair</span>
+              <span id="ja-lg-outside">Outside reference</span>
               <span class="ja-lg-unknown">Unknown strand</span>
               <span id="ja-lg-hl" class="ja-lg-hl" hidden>Precomputed highlight</span>
             </div>
@@ -241,7 +245,7 @@
         <section id="ja-match" class="ja-card-surface">
           <div class="ja-bar">
             <div>
-              <h2>Junction list</h2>
+              <h2 id="ja-list-heading">Junction list</h2>
               <p id="ja-count"></p>
             </div>
             <div class="ja-table-tools">

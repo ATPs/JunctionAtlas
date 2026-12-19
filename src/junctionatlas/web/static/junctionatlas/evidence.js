@@ -226,8 +226,8 @@ export function usageStrip(u) {
 }
 
 // GTEx tissues: one aligned table with client-side sorting and filtering.
-export function tissueTable(list, trackIndex) {
-  const hasUsage = list.some(x => 'donor_psi' in x);
+export function tissueTable(list, trackIndex, mitochondrial = false) {
+  const hasUsage = !mitochondrial && list.some(x => 'donor_psi' in x);
   const nonzero = list.filter(x => x.runs > 0).length;
   let hideZero = nonzero > 0 && nonzero < list.length;
   let term = '';

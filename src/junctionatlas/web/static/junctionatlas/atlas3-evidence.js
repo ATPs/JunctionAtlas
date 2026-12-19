@@ -53,11 +53,31 @@ function jpm(value) {
   return new Intl.NumberFormat('en-US', {maximumSignificantDigits: 4}).format(value);
 }
 
-function abundanceEvidence(groups = [], changes = [], breadth, openComparison) {
+function rareEvidence(row, groups, openComparison) {
+  const lead = row?.rare_gid == null ? null : groups.find(g => g.gid === row.rare_gid);
+  if (!lead) return null;
+  return el('div', {className: 'ja-rare-evidence'},
+    el('strong', null, 'Rare and specific · ' + jpm(row.rare_score) + ' / 100'),
+    el('p', null, lead.study + ' · ' + lead.label + ' · ' +
+      fmt(lead.detected) + ' of ' + fmt(lead.eligible) + ' eligible units detected.',
+      lead.other_label ? ' The comparison group ' + lead.other_label + ' had ' +
+        fmt(lead.other_detected) + ' of ' + fmt(lead.other_eligible) + ' detected.' : '',
+      lead.other_label && openComparison ? el('button', {type: 'button', className: 'ja-link',
+        onClick: () => openComparison(String(lead.contrast_cid))}, ' View comparison') : null),
+    row.rare_assay ? el('p', null, 'Specialized assay · ' + row.rare_assay +
+      '. The score uses 35% of the usual group weight. ' + (lead.assay_evidence || '')) : null,
+    el('p', {className: 'ja-muted'}, 'Base score ' + jpm(row.rare_base) + ' · position ' +
+      fmt(row.rare_study_rank) + ' among ' + (row.known ? 'known' : 'novel') +
+      ' signals led by this study. Later positions receive a gradual discount to keep discovery diverse. This score is exploratory.'),
+  );
+}
+
+function abundanceEvidence(groups = [], changes = [], breadth, openComparison, summary) {
   if (!groups.length && !changes.length && !breadth) return null;
   return el('details', {className: 'ja-hl-details ja-atlas3-details', id: 'ja-abundance-evidence', tabIndex: -1},
     el('summary', null, 'Normalized junction abundance'),
     el('p', {className: 'ja-muted'}, 'JPM is supporting reads per million total junction reads from the same analysis unit. Eligible units have at least 100,000 total junction reads, including units with zero focal reads.'),
+    rareEvidence(summary, groups, openComparison),
     breadth ? abundanceBreadth(breadth) : null,
     groups.length ? el('p', {className: 'ja-muted'}, 'Each collection shows its highest-ranked group with a detection of at least four pooled focal reads.') : null,
     groups.length ? metricTable(
@@ -107,7 +127,7 @@ function abundanceBreadth(row) {
     el('dl', {className: 'ja-atlas3-metrics'}, ...metrics.map(([label, value]) =>
       el('div', null, el('dt', null, label), el('dd', null, value)))),
     run ? el('p', null, 'Peak record ', runLink, [row.study, row.dataset].filter(Boolean).map(value => ' · ' + value)) : null,
-    el('p', {className: 'ja-muted'}, 'Supporting records have at least four focal reads. Group counts include overlapping registry groups with at least two detected units and mean abundance of at least 10 JPM.'),
+    el('p', {className: 'ja-muted'}, 'Supporting records have at least four focal reads and 100,000 total junction reads. A pooled unit can qualify even when no individual record does. Group counts include overlapping registry groups with at least two detected units and mean abundance of at least 10 JPM.'),
   );
 }
 
@@ -312,7 +332,7 @@ export function atlas3Evidence(data, openComparison) {
   if (data.analysis !== 'atlas3') return null;
   return [
     replicationEvidence(data.families, openComparison),
-    abundanceEvidence(data.abundance, data.abundance_changes, data.abundance_breadth, openComparison),
+    abundanceEvidence(data.abundance, data.abundance_changes, data.abundance_breadth, openComparison, data.rows?.[0]),
     proteinEvidence(data.protein, data.functional?.[0]),
   ];
 }

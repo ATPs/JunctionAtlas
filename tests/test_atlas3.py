@@ -68,6 +68,12 @@ def test_pooled_depth_and_zeros(tmp_path):
 
     p = read("abundance")
     assert p["mean_jpm"] == p["median_jpm"] == 75 and p["detected"] == 2
+    assert (
+        p["specificity"] == 0.25
+        and p["other_eligible"] == 2
+        and p["other_detected"] == 0
+        and p["contrast_cid"] == 0
+    )
     x = read("abundance_changes")
     assert x["jpm_a"] == 75 and x["jpm_b"] == 0 and x["n_b"] == 2
     b = read("abundance_breadth")
@@ -241,7 +247,9 @@ def test_discovery_index_is_exact_for_every_order(tmp_path):
     # A genomic unplaced contig shares the other partition with spike-in controls.
     other = "['SIRV1', 'ERCC-00002', 'chrUn_KI270742v1'][1 + i % 3]"
     for part, chrom in [("chrT", "'chrT'"), ("other", other)]:
-        c.execute(f"copy ({region.format(chrom=chrom)}) to '{tmp_path}/web/region/{part}.parquet'")
+        c.execute(
+            f"copy ({region.format(chrom=chrom)}) to '{tmp_path}/web/region/{part}.parquet'"
+        )
     c.execute(f"""copy (from '{tmp_path}/web/region/other.parquet' limit 5)
         to '{parent}/web/discover.parquet'""")
     for part in ("chrT", "other"):
@@ -249,10 +257,94 @@ def test_discovery_index_is_exact_for_every_order(tmp_path):
     ranking3.discovery(c, tmp_path, parent)
     index = f"'{tmp_path}/web/discover.parquet'"
     everything = f"'{tmp_path}/web/region/*.parquet'"
-    assert not c.execute(f"select count(*) from {index} where {serving.CONTROL_FILTER}").fetchone()[0]
+    assert not c.execute(
+        f"select count(*) from {index} where {serving.CONTROL_FILTER}"
+    ).fetchone()[0]
     for order in serving.ORDERS.values():
         for known in (True, False):
             for tier in ("", *serving.TIERS):
                 where = f"known={known} and ('{tier}'='' or tier='{tier}')"
                 q = f"select chrom,lo,hi,strand from {{}} where {where} and not {serving.CONTROL_FILTER} order by {order} limit 250"
-                assert c.execute(q.format(index)).fetchall() == c.execute(q.format(everything)).fetchall(), (order, known, tier)
+                assert (
+                    c.execute(q.format(index)).fetchall()
+                    == c.execute(q.format(everything)).fetchall()
+                ), (order, known, tier)
+
+
+def test_calibrated_rare_evidence(tmp_path, monkeypatch):
+    from junctionatlas.analysis import rare
+
+    db = duckdb.connect(config={"threads": 2})
+    monkeypatch.setattr(rare, "PARTS", ["chrT"])
+    for folder in ["web/region", "web/abundance", "registry"]:
+        (tmp_path / folder).mkdir(parents=True)
+    db.execute(f"""copy (select gid,'SRA' dataset,if(gid=2,'B','A') study from range(1,4) t(gid))
+        to '{tmp_path}/registry/groups.parquet'""")
+    db.execute(f"""copy (select 3 gid, 'CLIP' assay) to '{tmp_path}/assays.parquet'""")
+    db.execute(f"""copy (select jid,if(jid=5,'chrM','chrT') chrom,false known,12 n4,2 studies,
+         15 structure_score,'X' symbol,2 replicated_studies from range(1,6) t(jid))
+         to '{tmp_path}/web/region/chrT.parquet'""")
+    db.execute(f"""copy (select * from (values (1,1,10,10,1.),(2,1,10,10,1.),(3,2,10,10,1.),
+           (4,3,10,10,1.),(5,1,10,10,1.),(1,3,10,10,1.)) x(jid,gid,detected,eligible,specificity))
+           to '{tmp_path}/web/abundance/chrT.parquet'""")
+    assert rare.candidates(db, tmp_path, tmp_path, "chrT") == 4
+    rare.calibrate(db, tmp_path)
+    rows = db.sql(
+        f"select gid,rare_score,raw_score from '{tmp_path}/rare_rank/chrT.parquet' order by jid"
+    ).fetchall()
+    assert rows[0][0] == 1
+    assert rows[0][1] == rows[2][1] > rows[1][1]
+    assert rows[3][1] < rows[3][2]
+    assert rows[3][2] == pytest.approx(rows[0][2] * 0.35, abs=0.0001)
+
+
+def test_mitochondrial_detail_and_snapshot(tmp_path):
+    c = duckdb.connect()
+    folder = tmp_path / "web/region"
+    folder.mkdir(parents=True)
+    data = dict(
+        chrom="chrM",
+        lo=49,
+        hi=639,
+        strand="+",
+        tier="Split read",
+        badges="Mitochondrial",
+        reads=100,
+        rank_score=0,
+        rare_score=0,
+        repeat_score=0,
+    )
+    item = pa.table({k: [data.get(k)] for k in serving.UPDATED_COLUMNS["detail"]})
+    c.register("split", item)
+    c.execute(f"copy split to '{folder}/other.parquet'")
+    manifest = dict(
+        analysis="atlas3",
+        reference="GRCh38",
+        snapshot="atlas3.4",
+        rare_model="concentration-v2",
+    )
+    for view in ["detail", "effects", "profiles"]:
+        q = serving.HighlightQuery(view=view, key="chrM:49-639:+")
+        out = serving.response(q, serving.load(c, tmp_path, q, manifest), manifest)
+        if view == "detail":
+            assert out["rows"][0]["reads"] == 100 and out["rows"][0]["known"] is None
+            assert out["competitors"] == out["profiles"] == out["effects"] == []
+            assert "atlas3.4" in serving.to_tsv(out)
+        else:
+            assert out["rows"] == []
+    q = serving.HighlightQuery(
+        view="region", chrom="chrM", lo=1, hi=16569, kind="novel"
+    )
+    assert serving.load(c, tmp_path, q, manifest)["rows"] == []
+
+
+def test_refresh_sparse_ids_and_orientation():
+    from junctionatlas.analysis.refresh import select
+
+    groups = np.array([[100], [4], [7], [901]], dtype="u4")
+    contrasts = np.array([[2, 1, 3], [900, 3, 2]], dtype="u4")
+    selected, tests = select(groups, contrasts, dict(cid=[900], gid=[7, 901]))
+    assert selected.tolist() == [[7], [901]]
+    assert tests.tolist() == [[900, 1, 0]]
+    with pytest.raises(ValueError):
+        select(groups, contrasts, dict(cid=[900], gid=[901]))

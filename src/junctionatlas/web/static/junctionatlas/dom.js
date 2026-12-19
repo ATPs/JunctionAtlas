@@ -150,7 +150,12 @@ const REF_META = {
   unknown: {label: 'Unresolved strand', tone: 'muted'},
 };
 
-export function refBadge(reference) {
+export function isMitochondrial(data) {
+  return data?.version?.assembly === 'GRCh38' && data.location?.chrom === 'chrM';
+}
+
+export function refBadge(reference, mitochondrial = false) {
+  if (mitochondrial) return el('span', {className: 'ja-badge ja-badge-subtle'}, 'Mitochondrial split read');
   const meta = REF_META[reference] || {label: reference || 'Unknown', tone: 'muted'};
   return el('span', {className: `ja-badge ja-badge-${meta.tone}`}, meta.label);
 }
