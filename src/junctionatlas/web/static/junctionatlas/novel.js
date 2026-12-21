@@ -82,7 +82,6 @@ export function novelBrowser({$, api, request, inspect}) {
       showCDS: cds.checked,
       weight: Number(weight.value),
       onZoom: move,
-      onInspect: inspect,
     };
     delete caption.dataset.locked;
     view = drawTracks(chart, {...data, shown: data.rows}, activeRow, view, inspect, caption, options);

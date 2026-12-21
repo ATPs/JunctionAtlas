@@ -19,6 +19,7 @@ MAX_SPAN = 2_000_000
 MAX_COORD = 2**32 - 1
 MAX_LIMIT = 250
 MAX_PAGE = 100_000
+DETAIL_EFFECTS_RETAINED = 120  # Atlas 2/3 offline per-junction index cap.
 PARTITIONS = frozenset(f"chr{i}" for i in range(1, 23)) | {"chrX", "chrY"}
 BADGES = (
     "Differential",
@@ -481,6 +482,10 @@ def _competitors(connection, path, query, coords):
 
 def _exact(connection, web, partition, query, columns):
     coords = (query.chrom, query.lo, query.hi, query.strand)
+    atlas3_detail = query.view == "detail" and columns in (
+        ATLAS3_COLUMNS,
+        UPDATED_COLUMNS,
+    )
     profiles, effects = [], []
     if query.view in ("detail", "profiles"):
         profiles = _read(
@@ -501,7 +506,7 @@ def _exact(connection, web, partition, query, columns):
             EXACT,
             coords,
             f"{EFFECT}, cid, site",
-            query.limit,
+            max(query.limit, DETAIL_EFFECTS_RETAINED) if atlas3_detail else query.limit,
             sparse=True,
         )
     if query.view == "profiles":
@@ -522,6 +527,24 @@ def _exact(connection, web, partition, query, columns):
     )
     from . import context
 
+    adjusted = None
+    if atlas3_detail and summary:
+        from . import findings
+
+        adjusted = findings.rank_effects(effects)
+        if adjusted is not None:
+            definition = _read(
+                connection,
+                web.parent / "comparisons.parquet",
+                ("unit",),
+                CID_MATCH,
+                [adjusted["cid"]],
+                "cid",
+                1,
+                sparse=True,
+            )
+            if definition:
+                adjusted["unit"] = definition[0]["unit"]
     replication = _read(
         connection,
         web / "replication" / partition,
@@ -537,17 +560,9 @@ def _exact(connection, web, partition, query, columns):
         replication=replication,
         rows=summary,
         profiles=profiles,
-        effects=effects,
+        effects=effects[: query.limit],
         competitors=_competitors(connection, region, query, coords),
     )
-    if columns in (ATLAS3_COLUMNS, UPDATED_COLUMNS) and summary:
-        from . import findings
-
-        output.update(
-            findings.load(
-                connection, web, partition, coords, summary[0].pop("jid"), summary[0]
-            )
-        )
     if columns is not COLUMNS:
         output["functional"] = []
         if (web / "functional" / partition).is_file():
@@ -568,7 +583,12 @@ def _exact(connection, web, partition, query, columns):
                 )
             except Unavailable:
                 output[name] = []
-    if columns in (ATLAS3_COLUMNS, UPDATED_COLUMNS) and summary:
+    if atlas3_detail and summary:
+        row = summary[0]
+        output.update(
+            findings.load(connection, web, partition, coords, row.pop("jid"), row)
+        )
+        output["findings"] = findings.prioritize(summary[0], output, adjusted)
         findings.paired_intervals(output)
     return output
 

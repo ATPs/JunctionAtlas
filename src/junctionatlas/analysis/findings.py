@@ -58,12 +58,188 @@ def group_effects(effects):
     )
 
 
+def rank_effects(effects):
+    """Order screened hits by adjusted P, keeping magnitude order for other rows."""
+
+    def priority(e):
+        if (
+            e["method"] in ("paired", "independent")
+            and e["p"] is not None
+            and e["adjusted"] is not None
+            and 0 <= e["adjusted"] <= 0.05
+            and e["delta"] is not None
+            and abs(e["delta"]) >= 0.05
+            and min(e["n_a"], e["n_b"]) >= 3
+        ):
+            return (0, e["adjusted"], -abs(e["delta"]), e["cid"], e["site"])
+        return (1,)
+
+    effects.sort(key=priority)
+    return effects[0] if effects and priority(effects[0])[0] == 0 else None
+
+
+def _differential(effect):
+    site = effect["site"]
+    metric = "cassette inclusion" if site == "cassette" else f"{site}-site usage"
+    n_a, n_b = effect["n_a"], effect["n_b"]
+    unit = effect.get("unit")
+    if effect["method"] == "paired":
+        units = f"{n_a:,} covered {'donor ' if unit == 'donor' else ''}pairs"
+    else:
+        label = {"cell_line": "cell lines", "donor": "donors"}.get(unit, "units")
+        units = f"{n_a:,} vs {n_b:,} covered {label}"
+    text = (
+        f"{effect['study']} · {effect['arm_a']} vs {effect['arm_b']}. "
+        f"{effect['delta'] * 100:+.1f} percentage points in {metric} "
+        f"({units}, BH-adjusted P = {effect['adjusted']:.3g})."
+    )
+    if min(n_a, n_b) < 30:
+        text += " Small covered cohort."
+    return dict(kind="differential", text=text, cid=effect["cid"], site=site)
+
+
+def _cross_study(summary, families):
+    # Resolve the snapshot's leading family to the estimates in the detail view.
+    if not summary.get("repeat_score") or not summary.get("finding"):
+        return None
+    parts = summary["finding"].split(" · ")
+    if len(parts) != 3 or parts[0] not in ("Matched", "Related"):
+        return None
+    review = "exact" if parts[0] == "Matched" else "related"
+    outcome = parts[2].split()
+    if len(outcome) != 3:
+        return None
+    count, site, direction = outcome
+    change = {"increases": "increased", "decreases": "decreased"}.get(direction)
+    if not change:
+        return None
+    for f in families:
+        if (f["label"], f["site"], f["review"]) == (parts[1], site, review):
+            return dict(
+                kind="replicated" if review == "exact" else "related",
+                text=f"{f['label']}. {site.capitalize()}-site usage {change} in {count} studies.",
+                family=f["family"],
+                site=site,
+            )
+    return None
+
+
+def prioritize(summary, detail, adjusted):
+    """Summarize up to three distinct findings with evidence in detail."""
+    highlights = [_differential(adjusted)] if adjusted else []
+    repeat = _cross_study(summary, detail["families"])
+    if repeat and repeat["kind"] == "replicated":
+        highlights.append(repeat)
+    direct = next(
+        (
+            r["long_read_model_count"]
+            for layer in ("functional", "context")
+            for r in detail[layer]
+            if r.get("long_read_model_count")
+        ),
+        0,
+    )
+    if summary["known"] is False and direct:
+        models = "model contains" if direct == 1 else "models contain"
+        highlights.append(
+            dict(
+                kind="long_read",
+                text=f"{direct:,} collapsed GTEx long-read transcript {models} this exact stranded junction.",
+            )
+        )
+    if repeat and repeat["kind"] == "related":
+        highlights.append(repeat)
+
+    n1, n4 = summary["n1"], summary["n4"]
+    support = dict(
+        kind="support",
+        text=f"{n1:,} records with reads. {n4:,} have at least four reads across {summary['studies']:,} identified studies.",
+    )
+    if n4 < 3:
+        support["text"] += " Sparse support in the indexed RNA-seq records."
+        highlights.append(support)
+
+    groups = detail["abundance"]
+    changes = detail["abundance_changes"]
+    lead = groups[0] if groups else None
+    if (
+        lead
+        and lead.get("other_label")
+        and lead["detected"] >= 2
+        and lead["eligible"]
+        and lead["other_eligible"]
+        and lead["detected"] / lead["eligible"]
+        - lead["other_detected"] / lead["other_eligible"]
+        >= 0.10
+    ):
+        assay = (
+            f" This group used a specialized assay ({summary['rare_assay']})."
+            if summary.get("rare_assay")
+            else ""
+        )
+        highlights.append(
+            dict(
+                kind="rare",
+                text=(
+                    f"{lead['study']} · {lead['label']} had {lead['detected']:,}/{lead['eligible']:,} eligible units detected "
+                    f"versus {lead['other_detected']:,}/{lead['other_eligible']:,} in {lead['other_label']}.{assay}"
+                ),
+            )
+        )
+    elif changes:
+        x = changes[0]
+        highlights.append(
+            dict(
+                kind="abundance",
+                text=f"{x['study']} · {x['arm_a']} vs {x['arm_b']} ({x['jpm_a']:.3g} vs {x['jpm_b']:.3g} mean JPM).",
+            )
+        )
+    elif lead and lead["detected"] >= 2:
+        highlights.append(
+            dict(
+                kind="abundance",
+                text=f"{lead['study']} · {lead['label']} · {lead['detected']:,}/{lead['eligible']:,} eligible units detected, {lead['mean_jpm']:.3g} mean JPM.",
+            )
+        )
+
+    if not adjusted and summary.get("competitors") and summary.get("peak_usage"):
+        for p in detail["profiles"]:
+            if p["median"] is not None and (
+                f"{p['study']} · {p['label']} · {p['site']}" == summary["peak_label"]
+            ):
+                highlights.append(
+                    dict(
+                        kind="usage",
+                        text=f"{p['study']} · {p['label']} · {p['median']:.1%} median {p['site']}-site usage among {p['covered']:,} covered units.",
+                    )
+                )
+                break
+    predictions = detail["protein"]
+    if predictions and predictions[0]["prediction_count"]:
+        highlights.append(
+            dict(
+                kind="protein",
+                text=predictions[0]["protein_label"] + ".",
+            )
+        )
+    if n4 >= 3:
+        highlights.append(support)
+    return highlights[:3]
+
+
 def load(c, web, partition, coords, jid, summary):
     root = web.parent
 
-    def read(name, sql, *paths):
+    def read(name, sql, *paths, params=()):
         return rows(
-            c, sql, [str(web / name / partition), *(str(root / p) for p in paths), jid]
+            c,
+            sql,
+            [
+                str(web / name / partition),
+                *(str(root / p) for p in paths),
+                jid,
+                *params,
+            ],
         )
 
     profiles = read(
@@ -71,15 +247,15 @@ def load(c, web, partition, coords, jid, summary):
         """select a.* exclude(jid,weight),g.study,g.field,g.label,
         coalesce(u.unit,'run') unit from read_parquet(?) a join read_parquet(?) g using(gid)
         left join (select distinct unnest([ga,gb]) gid,unit from read_parquet(?)) u using(gid)
-        where jid=? order by detected/eligible*least(1,detected/5) desc,weight desc,gid limit 5""",
+        where jid=? order by gid is distinct from ?,detected/eligible*least(1,detected/5) desc,weight desc,gid limit 5""",
         "registry/groups.parquet",
         "comparisons.parquet",
+        params=(summary.get("rare_gid"),),
     )
     for profile in profiles:
         if "other_eligible" in profile and not profile["other_eligible"]:
             profile["contrast_cid"] = None
-    if summary.get("rare_gid") is not None:
-        profiles.sort(key=lambda x: x["gid"] != summary["rare_gid"])
+    if profiles and profiles[0]["gid"] == summary.get("rare_gid"):
         lead = profiles[0]
         if lead.get("contrast_cid") is not None:
             other = rows(
@@ -128,57 +304,7 @@ def load(c, web, partition, coords, jid, summary):
         "families.parquet",
     )
     predictions = protein.load(c, web, partition, coords)
-    findings = []
-    if summary["repeat_score"] > 0:
-        findings.append(
-            dict(
-                kind="related"
-                if summary["finding"].startswith("Related")
-                else "replicated",
-                text=summary["finding"],
-            )
-        )
-    if predictions and predictions[0]["prediction_count"]:
-        findings.append(
-            dict(
-                kind="protein",
-                text=predictions[0]["protein_label"] + " in a modeled transcript.",
-            )
-        )
-    if contrasts:
-        x = contrasts[0]
-        findings.append(
-            dict(
-                kind="abundance",
-                text=(
-                    f"{x['study']} · {x['field']} · {x['arm_a'][:60]} versus {x['arm_b'][:60]} "
-                    f"({x['jpm_a']:.3g} vs {x['jpm_b']:.3g} mean JPM)."
-                ),
-            )
-        )
-    elif profiles:
-        x = profiles[0]
-        findings.append(
-            dict(
-                kind="abundance",
-                text=f"{x['study']} · {x['label']} · {x['detected']}/{x['eligible']} detected, {x['mean_jpm']:.3g} mean JPM.",
-            )
-        )
-    if summary["peak_usage"] is not None:
-        findings.append(
-            dict(
-                kind="usage",
-                text=f"{summary['peak_label']} · {summary['peak_usage']:.1%} peak site usage.",
-            )
-        )
-    findings.append(
-        dict(
-            kind="support",
-            text=f"{summary['n1']:,} records with reads. {summary['n4']:,} have at least four reads across {summary['studies']:,} identified studies.",
-        )
-    )
     return dict(
-        findings=findings[:3],
         abundance=profiles,
         abundance_breadth=breadth[0] if breadth else None,
         abundance_changes=contrasts,

@@ -1,0 +1,218 @@
+/* One reading surface, shared by the search, results and junction sections. */
+#ja {
+  background: white;
+}
+#ja .ja-body {
+  padding-top: 12px;
+}
+#ja .ja-search-card,
+#ja-results section.ja-card-surface,
+#ja-atlas-hub section.ja-card-surface,
+#ja .ja-hl-split-col,
+#ja .ja-hl-mini-card,
+#ja .ja-hl-chart-card,
+#ja .ja-cohort-evidence,
+#ja .ja-controls-surface {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#ja .ja-tabs {
+  background: white;
+}
+#ja .ja-controls-surface,
+#ja-results .ja-landscape,
+#ja .ja-hl-mini-card,
+#ja .ja-junction-live,
+#ja .ja-study-list .ja-card {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--border);
+}
+#ja-results .ja-landscape {
+  border-top: 1px solid var(--border);
+}
+#ja .ja-hl-split-grid {
+  gap: 12px 28px;
+}
+#ja .ja-hl-mini-list {
+  gap: 0;
+}
+#ja .ja-hl-split-col {
+  padding-top: 8px;
+  border-top: 2px solid #2c5368;
+}
+#ja .ja-hl-split-novel {
+  border-color: var(--alt);
+}
+#ja .ja-hl-mini-card:hover,
+#ja .ja-study-list .ja-card:hover {
+  background: var(--surface-tint);
+}
+#ja .ja-study-list .ja-card {
+  padding-inline: 0;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  box-shadow: none;
+}
+#ja .ja-study-list {
+  gap: 0;
+}
+#ja .ja-cohort-grid {
+  gap: 22px 30px;
+}
+
+/* Exact junction view */
+#ja.ja-inspecting .ja-examples,
+#ja.ja-inspecting #ja-atlas-nav,
+#ja-junction-return:empty,
+.ja-junction-panel > :empty {
+  display: none;
+}
+#ja-junction-return {
+  margin-bottom: 8px;
+}
+#ja-evidence {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ja-junction-head,
+.ja-junction-kind,
+.ja-junction-sites,
+.ja-junction-links,
+.ja-junction-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 16px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.ja-junction-head {
+  justify-content: space-between;
+  gap: 9px 18px;
+  border-top: 1px solid var(--border);
+  padding-block: 14px 8px;
+}
+.ja-junction-head .ja-action-group {
+  flex-wrap: wrap;
+}
+.ja-junction-kind strong,
+.ja-junction-live strong {
+  color: var(--green);
+  font-size: 14px;
+}
+.ja-junction-links {
+  flex-basis: 100%;
+}
+#ja-junction-heading {
+  font: 700 clamp(18px, 2.2vw, 29px)/1.3 var(--mono);
+  letter-spacing: -.045em;
+  margin-block: 3px;
+}
+#ja-junction-heading:focus {
+  outline: none;
+}
+.ja-junction-sites b,
+.ja-junction-live b {
+  color: var(--ink);
+}
+#ja .ja-new-site,
+#ja .ja-new-site b {
+  color: var(--alt);
+}
+.ja-junction-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  background: white;
+  border-bottom: 1px solid var(--border-strong);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+#ja .ja-junction-nav button {
+  font-size: 14px;
+  padding: 10px 1px 8px;
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  color: var(--sub);
+}
+#ja .ja-junction-nav button:hover,
+#ja .ja-junction-nav button[aria-current] {
+  color: var(--green);
+  border-color: currentColor;
+}
+.ja-junction-panel,
+.ja-junction-content {
+  min-width: 0;
+}
+.ja-junction-panel {
+  padding-block: 12px;
+}
+.ja-junction-panel [id] {
+  scroll-margin-top: 55px;
+}
+.ja-junction-live {
+  margin-bottom: 12px;
+  border-top: 1px solid var(--border);
+}
+#ja .ja-junction-panel .ja-card-surface {
+  margin-top: 0;
+}
+#ja .ja-junction-panel .ja-stat-tile {
+  background: transparent;
+  padding: 3px 0;
+  border: 0;
+}
+#ja .ja-junction-panel .ja-stats {
+  gap: 10px 20px;
+}
+@media (max-width: 900px) {
+  .ja-junction-nav {
+    position: static;
+    gap: 0 14px;
+  }
+  #ja .ja-junction-nav button {
+    padding-block: 7px 5px;
+    font-size: 13px;
+  }
+  .ja-junction-panel [id] {
+    scroll-margin-top: 8px;
+  }
+}
+
+#ja #ja-toggle-search {
+  display: none;
+}
+@media (max-width: 650px) {
+  #ja.ja-inspecting #ja-toggle-search {
+    display: inline-flex;
+  }
+  #ja.ja-inspecting #ja-toggle-search[aria-expanded="false"] + #ja-form,
+  #ja.ja-inspecting .ja-ref-pill {
+    display: none;
+  }
+  #ja.ja-inspecting #ja-results {
+    margin-top: 4px;
+  }
+  #ja.ja-inspecting .ja-head-inner {
+    gap: 6px;
+    padding-block: 8px;
+  }
+  #ja.ja-inspecting .ja-junction-head {
+    padding-block: 7px;
+    gap: 5px;
+  }
+  #ja.ja-inspecting .ja-junction-sites {
+    gap: 2px 12px;
+    font-size: 12px;
+  }
+  #ja.ja-inspecting .ja-junction-links {
+    gap: 2px 10px;
+  }
+}

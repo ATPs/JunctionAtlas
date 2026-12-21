@@ -338,6 +338,126 @@ def test_mitochondrial_detail_and_snapshot(tmp_path):
     assert serving.load(c, tmp_path, q, manifest)["rows"] == []
 
 
+@pytest.mark.parametrize("known", [True, False])
+def test_detail_retains_strongest_adjusted_comparison(tmp_path, monkeypatch, known):
+    c = duckdb.connect(config={"threads": 2})
+
+    def write(name, fields, data):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        c.register("fixture", pa.table({k: [r.get(k) for r in data] for k in fields}))
+        c.execute("COPY fixture TO ? (FORMAT PARQUET)", [str(path)])
+        c.unregister("fixture")
+
+    coords = dict(chrom="chr1", lo=100, hi=200, strand="+")
+    row = dict(coords, jid=1, known=known, n1=10, n4=8, studies=1)
+    write("web/region/chr1.parquet", serving.ATLAS3_SUMMARY + ("jid",), [row])
+    base = dict(
+        coords,
+        method="paired",
+        site="cassette",
+        n_a=20,
+        n_b=20,
+        study="STUDY",
+        arm_a="Treated",
+        arm_b="Control",
+        p=1e-4,
+    )
+    write(
+        "web/effects/chr1.parquet",
+        serving.ATLAS3_COLUMNS["effects"],
+        [
+            dict(base, cid=1, method="descriptive", delta=0.8, p=None, adjusted=None),
+            dict(base, cid=2, delta=0.6, adjusted=0.02),
+            dict(base, cid=3, delta=-0.2, adjusted=0.002),
+        ],
+    )
+    write("comparisons.parquet", ("cid", "unit"), [dict(cid=3, unit="donor")])
+    monkeypatch.setattr(
+        findings,
+        "load",
+        lambda *_: dict(
+            abundance=[],
+            abundance_changes=[],
+            families=[],
+            protein=[],
+        ),
+    )
+
+    key = "chr1:100-200:+"
+    manifest = dict(analysis="atlas3")
+    detail = serving.load(
+        c, tmp_path, serving.HighlightQuery(view="detail", key=key, limit=1), manifest
+    )
+    (lead,) = detail["effects"]
+    assert lead["cid"] == "3" and lead["unit"] == "donor"
+    first = detail["findings"][0]
+    assert (first["kind"], first["cid"], first["site"]) == (
+        "differential",
+        "3",
+        "cassette",
+    )
+    assert "-20.0 percentage points in cassette inclusion" in first["text"]
+    assert "20 covered donor pairs, BH-adjusted P = 0.002" in first["text"]
+    assert "Small covered cohort" in first["text"]
+
+    all_detail = serving.load(
+        c, tmp_path, serving.HighlightQuery(view="detail", key=key), manifest
+    )
+    assert [row["cid"] for row in all_detail["effects"]] == ["3", "2", "1"]
+    effect_query = serving.HighlightQuery(view="effects", key=key, limit=1)
+    assert serving.load(c, tmp_path, effect_query, manifest)["rows"][0]["cid"] == "1"
+
+
+def test_novel_findings_prefer_exact_observations_and_group_detection():
+    summary = dict(
+        known=False,
+        n1=5,
+        n4=3,
+        studies=1,
+        repeat_score=12,
+        finding="Related · Drug response · 2/3 acceptor decreases",
+    )
+    group = dict(
+        study="SRP1",
+        label="treated",
+        detected=3,
+        eligible=4,
+        other_label="untreated",
+        other_detected=0,
+        other_eligible=5,
+        mean_jpm=1.2,
+    )
+    detail = dict(
+        context=[dict(long_read_model_count=1)],
+        functional=[],
+        abundance=[group],
+        abundance_changes=[],
+        profiles=[],
+        protein=[dict(prediction_count=1, protein_label="Predicted stop")],
+        families=[
+            dict(
+                label="Drug response", site="acceptor", review="related", family="drug"
+            )
+        ],
+    )
+    results = findings.prioritize(summary, detail, None)
+    assert [f["kind"] for f in results] == ["long_read", "related", "rare"]
+    assert "model contains this exact stranded junction" in results[0]["text"]
+    assert (
+        results[1]["family"] == "drug"
+        and "decreased in 2/3 studies" in results[1]["text"]
+    )
+    assert "3/4 eligible units detected versus 0/5" in results[2]["text"]
+
+    detail["abundance"] = []
+    detail["context"] = []
+    summary.update(repeat_score=0, n4=1)
+    results = findings.prioritize(summary, detail, None)
+    assert [f["kind"] for f in results] == ["support", "protein"]
+    assert "Sparse support" in results[0]["text"]
+
+
 def test_refresh_sparse_ids_and_orientation():
     from junctionatlas.analysis.refresh import select
 

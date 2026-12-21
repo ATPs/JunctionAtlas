@@ -183,7 +183,7 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
       hlBadges.length
         ? el('div', {className: 'ja-hl-tip-badges'}, badgeList(hlBadges, {max: 4, compact: true}))
         : null,
-      el('div', {className: 'ja-arc-tip-hint'}, 'Click to select · double-click for evidence'),
+      el('div', {className: 'ja-arc-tip-hint'}, 'Click to inspect evidence'),
     );
     tip.hidden = false;
     const box = tip.getBoundingClientRect();
@@ -232,7 +232,6 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
   }
 
   function chooseRow(row) {
-    // Keep arc nodes mounted so a second click and keyboard focus reach the same arc.
     updateSelection(row);
     choose(row);
   }
@@ -429,13 +428,6 @@ export function drawTracks(elContainer, data, selected, view, choose, caption, o
         }
         showDisambiguation(matches, cohort, i);
       };
-      if (options.onInspect) {
-        g.ondblclick = e => {
-          e.stopPropagation();
-          if (caption) delete caption.dataset.locked;
-          options.onInspect(row);
-        };
-      }
       g.onkeydown = e => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();

@@ -1,42 +1,6 @@
 import {el, fmt, pct, safeUrl} from './dom.js';
 import {fmtDelta, fmtSiteShort, fmtUsage} from './highlights-api.js';
 
-const FINDINGS = {
-  related: ['Related studies · exploratory', 'ja-family-evidence', 'View study estimates'],
-  replicated: ['Matched studies · descriptive', 'ja-family-evidence', 'View study estimates'],
-  protein: ['Predicted protein consequence', 'ja-protein-evidence', 'View sequence alignment'],
-  abundance: ['Normalized abundance', 'ja-abundance-evidence', 'View group counts'],
-  usage: ['Conditional splice-site usage', 'ja-global-usage', 'View usage and competing reads'],
-  support: ['Detection', 'ja-global-support', 'View supporting records'],
-};
-
-export function renderAtlas3Findings(container, data) {
-  if (!container) return;
-  const findings = data?.analysis === 'atlas3'
-    ? (data.findings || []).filter(f => FINDINGS[f.kind] && f.text).slice(0, 3)
-    : [];
-  container.hidden = !findings.length;
-  container.replaceChildren(...findings.map(finding => {
-    const [label, id, link] = FINDINGS[finding.kind];
-    return el('article', {className: 'ja-atlas3-finding', dataset: {finding: finding.kind}},
-      el('h3', null, label),
-      el('p', null, finding.text),
-      el('a', {
-        className: 'ja-link',
-        href: '#' + id,
-        onClick: event => {
-          const target = document.getElementById(id);
-          if (!target) return;
-          event.preventDefault();
-          if (target instanceof HTMLDetailsElement) target.open = true;
-          target.focus({preventScroll: true});
-          target.scrollIntoView({block: 'start'});
-        },
-      }, link + ' ↓'),
-    );
-  }));
-}
-
 function metricTable(headers, rows, label) {
   return el('div', {className: 'ja-scroll ja-atlas3-table', tabIndex: 0, 'aria-label': label},
     el('table', {className: 'ja-table', 'aria-label': label},
@@ -72,7 +36,7 @@ function rareEvidence(row, groups, openComparison) {
   );
 }
 
-function abundanceEvidence(groups = [], changes = [], breadth, openComparison, summary) {
+export function abundanceEvidence(groups = [], changes = [], breadth, openComparison, summary) {
   if (!groups.length && !changes.length && !breadth) return null;
   return el('details', {className: 'ja-hl-details ja-atlas3-details', id: 'ja-abundance-evidence', tabIndex: -1},
     el('summary', null, 'Normalized junction abundance'),
@@ -220,7 +184,7 @@ function cohortCounts(row) {
   return counts;
 }
 
-function replicationEvidence(families = [], openComparison) {
+export function replicationEvidence(families = [], openComparison) {
   if (!families.length) return null;
   return el('details', {className: 'ja-hl-details ja-atlas3-details', id: 'ja-family-evidence', tabIndex: -1},
     el('summary', null, 'Cross-study replication'),
@@ -278,17 +242,17 @@ const STOP_LABELS = {
   no_stop_observed: 'Stop unresolved in the available transcript sequence',
 };
 
-function proteinEvidence(protein = [], functional = {}) {
+export function proteinEvidence(protein = []) {
   const summary = protein[0];
-  const predictions = summary?.predictions || [];
-  const peptides = functional.peptides || [];
-  return el('details', {className: 'ja-hl-details ja-atlas3-details', id: 'ja-protein-evidence', tabIndex: -1},
+  if (!summary) return null;
+  const predictions = summary.predictions || [];
+  return el('details', {className: 'ja-hl-details ja-atlas3-details', id: 'ja-protein-evidence', tabIndex: -1, open: true},
     el('summary', null, 'Protein consequence and transcript paths'),
     predictions.length
       ? el('p', {className: 'ja-muted'}, summary.protein_label,
         summary.prediction_count > predictions.length ? ` · Showing ${fmt(predictions.length)} of ${fmt(summary.prediction_count)} path comparisons` : null)
       : el('p', {className: 'ja-muted'}, 'Protein consequence unresolved. ',
-        summary?.unresolved_reason || 'A comparable coding transcript path is unavailable for this junction.'),
+        summary.unresolved_reason || 'A comparable coding transcript path is unavailable for this junction.'),
     ...predictions.map(p => {
       const referenceUrl = p.transcript_id && safeUrl(`https://www.ensembl.org/Homo_sapiens/Transcript/Summary?t=${encodeURIComponent(p.transcript_id)}`);
       const ids = [p.transcript_name && p.transcript_name !== p.transcript_id ? p.transcript_id : null, p.protein_id].filter(Boolean);
@@ -319,20 +283,5 @@ function proteinEvidence(protein = [], functional = {}) {
         p.model_ids?.length ? el('p', {className: 'ja-muted'}, 'Transcript models ', el('code', null, p.model_ids.join(', '))) : null,
       );
     }),
-    functional.long_read_model_count > 0 ? el('p', {className: 'ja-muted'},
-      `${fmt(functional.long_read_model_count)} collapsed long-read models contain the exact stranded junction.`) : null,
-    peptides.length ? el('div', {className: 'ja-protein-peptides'},
-      el('strong', null, 'Exact junction-spanning peptides'),
-      el('ul', null, ...peptides.map(p => el('li', null, el('code', null, p.sequence), ` · ${p.accession} · ${fmt(p.samples)} samples`))),
-    ) : null,
   );
-}
-
-export function atlas3Evidence(data, openComparison) {
-  if (data.analysis !== 'atlas3') return null;
-  return [
-    replicationEvidence(data.families, openComparison),
-    abundanceEvidence(data.abundance, data.abundance_changes, data.abundance_breadth, openComparison, data.rows?.[0]),
-    proteinEvidence(data.protein, data.functional?.[0]),
-  ];
 }

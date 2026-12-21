@@ -1,6 +1,8 @@
 {% load static %}<script type="importmap">
 {
   "imports": {
+    "{% static 'junctionatlas/junction.js' %}": "{% static 'junctionatlas/junction.js' %}?v={{ asset_v }}",
+    "{% static 'junctionatlas/junction-findings.js' %}": "{% static 'junctionatlas/junction-findings.js' %}?v={{ asset_v }}",
     "{% static 'junctionatlas/atlas3-evidence.js' %}": "{% static 'junctionatlas/atlas3-evidence.js' %}?v={{ asset_v }}",
     "{% static 'junctionatlas/browse-runs.js' %}": "{% static 'junctionatlas/browse-runs.js' %}?v={{ asset_v }}",
     "{% static 'junctionatlas/compare.js' %}": "{% static 'junctionatlas/compare.js' %}?v={{ asset_v }}",

@@ -173,7 +173,12 @@ def test_atlas2_registry_and_evidence():
             const m = await import('/highlights.js');
             const explorer = m.createGlobalExplorer(document.getElementById('global'), {api:'/api/'});
             window.discover = () => explorer.open('discover', {meta:values.meta});
-            window.detail = () => m.renderEvidenceHighlights(document.getElementById('detail'),
+            const slots = {};
+            for (const key of ['overview', 'studies', 'patterns', 'structure', 'protein']) {
+                slots[key] = document.createElement('div');
+                document.getElementById('detail').append(slots[key]);
+            }
+            window.detail = () => m.renderEvidenceHighlights(slots,
               {...values.meta, rows:[values.trace], functional:values.functional, ...values.advanced}, {api:'/api/', key:'chr15:101-120:-'});
             explorer.open('comparisons', {meta:values.meta});
         }""",
@@ -206,12 +211,14 @@ def test_atlas2_registry_and_evidence():
         page.evaluate("detail()")
         page.get_by_text("23.00 / 100").wait_for()
         assert page.locator(".ja-hl-score-part").count() == 5
-        page.get_by_text("Long-read, coding frame and conservation evidence").click()
+        if not page.locator(".ja-hl-functional").first.is_visible():
+            page.get_by_text("Long-read, coding frame and conservation evidence").click()
         assert (
             "3 collapsed transcript models"
             in page.locator(".ja-hl-functional").inner_text()
         )
-        page.get_by_text("Donor time course and HCC cohorts").click()
+        if not page.locator(".ja-hl-advanced").first.is_visible():
+            page.get_by_text("Donor time course and HCC cohorts").click()
         assert (
             "Day 3 (20%, 2/10 reads)"
             in page.locator(".ja-hl-advanced").first.inner_text()

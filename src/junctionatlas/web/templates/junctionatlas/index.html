@@ -5,6 +5,8 @@
 <link rel="stylesheet" href="{% static 'junctionatlas/atlas.css' %}?v={{ asset_v }}">
 <link rel="stylesheet" href="{% static 'junctionatlas/compare.css' %}?v={{ asset_v }}">
 <link rel="stylesheet" href="{% static 'junctionatlas/highlights.css' %}?v={{ asset_v }}">
+<link rel="stylesheet" href="{% static 'junctionatlas/junction.css' %}?v={{ asset_v }}">
+<link rel="stylesheet" href="{% static 'junctionatlas/junction-findings.css' %}?v={{ asset_v }}">
 {% include "junctionatlas/importmap.html" %}
 <script type="module" src="{% static 'junctionatlas/atlas.js' %}?v={{ asset_v }}"></script>
 {% endblock %}
@@ -12,6 +14,7 @@
 <main class="ja" id="ja" data-root="{{ root }}" data-browse="{{ browse_url }}" data-isoform="{{ isoform_url }}">
   {% include "junctionatlas/header.html" %}
   <div class="ja-width ja-body">
+    <button type="button" id="ja-toggle-search" class="ja-link" aria-controls="ja-form" aria-expanded="false">New search</button>
     <form id="ja-form" class="ja-card-surface ja-search-card" autocomplete="off">
       <div class="ja-search">
         <label class="ja-field-assembly">Species &amp; assembly
@@ -100,7 +103,6 @@
         <button type="button" data-tab="transcripts">Transcripts <span class="ja-tab-badge" hidden></span></button>
         <button type="button" data-tab="junctions"><span id="ja-list-tab-label">Junction list</span> <span class="ja-tab-badge" hidden></span></button>
         <button type="button" data-tab="novel">Novel candidates <span class="ja-tab-badge ja-tab-badge-novel" hidden></span></button>
-        <button type="button" data-tab="evidence"><span id="ja-evidence-tab-label">Junction evidence</span></button>
         <button type="button" data-tab="studies">Find samples <span class="ja-tab-badge ja-tab-badge-filter" hidden></span></button>
         <button type="button" class="ja-tab-locus" id="ja-tab-locus" tabindex="-1" title="Back to top"></button>
       </nav>
@@ -158,7 +160,7 @@
           </div>
           <div class="ja-scroll ja-plot-frame" id="ja-browser"></div>
           <div class="ja-plot-foot">
-            <span class="ja-muted">Drag to pan or box zoom · Click an arc to select · Double-click to inspect</span>
+            <span class="ja-muted">Drag to pan or box zoom · Click an arc to inspect evidence</span>
             <span id="ja-window" class="ja-window-pill ja-mono"></span>
           </div>
           <div id="ja-caption" class="ja-caption-bar" aria-live="polite"></div>
@@ -267,7 +269,8 @@
       </div>
 
       <div data-panel="evidence" hidden>
-        <section id="ja-evidence" class="ja-evidence-surface" aria-live="polite"></section>
+        <div id="ja-junction-return"></div>
+        <section id="ja-evidence" aria-label="Junction evidence"></section>
         <section id="ja-runs" class="ja-card-surface" hidden></section>
       </div>
 

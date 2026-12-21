@@ -32,7 +32,8 @@ import {junctionFigure, junctionBounds, EVIDENCE_COLORS, runsTable, tissueTable,
 import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, regionSelection, viewportControls} from './zoom.js';
 import {transcriptStudio} from './transcripts.js';
-import {renderAtlas3Findings} from './atlas3-evidence.js';
+import {junctionPage} from './junction.js';
+import {renderJunctionFindings} from './junction-findings.js';
 import {
   ATLAS3_RANKINGS,
   ATLAS3_ORDERS,
@@ -386,12 +387,7 @@ const novel = novelBrowser({
   $,
   api,
   request,
-  inspect: row => {
-    if (!row) return;
-    select(row, false);
-    showTab('evidence');
-    document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
-  },
+  inspect: inspectJunction,
 });
 
 let atlasMeta = {available: false, analysis: null, reference: null};
@@ -480,13 +476,17 @@ async function ensureHighlightsProbe(id = navigationId) {
   return info;
 }
 
+let junctionReturn;
 function openGlobalMode(targetMode, options = {}) {
   if (!isHumanAssembly() || !atlasMeta.available) return;
+  if (currentTab === 'evidence' && !globalHub.isOpen()) {
+    junctionReturn = {href: location.href, state: history.state};
+  }
   $('message').replaceChildren();
   $('results').hidden = true;
   globalHub.open(targetMode, {
     meta: atlasMeta,
-    locusLabel: currentLocusLabel(),
+    locusLabel: currentTab === 'evidence' ? active?.key : currentLocusLabel(),
     cid: options.cid || '',
     order: viewParam('discover_order') || 'rank',
     force: options.force,
@@ -507,40 +507,30 @@ function closeGlobalHub(remember = true) {
   syncHubButtons(null);
   if (state) {
     $('results').hidden = false;
-    if (remember) url({...state.query, tab: currentTab, pin: active?.key || ''});
+    if (remember && currentTab === 'evidence' && junctionReturn) {
+      history.pushState(junctionReturn.state, '', junctionReturn.href);
+    } else if (remember) url({...state.query, tab: currentTab, pin: active?.key || ''});
     if (currentTab === 'overview') draw();
   }
 }
 
-function inspectHighlightJunction(row) {
+// Use the same exact URL whether a junction came from a table, a plot or discovery.
+// The source view belongs to this browser history entry, never to the shared link.
+function inspectJunction(row) {
   if (!row) return;
-  const key = hlKey(row);
-  globalHub.close();
-  syncHubButtons(null);
-  const existing = state && [...(state.rows || []), ...(state.shown || [])].find(d => d.key === key);
-  if (existing) {
-    $('results').hidden = false;
-    select(existing, false);
-    showTab('evidence');
-    document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
-    return;
-  }
-  const base = state?.query ? {...state.query} : {assembly: 'GRCh38', cohort: field('cohort').value || 'bulk', min_reads: field('min_reads').value || '4'};
-  delete base.cid;
+  const query = state?.query || {assembly: field('assembly').value, cohort: field('cohort').value, min_reads: field('min_reads').value};
+  const origin = globalHub.isOpen()
+    ? (viewParam('tab') === 'discover' ? 'Genome-wide discovery' : 'Comparison browser')
+    : currentTab === 'evidence' ? active?.key
+    : [currentLocusLabel(), document.querySelector('.ja-tabs [aria-current]')?.firstChild?.textContent.trim()].filter(Boolean).join(' · ');
   const next = {
-    ...base,
-    assembly: 'GRCh38',
-    q: key,
-    mode: 'exact',
-    strand: '',
-    page: 1,
-    sort: '',
-    pin: '',
-    transcript: '',
-    tab: 'evidence',
+    assembly: query.assembly, q: hlKey(row), mode: 'exact', tab: 'evidence',
+    cohort: query.cohort, compare: query.compare || '', min_reads: query.min_reads,
+    ...cohortFilters(query),
   };
-  url(next);
+  history.pushState({junctionOrigin: {label: origin, source: location.search}}, '', '?' + new URLSearchParams(next));
   restore();
+  rootEl.scrollIntoView({block: 'start'});
 }
 
 function openGeneFromHighlight(symbol, pinKey = '') {
@@ -567,14 +557,14 @@ function openGeneFromHighlight(symbol, pinKey = '') {
 
 const locusHlPanel = createLocusHighlightsPanel($('highlights-panel'), {
   api,
-  onInspectJunction: inspectHighlightJunction,
+  onInspectJunction: inspectJunction,
   onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
   onOrderChange: order => url({...state.query, tab: 'highlights', pin: active?.key, highlights_order: order}),
 });
 
 const rankedNovel = createLocusHighlightsPanel($('novel-ranked'), {
   api,
-  onInspectJunction: inspectHighlightJunction,
+  onInspectJunction: inspectJunction,
   onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
   onlyNovel: true,
 });
@@ -616,7 +606,7 @@ function renderNovelTab() {
 
 const globalHub = createGlobalExplorer($('atlas-hub'), {
   api,
-  onInspectJunction: inspectHighlightJunction,
+  onInspectJunction: inspectJunction,
   onOpenGene: openGeneFromHighlight,
   onClose: () => closeGlobalHub(true),
   onStateChange: ({tab: hubTab, cid, order}) => {
@@ -701,7 +691,7 @@ async function loadLocusHighlights(targetState) {
     setTabBadge('highlights', isMitochondrial(targetState) ? data.rows.length : highlightMap.size);
     renderLocusHighlightsStrip($('locus-highlights'), data, {
       mitochondrial: isMitochondrial(targetState),
-      onInspectJunction: inspectHighlightJunction,
+      onInspectJunction: inspectJunction,
       onOpenHighlightsTab: preset => {
         pendingHlPreset = preset || {};
         showTab('highlights');
@@ -732,48 +722,58 @@ async function loadLocusHighlights(targetState) {
   }
 }
 
-async function loadEvidenceHighlights(slot, findingsSlot, row) {
+async function loadEvidenceHighlights(page, row) {
   queries.get('hl-detail')?.abort();
-  if (!slot || !row || state?.version?.assembly !== 'GRCh38') return;
-  if (row.strand !== '+' && row.strand !== '-') return;
-  const key = row.key;
-  if (detailHlCache.has(key)) {
-    const cached = detailHlCache.get(key);
-    if (slot.isConnected) {
-      renderEvidenceHighlights(slot, cached, {
-        api,
-        key,
-        onInspectJunction: inspectHighlightJunction,
-        onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
-      });
-      if (!isMitochondrial(state)) renderAtlas3Findings(findingsSlot, cached);
-    }
+  if (state.version.assembly !== 'GRCh38') return;
+  if (row.strand !== '+' && row.strand !== '-') {
+    page.status.textContent = 'Global evidence requires a resolved strand.';
     return;
   }
+  const key = row.key;
   const ctrl = new AbortController();
   queries.set('hl-detail', ctrl);
+  page.status.textContent = 'Reading global evidence…';
   try {
-    const data = await fetchHighlights(api, {view: 'detail', key, limit: 250}, ctrl.signal);
-    if (!slot.isConnected) return;
-    if (data.available) {
-      atlasMeta = {available: true, analysis: data.analysis, reference: data.reference};
-      syncAtlasUi();
-      if (detailHlCache.size >= 30) {
-        const oldest = detailHlCache.keys().next().value;
-        detailHlCache.delete(oldest);
-      }
-      detailHlCache.set(key, data);
+    const data = detailHlCache.get(key) || await fetchHighlights(api, {view: 'detail', key, limit: 250}, ctrl.signal);
+    if (ctrl.signal.aborted || !page.status.isConnected) return;
+    if (!data.available) {
+      page.status.textContent = 'Global evidence is unavailable for this release.';
+      return;
     }
-    renderEvidenceHighlights(slot, data, {
-      api,
-      key,
-      onInspectJunction: inspectHighlightJunction,
-      onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
+    atlasMeta = {available: true, analysis: data.analysis, reference: data.reference};
+    syncAtlasUi();
+    if (detailHlCache.size >= 30) detailHlCache.delete(detailHlCache.keys().next().value);
+    detailHlCache.set(key, data);
+    page.status.textContent = '';
+    renderEvidenceHighlights(page.slots, data, {
+      api, key, onInspectJunction: inspectJunction,
+      onOpenComparison: cid => openGlobalMode('comparisons', {cid: String(cid)}),
     });
-    if (!isMitochondrial(state)) renderAtlas3Findings(findingsSlot, data);
+    if (!isMitochondrial(state)) renderJunctionFindings(page.findings, data, page.openSection);
+    page.finish();
   } catch (err) {
     if (err.name === 'AbortError') return;
+    page.status.replaceChildren('Could not load global evidence. ',
+      el('button', {type: 'button', className: 'ja-link', onClick: () => loadEvidenceHighlights(page, row)}, 'Retry'));
   }
+}
+
+const originalTitle = document.title;
+const searchToggle = $('toggle-search');
+function toggleSearch(expanded) {
+  searchToggle.setAttribute('aria-expanded', String(expanded));
+  searchToggle.textContent = expanded ? 'Close search' : 'New search';
+}
+searchToggle.onclick = () => {
+  const open = searchToggle.getAttribute('aria-expanded') !== 'true';
+  toggleSearch(open);
+  if (open) qInput.focus();
+};
+const controls = $('observation-controls');
+const runs = $('runs');
+function restoreControls() {
+  tabBar.after(controls);
+  $('evidence').after(runs);
 }
 
 const tabs = document.querySelectorAll('#ja [data-tab]');
@@ -788,7 +788,8 @@ function url(values, replace = false) {
     if (v !== '' && v != null) params.set(k, v);
     else if (k === 'compare') params.set(k, '');
   }
-  history[replace ? 'replaceState' : 'pushState'](null, '', '?' + params);
+  const entry = values.tab === 'evidence' && values.q === active?.key ? history.state : null;
+  history[replace ? 'replaceState' : 'pushState'](entry, '', '?' + params);
 }
 
 function showTab(tab, remember = true, lookup = null) {
@@ -799,7 +800,28 @@ function showTab(tab, remember = true, lookup = null) {
     if (state) $('results').hidden = false;
   }
   if (isMitochondrial(state) && tab === 'novel') tab = 'junctions';
-  if (![...tabs].some(b => b.dataset.tab === tab && !b.disabled && !b.hidden)) tab = 'overview';
+  if (tab === 'evidence' && remember && active) return inspectJunction(active);
+  if (tab !== 'evidence' && ![...tabs].some(b => b.dataset.tab === tab && !b.disabled && !b.hidden)) tab = 'overview';
+  const junction = tab === 'evidence' && Boolean(active);
+  if (tab === 'evidence' && !junction) tab = 'junctions';
+  if (junction && state.query.mode === 'exact' && state.rows.length > 1 && !state.query.pin) tab = 'junctions';
+  tabBar.hidden = tab === 'evidence';
+  document.querySelector('.ja-locus-banner').hidden = tabBar.hidden;
+  rootEl.classList.toggle('ja-inspecting', tabBar.hidden);
+  toggleSearch(false);
+  document.title = originalTitle;
+  restoreControls();
+  if (tabBar.hidden) {
+    const origin = history.state?.junctionOrigin;
+    const returnToSource = () => {
+      history.pushState(null, '', location.pathname + origin.source);
+      restore();
+      rootEl.scrollIntoView({block: 'start'});
+    };
+    $('junction-return').replaceChildren(...(origin?.label ? [
+      el('button', {type: 'button', className: 'ja-link', onClick: returnToSource}, '← Back to ' + origin.label),
+    ] : []));
+  }
   queries.get('comparison-usage')?.abort();
   if (tab === 'compare' && remember && (!state.profiles || (active && !state.shown.some(row => row.key === active.key)))) {
     navigate({tab, pin: active?.key || ''});
@@ -814,7 +836,7 @@ function showTab(tab, remember = true, lookup = null) {
   document.querySelectorAll('#ja [data-panel]').forEach(panel => {
     panel.hidden = panel.dataset.panel !== tab;
   });
-  $('observation-controls').hidden = tab === 'transcripts' || tab === 'highlights';
+  controls.hidden = tab === 'transcripts' || tab === 'highlights' || tab === 'evidence';
   field('compare').closest('label').hidden = !field('compare').value && tab !== 'studies';
   $('source-label').textContent = field('compare').value || tab === 'studies' ? 'Group A source' : 'Collection';
   for (const key of ['min_runs', 'rank', 'min_reads']) {
@@ -841,10 +863,7 @@ function showTab(tab, remember = true, lookup = null) {
   if (tab === 'compare') comparisonView($('compare-panel'), state, active, {
     browseUrl,
     choose: row => select(row, true, false),
-    inspect: () => {
-      showTab('evidence');
-      tabBar.scrollIntoView({block: 'start'});
-    },
+    inspect: () => inspectJunction(active),
     changeProfile: profile => navigate({profile, pin: active?.key || ''}),
     usage: () => request('detail', exact(), 'comparison-usage'),
   });
@@ -874,6 +893,7 @@ document.addEventListener('keydown', event => {
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
   event.preventDefault();
+  if (currentTab === 'evidence') toggleSearch(true);
   qInput.focus();
   qInput.select();
 });
@@ -937,6 +957,7 @@ function submit(keep = false, tab = currentTab) {
     return;
   }
   p.tab = tab;
+  if (tab === 'evidence' && keep) p.section = 'cohort';
   url(p);
   load(p);
 }
@@ -1058,6 +1079,9 @@ function restore() {
     syncAtlasUi();
   }
   if (wantsHub && !p.q && p.assembly === 'GRCh38') {
+    state = active = null;
+    rootEl.classList.remove('ja-inspecting');
+    document.title = originalTitle;
     for (const ctrl of queries.values()) ctrl.abort();
     $('results').hidden = true;
     return;
@@ -1095,7 +1119,6 @@ function syncMitochondrialUi() {
   $('mitochondrial').hidden = !mt;
   $('list-tab-label').textContent = mt ? 'Split-read list' : 'Junction list';
   $('list-heading').textContent = mt ? 'Split-read list' : 'Junction list';
-  $('evidence-tab-label').textContent = mt ? 'Split-read evidence' : 'Junction evidence';
   $('landscape-label').textContent = mt ? 'Mitochondrial split-read landscape' : 'Splicing landscape';
   $('order-label').textContent = mt ? 'Detection order' : 'Discovery order';
   $('lg-reference').textContent = mt ? 'Split-read alignment' : 'Reference pair';
@@ -1269,6 +1292,7 @@ async function load(p, id = ++navigationId) {
     $('locus-highlights').replaceChildren();
   }
   setTabBadge('highlights', 0);
+  restoreControls();
   const hasVisibleResults = !$('results').hidden;
   if (hasVisibleResults) {
     $('results').dataset.loading = 'true';
@@ -1279,7 +1303,7 @@ async function load(p, id = ++navigationId) {
   $('runs').hidden = true;
   try {
     const params = {...p};
-    for (const key of VIEW_PARAMS) delete params[key];
+    for (const key of [...VIEW_PARAMS, 'section']) delete params[key];
     const nonSplicingRank = rank => !['prevalent', 'all', 'either'].includes(rank);
     if (p.assembly === 'GRCh38' && /^chrM:/i.test(p.q) && nonSplicingRank(p.rank)) {
       params.rank = field('rank').value = 'prevalent';
@@ -1343,8 +1367,16 @@ async function load(p, id = ++navigationId) {
     const pinned = state.shown.find(d => d.key === q.pin) || state.rows.find(d => d.key === q.pin);
     select(pinned || (p.tab === 'compare' && state.shown[0]) || state.rows[0] || state.shown[0], false);
     const initialTab = keepHub ? 'overview' : (p.tab || (q.mode === 'exact' ? 'evidence' : 'overview'));
+    if (initialTab === 'evidence' && active && q.mode !== 'exact') {
+      // Resolve older gene + pin links to a shareable junction address.
+      history.replaceState(history.state, '', '?' + new URLSearchParams({
+        assembly: q.assembly, q: active.key, mode: 'exact', tab: 'evidence',
+        cohort: q.cohort, compare: q.compare, min_reads: q.min_reads, ...cohortFilters(q),
+      }));
+      return restore();
+    }
     pendingAutoHlTab = !keepHub && initialTab === 'highlights' && state.version.assembly === 'GRCh38' && !atlasMeta.available;
-    if (state.version.assembly === 'GRCh38') {
+    if (state.version.assembly === 'GRCh38' && initialTab !== 'evidence') {
       loadLocusHighlights(state);
     } else {
       syncAtlasUi();
@@ -1354,6 +1386,7 @@ async function load(p, id = ++navigationId) {
     if (id !== navigationId) return;
     delete $('results').dataset.loading;
     if (e.name === 'AbortError') return;
+    rootEl.classList.remove('ja-inspecting');
     $('results').hidden = true;
     renderFailure($('message'), e);
     if (p.q && !p.q.includes(':') && e.code === 'region_too_large') {
@@ -1467,9 +1500,7 @@ for (const key of ['rows', 'recs']) {
   $(key).onclick = e => {
     const k = e.target.closest('[data-k]')?.dataset.k;
     if (k) {
-      select([...state.rows, ...state.shown].find(d => d.key === k), false);
-      showTab('evidence');
-      document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
+      inspectJunction([...state.rows, ...state.shown].find(d => d.key === k));
     }
   };
 }
@@ -1493,7 +1524,7 @@ function draw() {
   if (!state?.cohorts) return;
   drawnWidth = browser.clientWidth;
   try {
-    const chooseArc = row => select(row, true, false);
+    const chooseArc = row => row ? inspectJunction(row) : select(null, true, false);
     const legend = $('overview-legend');
     for (const name of ['pair', 'outside', 'unknown']) legend.style.setProperty('--ja-' + name, overviewColors[name]);
     const showHl = $('show-hl')?.checked !== false;
@@ -1505,11 +1536,6 @@ function draw() {
       highlights: highlightMap,
       showHighlights: showHl,
       onZoom: moveOverview,
-      onInspect: row => {
-        select(row, false);
-        showTab('evidence');
-        document.querySelector('.ja-tabs').scrollIntoView({block: 'start', behavior: 'smooth'});
-      },
     });
     const lo = Math.round(view.lo);
     const hi = Math.round(view.hi);
@@ -1813,6 +1839,8 @@ function locusFigure(d) {
 async function loadEvidence() {
   const mt = isMitochondrial(state);
   const panel = $('evidence');
+  restoreControls();
+  controls.hidden = true;
   panel.replaceChildren(
     el('h2', null, mt ? 'Split-read evidence' : 'Junction evidence'),
     el('p', {className: 'ja-loading-inline'}, 'Loading observed support across cohorts…'),
@@ -1821,10 +1849,6 @@ async function loadEvidence() {
     const d = await request('detail', {...exact(), page: detailPage[0], compare_page: detailPage[1]});
     studyDetail = d;
     const row = d.junction;
-
-    const boolLabel = x => (x == null ? 'unknown' : x ? 'known' : 'unmatched');
-    const donor = row.strand === '+' ? row.lo : row.hi;
-    const acceptor = row.strand === '+' ? row.hi : row.lo;
 
     const mm10Track = row.tracks.find(t => t.mm10_start != null);
     const idTrack = row.tracks.find(t => t.id != null);
@@ -1861,8 +1885,6 @@ async function loadEvidence() {
         )
       : null;
 
-    const exactHref = `?${new URLSearchParams({...exact(), tab: 'evidence'})}`;
-    const shareUrl = new URL(exactHref, window.location.href).href;
     const isoHref = `${isoformUrl}?${new URLSearchParams({
       assembly: state.query.assembly,
       cohort: state.query.cohort,
@@ -1872,21 +1894,6 @@ async function loadEvidence() {
       ...cohortFilters(state.query),
       tx: row.key,
     })}`;
-
-    const siteChips = mt ? [] : row.strand === '.'
-      ? [el('span', {className: 'ja-badge ja-badge-muted'}, 'Unresolved strand')]
-      : [
-          el(
-            'span',
-            {className: `ja-site-chip ${row.donor_known ? 'ja-site-known' : 'ja-site-new'}`},
-            `Donor ${fmt(donor)} · ${boolLabel(row.donor_known)}`,
-          ),
-          el(
-            'span',
-            {className: `ja-site-chip ${row.acceptor_known ? 'ja-site-known' : 'ja-site-new'}`},
-            `Acceptor ${fmt(acceptor)} · ${boolLabel(row.acceptor_known)}`,
-          ),
-        ];
 
     // An exact pair absent from every source: point to the surrounding region instead.
     const unobserved = row.tracks.every(t => t.id == null);
@@ -1918,53 +1925,21 @@ async function loadEvidence() {
         )
       : null;
 
-    const hero = el(
-      'div',
-      {className: 'ja-evidence-hero'},
-      el(
-        'div',
-        {className: 'ja-evidence-title-row'},
-        refBadge(row.reference, mt),
-        el('span', {className: 'ja-badge ja-badge-subtle'}, `${fmtSpan(row.lo, row.hi)} ${mt ? 'interval' : 'intron'}`),
-        el('span', {className: 'ja-badge ja-badge-subtle'}, `≥${fmt(state.query.min_reads)} reads / run`),
-        row.tracks.length === 2
-          ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono', title: 'Difference in detection, primary minus comparison'}, `Δ ${deltaLabel(row.tracks)}`)
-          : null,
-      ),
-      el('h2', {className: 'ja-mono ja-evidence-coord'}, `${row.chrom}:${pos(row)}`),
-      el('div', {className: 'ja-site-chips'}, ...siteChips),
-      missingNote,
-      el(
-        'div',
-        {className: 'ja-evidence-actions'},
-        el('div', {className: 'ja-action-group'}, ...geneButtons, isoformsBtn, liftoverNode),
-        el(
-          'div',
-          {className: 'ja-action-group'},
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'ja-btn-ghost',
-              onClick: e => copyText(row.key, e.currentTarget, 'Copied coord'),
-            },
-            'Copy coord',
-          ),
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'ja-btn-ghost',
-              onClick: e => copyText(shareUrl, e.currentTarget, 'Link copied'),
-            },
-            'Copy link',
-          ),
-          mt ? null : el('a', {className: 'ja-pill-link', href: isoHref, title: 'Open this junction in Isoform check'}, 'Isoform check ↗'),
-          el('a', {className: 'ja-pill-link', href: exactHref}, 'Permalink'),
-          downloadGroup(api, exact(), 'Export'),
-        ),
-      ),
-    );
+    const actions = el('div', {className: 'ja-action-group'},
+      el('button', {type: 'button', className: 'ja-btn-ghost',
+        onClick: e => copyText(row.key, e.currentTarget, 'Copied coord')}, 'Copy coord'),
+      el('button', {type: 'button', className: 'ja-btn-ghost',
+        onClick: e => copyText(location.href, e.currentTarget, 'Link copied')}, 'Copy link'),
+      mt ? null : el('a', {className: 'ja-pill-link', href: isoHref}, 'Isoform check ↗'),
+      downloadGroup(api, exact(), 'Export'));
+    const links = el('div', {className: 'ja-junction-links'},
+      ...geneButtons, isoformsBtn,
+      !transcripts.length && hostGene ? el('button', {type: 'button', className: 'ja-link',
+        dataset: {eg: hostGene.gene_id}}, 'Within ' + hostGene.symbol + ' ↗') : null,
+      el('button', {type: 'button', className: 'ja-link',
+        onClick: () => goRegion(`${row.chrom}:${row.lo}-${row.hi}${strandSuffix}`, 'overlap')}, 'Explore region →'),
+      el('button', {type: 'button', className: 'ja-link', dataset: {go: 'compare'}}, 'Compare groups →'),
+      liftoverNode);
 
     const cohortCards = row.tracks.map((r, i) => {
       const g = d.cohorts[i];
@@ -2070,7 +2045,7 @@ async function loadEvidence() {
                       type: 'button',
                       className: 'ja-link',
                       dataset: {filterStudy: x.label, track: String(i)},
-                      title: 'Filter this cohort to this group and inspect the locus',
+                      title: 'Filter this cohort to this group and inspect the junction',
                     }, 'Filter cohort'),
                     selectedRuns ? null : el('button', {type: 'button', className: 'ja-link', dataset: {look: x.label, track: String(i)}}, cancer ? 'Cancer type details' : 'Study details'),
                     selectedRuns ? null : el('a', {className: 'ja-pill-link', href: browseUrl(g.cohort, g.group_field, x.label)}, 'Browse runs'),
@@ -2086,10 +2061,13 @@ async function loadEvidence() {
       return card;
     });
 
-    const findingsSlot = el('div', {className: 'ja-atlas3-findings', hidden: true, 'aria-label': 'Junction findings'});
-    const hlSlot = el('div', {className: 'ja-hl-evidence-slot', hidden: true});
-    panel.replaceChildren(hero, findingsSlot, ...(mt ? [] : [locusFigure(d)]), hlSlot, el('div', {className: 'ja-cohort-grid'}, ...cohortCards));
-    if (state.version.assembly === 'GRCh38') loadEvidenceHighlights(hlSlot, findingsSlot, row);
+    controls.hidden = false;
+    const page = junctionPage(panel, {
+      data: d, mt, actions, links, note: missingNote, controls, runs,
+      cards: el('div', {className: 'ja-cohort-grid'}, ...cohortCards),
+      figure: mt ? null : locusFigure(d),
+    });
+    loadEvidenceHighlights(page, row);
 
     const projection = panel.querySelector('#ja-mapped-coordinate');
     if (projection && idTrack) showProjection(projection, idTrack.id);
@@ -2108,7 +2086,7 @@ async function loadEvidence() {
       if (filterBtn) {
         const trackIdx = Number(filterBtn.dataset.track);
         const key = d.cohorts[trackIdx].group_field + (trackIdx ? '2' : '');
-        const next = {...state.query, [key]: filterBtn.dataset.filterStudy, page: 1, tab: 'overview'};
+        const next = {...state.query, [key]: filterBtn.dataset.filterStudy, page: 1, tab: 'evidence', section: 'cohort'};
         url(next);
         restore();
         return;
@@ -2127,6 +2105,8 @@ async function loadEvidence() {
       showRuns(i, g, 1);
     };
   } catch (e) {
+    if (e.name === 'AbortError') return;
+    restoreControls();
     renderFailure(panel, e);
   }
 }

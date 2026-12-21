@@ -795,8 +795,8 @@ export function comparisonForestPlot(effects, options = {}) {
     return e.method !== 'descriptive' && low != null && high != null && low <= high ? [low, high] : [];
   };
   let site = 'all';
-  let sortBy = 'abs_delta';
-  let maxRows = 25;
+  let sortBy = 'priority';
+  let maxRows = 10;
   let term = '';
 
   const wrap = el('div', {className: 'ja-hl-viz-block'});
@@ -812,12 +812,14 @@ export function comparisonForestPlot(effects, options = {}) {
       return true;
     });
 
-    rows = [...rows].sort((a, b) => {
-      if (sortBy === 'adjusted') return (adjusted(a) ?? 2) - (adjusted(b) ?? 2) || Math.abs(b.delta) - Math.abs(a.delta);
-      if (sortBy === 'delta') return (b.delta ?? -2) - (a.delta ?? -2);
-      if (sortBy === 'study') return String(a.study || a.cid || '').localeCompare(String(b.study || b.cid || ''));
-      return Math.abs(b.delta) - Math.abs(a.delta) || (adjusted(a) ?? 2) - (adjusted(b) ?? 2);
-    });
+    if (sortBy !== 'priority') {
+      rows.sort((a, b) => {
+        if (sortBy === 'adjusted') return (adjusted(a) ?? 2) - (adjusted(b) ?? 2) || Math.abs(b.delta) - Math.abs(a.delta);
+        if (sortBy === 'delta') return b.delta - a.delta;
+        if (sortBy === 'study') return String(a.study || a.cid || '').localeCompare(String(b.study || b.cid || ''));
+        return Math.abs(b.delta) - Math.abs(a.delta) || (adjusted(a) ?? 2) - (adjusted(b) ?? 2);
+      });
+    }
 
     const total = rows.length;
     const shown = rows.slice(0, maxRows);
@@ -961,14 +963,15 @@ export function comparisonForestPlot(effects, options = {}) {
           ...sites.map(s => el('option', {value: s}, fmtSiteShort(s)))))
       : null,
     el('label', null, 'Order', el('select', {onChange: e => { sortBy = e.target.value; render(); }},
+      el('option', {value: 'priority'}, 'Screening priority'),
       el('option', {value: 'abs_delta'}, 'Largest |Δ usage|'),
       el('option', {value: 'adjusted'}, 'Lowest adjusted P'),
       el('option', {value: 'delta'}, 'Signed Δ usage'),
       el('option', {value: 'study'}, 'Study'),
     )),
     el('label', null, 'Show', el('select', {onChange: e => { maxRows = Number(e.target.value); render(); }},
-      el('option', {value: '15'}, 'Top 15'),
-      el('option', {value: '25', selected: true}, 'Top 25'),
+      el('option', {value: '10'}, 'Top 10'),
+      el('option', {value: '25'}, 'Top 25'),
       el('option', {value: '50'}, 'Top 50'),
       el('option', {value: '250'}, 'All'),
     )),
@@ -983,7 +986,7 @@ export function comparisonForestPlot(effects, options = {}) {
       className: 'ja-btn-ghost ja-btn-xs',
       onClick: () => lastSvg && downloadSvg(lastSvg, `junctionatlas-forest-${(key || 'junction').replace(/[^A-Za-z0-9_.-]+/g, '_')}.svg`, CHART_SVG_CSS),
     }, 'Download SVG'),
-    tsvUrl ? el('a', {className: 'ja-pill-link', href: tsvUrl}, 'Export all effects (TSV)') : null,
+    tsvUrl ? el('a', {className: 'ja-pill-link', href: tsvUrl}, 'Export effects (TSV)') : null,
   );
 
   wrap.append(controls, stage);

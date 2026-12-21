@@ -35,7 +35,7 @@ import {
   hlMotifBadge,
   parseBadges,
 } from './highlights-api.js';
-import {atlas3Evidence} from './atlas3-evidence.js';
+import {abundanceEvidence, proteinEvidence, replicationEvidence} from './atlas3-evidence.js';
 import {
   comparisonForestPlot,
   competingSpliceGraph,
@@ -494,9 +494,9 @@ function createSummaryTable({
 // ---------------------------------------------------------------------------
 // 1. Immediate Locus Highlights Strip (Overview Tab)
 // ---------------------------------------------------------------------------
-function mitochondrialSummary(data, inspect, exportUrl = '') {
+function mitochondrialSummary(data, inspect, exportUrl = '', flat = false) {
   const rows = data?.rows || [];
-  return el('section', {className: 'ja-card-surface'},
+  return el('section', {className: flat ? undefined : 'ja-card-surface'},
     el('div', {className: 'ja-bar'},
       el('h2', null, 'Precomputed mitochondrial split reads'),
       provenancePill(data),
@@ -999,9 +999,9 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
 // ---------------------------------------------------------------------------
 function structuralEvidence(data, inspect) {
   const context = data.context?.[0];
-  const repeated = data.replication || [];
-  if (!context && !repeated.length) return null;
+  const summary = data.rows?.[0];
   const events = context?.events || [];
+  if (!summary && !events.length) return null;
   const descriptions = events.map(event => {
     const type = event.event_type.replaceAll('_', ' ');
     const signals = (event.coding_signals || []).map(x => x.replaceAll('_', ' ')).join(', ');
@@ -1024,32 +1024,45 @@ function structuralEvidence(data, inspect) {
       el('small', null, 'Showing ' + junctions.length + ' of ' + event.event_junction_count + ' event junctions · ' + event.event_id));
   });
   return el('section', {className: 'ja-hl-context'},
-    ...(repeated.map(r => el('details', {className: 'ja-hl-event'},
-      el('summary', null, (r.scope === 'sra_cohorts' ? 'Repeated direction' : 'Across TCGA indications') +
-        ' · ' + r.contrast + ' · ' + fmtSiteShort(r.site) + ' · mean ' + fmtDelta(r.mean_delta)),
-      el('p', null, 'Equal-weight descriptive mean across available estimates. Small descriptive effects may be omitted.'),
-      ...r.effects.map(e => el('div', null, e.study + ' · ' + fmtDelta(e.delta) + ' · ' + e.unit +
-        ' counts ' + e.n_a + ' / ' + e.n_b))))),
-    context?.long_read_model_count ? el('p', null, el('strong', null, fmt(context.long_read_model_count) + ' GTEx FLAIR models'),
-      ' contain the exact stranded intron. Model counts do not establish independent donors.') : null,
+    summary ? el('div', {className: 'ja-hl-ev-meta'},
+      el('span', {className: `ja-badge ${summary.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, fmtSiteClass(summary)),
+      hlMotifBadge(summary.motif, summary.strand),
+      badgeList(summary.badges, {max: 8}),
+    ) : null,
     events.length ? el('h4', null, 'Annotated event paths · showing ' + events.length + ' of ' + context.event_count) : null,
     ...descriptions);
 }
 
-function functionalEvidence(evidence) {
-  if (!evidence) return null;
+function repeatedEffects(repeated = []) {
+  if (!repeated.length) return null;
+  return el('details', {className: 'ja-hl-details ja-atlas3-details'},
+    el('summary', null, 'Repeated effects across cohorts'),
+    ...repeated.map(r => el('details', {className: 'ja-hl-event'},
+      el('summary', null, (r.scope === 'sra_cohorts' ? 'Repeated direction' : 'Across TCGA indications') +
+        ' · ' + r.contrast + ' · ' + fmtSiteShort(r.site) + ' · mean ' + fmtDelta(r.mean_delta)),
+      el('p', null, 'Equal-weight descriptive mean across available estimates. Small descriptive effects may be omitted.'),
+      ...r.effects.map(e => el('div', null, e.study + ' · ' + fmtDelta(e.delta) + ' · ' + e.unit +
+        ' counts ' + e.n_a + ' / ' + e.n_b)))),
+  );
+}
+
+function functionalEvidence(evidence = {}, context, open) {
   const {
-    frame_status: frame, frame_genes: genes = [], long_read_model_count: longReads, peptide_count: peptideCount,
+    frame_status: frame, frame_genes: genes = [], peptide_count: peptideCount,
     long_read_model_ids: models = [], conservation_track: track,
     donor_conservation: donor, acceptor_conservation: acceptor, peptides = [],
   } = evidence;
+  const longReads = evidence.long_read_model_count || context?.long_read_model_count;
+  if (!(longReads > 0 || frame || donor != null || acceptor != null || peptides?.length)) return null;
   const conservation = (label, value, bases) => value == null ? null : el('div', null,
     el('dt', null, label), el('dd', null, `${Number(value).toFixed(3)} · ${fmt(bases)} covered bases`));
-  return el('details', {className: 'ja-hl-details'},
-    el('summary', null, 'Long-read, coding frame and conservation evidence' + (peptideCount ? ' · '+fmt(peptideCount)+' peptides' : '')),
+  return el('details', {className: 'ja-hl-details ja-atlas3-details', id: 'ja-functional-evidence', tabIndex: -1, open},
+    el('summary', null, 'Long-read, coding frame and conservation evidence' + (peptideCount ? ` · ${fmt(peptideCount)} peptides` : '')),
     el('dl', {className: 'ja-hl-functional'},
       longReads > 0 ? el('div', null, el('dt', null, 'Exact long-read support'), el('dd', null,
-        `${fmt(longReads)} collapsed transcript models`, models.length ? el('small', {className: 'ja-muted'}, models.join(', ')) : null)) : null,
+        `${fmt(longReads)} collapsed transcript models contain the exact stranded intron.`,
+        el('small', {className: 'ja-muted'}, 'Model counts do not establish independent donors.'),
+        models?.length ? el('small', {className: 'ja-muted'}, models.join(', ')) : null)) : null,
       frame ? el('div', null, el('dt', null, 'Conditional coding frame compatibility'), el('dd', null,
         frame, el('small', {className: 'ja-muted'}, 'Based on annotated CDS phases at both splice sites within each gene.'),
         ...genes.map(g => el('small', null, `${g.gene_name || g.gene_id} · donor ${g.donor_phases.join('/')} · acceptor ${g.acceptor_phases.join('/')}`)))) : null,
@@ -1072,7 +1085,7 @@ function advancedEvidence({longitudinal = [], hcc_meta: hcc = []}) {
     sampling_variance_zero: 'A cohort has zero estimated sampling variance.',
     numerically_unstable_heterogeneity: 'The pooled estimate was numerically unstable.',
   };
-  return el('details', {className: 'ja-hl-details'},
+  return el('details', {className: 'ja-hl-details ja-atlas3-details'},
     el('summary', null, 'Donor time course and HCC cohorts'),
     longitudinal.length ? el('section', {className: 'ja-hl-advanced'},
       el('h4', null, 'Chondrogenesis time course'),
@@ -1104,106 +1117,37 @@ function advancedEvidence({longitudinal = [], hcc_meta: hcc = []}) {
   );
 }
 
-export function renderEvidenceHighlights(container, detailData, {api, key, onInspectJunction, onOpenComparison}) {
-  if (!container) return;
-  if (!detailData?.available) {
-    container.hidden = true;
-    container.replaceChildren();
-    return;
-  }
-
-  if (key.startsWith('chrM:')) {
-    container.hidden = false;
-    container.replaceChildren(mitochondrialSummary(detailData));
-    return;
-  }
-
-  const summary = detailData.rows?.[0] || null;
-  const profiles = detailData.profiles || [];
-  const effects = detailData.effects || [];
-  const competitors = detailData.competitors || [];
-
-  if (!summary && !profiles.length && !effects.length && !competitors.length
-    && !detailData.context?.length && !detailData.functional?.length
-    && !detailData.longitudinal?.length && !detailData.hcc_meta?.length
-    && !detailData.protein?.length && !detailData.abundance?.length
-    && !detailData.abundance_changes?.length && !detailData.abundance_breadth && !detailData.families?.length) {
-    container.hidden = false;
-    container.replaceChildren(
-      el('section', {className: 'ja-card-surface ja-hl-ev-empty'},
-        el('div', {className: 'ja-bar'},
-          el('h3', null, 'Precomputed global evidence'),
-          provenancePill(detailData),
-        ),
-        el('p', {className: 'ja-muted'}, 'This exact junction is not in the precomputed global highlight index. Live cohort and sample-level support is shown below.'),
-      ),
-    );
-    return;
-  }
-
-  const profilesTsv = highlightsTsvUrl(api, {view: 'profiles', key, limit: 250});
-  const effectsTsv = highlightsTsvUrl(api, {view: 'effects', key, limit: 250});
-
-  const vizTabs = [
-    {id: 'heatmap', label: 'Tissue & group heatmap', count: profiles.length},
-    {id: 'boxplot', label: 'Group quartiles', count: profiles.filter(p => p.median != null && p.covered > 0).length},
-    {id: 'forest', label: 'Comparison forest', count: effects.length},
-    {id: 'graph', label: 'Competing splice graph', count: competitors.length},
+function comparisonEffectsTable(effects, onOpenComparison) {
+  let sort = '';
+  let page = 1;
+  const box = el('div', {className: 'ja-hl-subtable'});
+  const pager = el('div');
+  const getters = {
+    contrast: e => `${e.arm_a || ''} vs ${e.arm_b || ''}`.toLowerCase(),
+    study: e => String(e.study || e.cid || '').toLowerCase(),
+    delta: e => (e.delta == null ? null : Math.abs(e.delta)),
+    adjusted: e => e.method === 'descriptive' ? null : e.adjusted,
+    usage_a: e => e.usage_a,
+    usage_b: e => e.usage_b,
+  };
+  const cols = [
+    {label: 'Contrast', sort: 'contrast', first: 'asc', align: 'left'},
+    {label: 'Study / method', sort: 'study', first: 'asc', align: 'left'},
+    {label: 'Site', align: 'left'},
+    {label: 'Arm A', sort: 'usage_a'},
+    {label: 'Arm B', sort: 'usage_b'},
+    {label: 'Δ usage (95% CI)', sort: 'delta', title: 'Sort by the magnitude of the change in usage'},
+    {label: 'Adjusted P', sort: 'adjusted', first: 'asc'},
   ];
-  const defaultTab = vizTabs.find(t => t.count > 0)?.id || 'heatmap';
-  let activeViz = defaultTab;
-
-  const vizStage = el('div', {className: 'ja-hl-viz-stage', id: 'ja-global-usage', tabIndex: -1});
-  const tabBtns = vizTabs.map(t =>
-    el('button', {
-      type: 'button',
-      className: 'ja-hl-subtab',
-      dataset: {viz: t.id},
-      'aria-pressed': String(t.id === activeViz),
-      onClick: () => {
-        activeViz = t.id;
-        for (const b of tabBtns) b.setAttribute('aria-pressed', String(b.dataset.viz === activeViz));
-        renderViz();
-      },
-    },
-    t.label,
-    el('span', {className: 'ja-tab-badge'}, fmt(t.count)),
-    ),
-  );
-
-  function renderEffectsTable() {
-    if (!effects.length) return null;
-    let sort = '-delta';
-    const box = el('div', {className: 'ja-hl-subtable'});
-    const getters = {
-      contrast: e => `${e.arm_a || ''} vs ${e.arm_b || ''}`.toLowerCase(),
-      study: e => (e.study || e.cid || '').toLowerCase(),
-      delta: e => (e.delta == null ? null : Math.abs(e.delta)),
-      adjusted: e => e.adjusted,
-      usage_a: e => e.usage_a,
-      usage_b: e => e.usage_b,
-    };
-    const cols = [
-      {label: 'Contrast', sort: 'contrast', first: 'asc', align: 'left'},
-      {label: 'Study / method', sort: 'study', first: 'asc', align: 'left'},
-      {label: 'Site', align: 'left'},
-      {label: 'Arm A', sort: 'usage_a'},
-      {label: 'Arm B', sort: 'usage_b'},
-      {label: 'Δ usage (CI)', sort: 'delta'},
-      {label: 'Adjusted P', sort: 'adjusted', first: 'asc'},
-    ];
-    function draw() {
-      const sorted = sortLocal(effects, sort, getters);
-      const tbody = el('tbody', null, ...sorted.slice(0, 50).map(e =>
-        el('tr', {
-          dataset: {k: e.cid || ''},
-          onClick: () => { if (e.cid && onOpenComparison) onOpenComparison(e.cid); },
-        },
-        el('td', {className: 'ja-left'},
-          e.cid && onOpenComparison
-            ? el('button', {type: 'button', className: 'ja-link'}, `${e.arm_a || 'A'} vs ${e.arm_b || 'B'}`)
-            : `${e.arm_a || 'A'} vs ${e.arm_b || 'B'}`,
-        ),
+  function draw() {
+    const sorted = sortLocal(effects, sort, getters);
+    const visible = sorted.slice((page - 1) * TABLE_PAGE_SIZE, page * TABLE_PAGE_SIZE);
+    const tbody = el('tbody', null, ...visible.map(e => {
+      const contrast = `${e.arm_a || 'A'} vs ${e.arm_b || 'B'}`;
+      return el('tr', null,
+        el('td', {className: 'ja-left'}, e.cid && onOpenComparison
+          ? el('button', {type: 'button', className: 'ja-link', onClick: () => onOpenComparison(e.cid)}, contrast)
+          : contrast),
         el('td', {className: 'ja-left'},
           el('span', {className: 'ja-mono'}, e.study || e.cid || '—'),
           e.method ? el('small', {className: 'ja-muted ja-hl-block-sub'}, e.method) : null,
@@ -1213,153 +1157,165 @@ export function renderEvidenceHighlights(container, detailData, {api, key, onIns
         el('td', null, el('strong', null, fmtUsage(e.usage_b)), el('small', {className: 'ja-muted ja-hl-block-sub'}, `n=${fmt(e.n_b)}`)),
         el('td', null,
           deltaBadge(e.delta),
-          e.ci_low != null && e.ci_high != null
+          e.method !== 'descriptive' && e.ci_low != null && e.ci_high != null
             ? el('small', {className: 'ja-muted ja-hl-block-sub ja-mono'}, `${fmtDeltaShort(e.ci_low)} to ${fmtDeltaShort(e.ci_high)}`)
             : null,
         ),
-        el('td', {className: 'ja-mono'}, fmtPval(e.adjusted)),
-        ),
-      ));
-      box.replaceChildren(
-        el('div', {className: 'ja-scroll'}, el('table', {className: 'ja-table ja-hl-table'}, sortableHead(cols, sort, next => { sort = next || '-delta'; draw(); }), tbody)),
-      );
-    }
-    draw();
-    return el('details', {className: 'ja-hl-details'},
-      el('summary', null, `Tabular comparison effects (${fmt(effects.length)} rows)`),
-      box,
-    );
-  }
-
-  function renderCompetitorsTable() {
-    if (!competitors.length) return null;
-    const focalLo = summary?.lo;
-    const focalStrand = summary?.strand;
-    const tbody = el('tbody', null, ...competitors.slice(0, 40).map(c => {
-      const shared = focalLo != null
-        ? (c.lo === focalLo
-          ? (focalStrand === '-' ? 'Shared acceptor' : 'Shared donor')
-          : (focalStrand === '-' ? 'Shared donor' : 'Shared acceptor'))
-        : 'Shared site';
-      return el('tr', {
-        dataset: {k: hlKey(c)},
-        onClick: () => onInspectJunction?.(c),
-      },
-      el('td', {className: 'ja-left'}, el('button', {type: 'button', className: 'ja-link ja-mono'}, pos(c))),
-      el('td', {className: 'ja-left'}, el('span', {className: `ja-badge ${c.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, c.known ? 'Known' : fmtSiteClass(c))),
-      el('td', {className: 'ja-left ja-muted'}, shared),
-      el('td', {className: 'ja-left'}, badgeList(c.badges, {max: 3, compact: true})),
-      el('td', null, el('strong', null, fmt(c.n4)), el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(c.studies)} studies`)),
-      el('td', null, deltaBadge(c.delta)),
-      el('td', {className: 'ja-left'}, c.peak_label ? `${fmtUsage(c.peak_usage)} · ${c.peak_label}` : '—'),
+        el('td', {className: 'ja-mono'}, fmtPval(getters.adjusted(e))),
       );
     }));
-    return el('div', {className: 'ja-hl-comp-table'},
-      el('h4', null, `Competing junctions sharing a splice site (${fmt(competitors.length)})`),
-      el('div', {className: 'ja-scroll'},
-        el('table', {className: 'ja-table ja-hl-table'},
-          el('thead', null, el('tr', null,
-            el('th', {className: 'ja-left'}, 'Competitor intron'),
-            el('th', {className: 'ja-left'}, 'Class'),
-            el('th', {className: 'ja-left'}, 'Relationship'),
-            el('th', {className: 'ja-left'}, 'Badges'),
-            el('th', null, 'Records ≥4r'),
-            el('th', null, 'Top Δ usage'),
-            el('th', {className: 'ja-left'}, 'Peak context'),
-          )),
+    renderPager(pager, sorted.length, page, TABLE_PAGE_SIZE, next => { page = next; draw(); });
+    box.replaceChildren(
+      el('div', {className: 'ja-scroll', tabIndex: 0, 'aria-label': 'Comparison effects table'},
+        el('table', {className: 'ja-table ja-hl-table', 'aria-label': 'Comparison effects'},
+          sortableHead(cols, sort, next => { sort = next; page = 1; draw(); }),
           tbody,
         ),
       ),
+      pager,
     );
   }
+  draw();
+  return el('details', {className: 'ja-hl-details ja-atlas3-details'},
+    el('summary', null, `Tabular comparison effects (${fmt(effects.length)} rows)`),
+    box,
+  );
+}
 
-  function renderViz() {
-    if (activeViz === 'heatmap') {
-      vizStage.replaceChildren(usageHeatmap(profiles, {key, tsvUrl: profilesTsv}));
-    } else if (activeViz === 'boxplot') {
-      vizStage.replaceChildren(groupBoxPlot(profiles, {key}));
-    } else if (activeViz === 'forest') {
-      vizStage.replaceChildren(
-        comparisonForestPlot(effects, {key, onOpenComparison, tsvUrl: effectsTsv}),
-        renderEffectsTable(),
-      );
-    } else {
-      vizStage.replaceChildren(
-        competingSpliceGraph(summary, competitors, {onInspect: onInspectJunction}),
-        renderCompetitorsTable(),
-      );
-    }
-  }
+function competitorsTable(summary, competitors, onInspectJunction) {
+  if (!competitors.length) return null;
+  const focalLo = summary?.lo;
+  const focalStrand = summary?.strand;
+  const tbody = el('tbody', null, ...competitors.slice(0, 40).map(c => {
+    const shared = focalLo != null
+      ? (c.lo === focalLo
+        ? (focalStrand === '-' ? 'Shared acceptor' : 'Shared donor')
+        : (focalStrand === '-' ? 'Shared donor' : 'Shared acceptor'))
+      : 'Shared site';
+    return el('tr', {
+      dataset: {k: hlKey(c)},
+      onClick: () => onInspectJunction?.(c),
+    },
+    el('td', {className: 'ja-left'}, el('button', {type: 'button', className: 'ja-link ja-mono'}, pos(c))),
+    el('td', {className: 'ja-left'}, el('span', {className: `ja-badge ${c.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, c.known ? 'Known' : fmtSiteClass(c))),
+    el('td', {className: 'ja-left ja-muted'}, shared),
+    el('td', {className: 'ja-left'}, badgeList(c.badges, {max: 3, compact: true})),
+    el('td', null, el('strong', null, fmt(c.n4)), el('small', {className: 'ja-muted ja-hl-block-sub'}, `${fmt(c.studies)} studies`)),
+    el('td', null, deltaBadge(c.delta)),
+    el('td', {className: 'ja-left'}, c.peak_label ? `${fmtUsage(c.peak_usage)} · ${c.peak_label}` : '—'),
+    );
+  }));
+  return el('details', {className: 'ja-hl-details ja-atlas3-details ja-hl-comp-table'},
+    el('summary', null, `Competing junctions table (${fmt(tbody.rows.length)}${competitors.length > tbody.rows.length ? ' of ' + fmt(competitors.length) : ''})`),
+    el('div', {className: 'ja-scroll', tabIndex: 0, 'aria-label': 'Competing junctions table'},
+      el('table', {className: 'ja-table ja-hl-table'},
+        el('thead', null, el('tr', null,
+          el('th', {className: 'ja-left'}, 'Competitor intron'),
+          el('th', {className: 'ja-left'}, 'Class'),
+          el('th', {className: 'ja-left'}, 'Relationship'),
+          el('th', {className: 'ja-left'}, 'Badges'),
+          el('th', null, 'Records ≥4r'),
+          el('th', null, 'Top Δ usage'),
+          el('th', {className: 'ja-left'}, 'Peak context'),
+        )),
+        tbody,
+      ),
+    ),
+  );
+}
 
-  const statTiles = summary
-    ? el('div', {className: 'ja-stats ja-hl-ev-stats'},
+function globalSupport(summary, data, competitors, profilesTsv, effectsTsv) {
+  const importance = importanceBreakdown(summary);
+  return el('section', {className: 'ja-hl-evidence-stack', id: 'ja-global-support', tabIndex: -1},
+    el('div', {className: 'ja-hl-evidence-head'},
+      el('h3', null, 'Global support'),
+      provenancePill(data, 'Independent from cohort filters'),
+      profilesTsv || effectsTsv ? el('div', {className: 'ja-action-group'},
+        profilesTsv ? el('a', {className: 'ja-pill-link', href: profilesTsv}, 'Profiles TSV') : null,
+        effectsTsv ? el('a', {className: 'ja-pill-link', href: effectsTsv}, 'Effects TSV') : null,
+      ) : null,
+    ),
+    summary ? el('div', {className: 'ja-hl-ev-overview'},
+      el('div', {className: 'ja-stats ja-hl-ev-stats'},
         el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.n4)), el('span', null, 'Records ≥4 reads')),
         el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.reads)), el('span', null, 'Global reads')),
         el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.samples)), el('span', null, 'Distinct samples')),
         el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.donors)), el('span', null, 'Donors')),
         el('div', {className: 'ja-stat-tile'}, el('b', null, `${fmt(summary.replicated_studies)} / ${fmt(summary.studies)}`), el('span', null, 'Studies with ≥2 samples / all supporting studies')),
-        el('div', {className: 'ja-stat-tile'}, el('b', null, summary.peak_usage != null ? fmtUsage(summary.peak_usage) : '—'), el('span', {title: summary.peak_label || ''}, summary.peak_label ? `Peak · ${summary.peak_label}` : 'Peak context')),
+        el('div', {className: 'ja-stat-tile'}, el('b', null, summary.peak_usage != null ? fmtUsage(summary.peak_usage) : '—'), el('span', null, summary.peak_label ? `Peak · ${summary.peak_label}` : 'Peak context')),
         el('div', {className: 'ja-stat-tile'}, el('b', null, fmt(summary.competitors ?? competitors.length)), el('span', null, 'Supported competitors')),
-      )
-    : null;
-
-  const topContrastBanner = summary && summary.delta != null && summary.arm_a && summary.arm_b
-    ? el('div', {className: 'ja-hl-callout'},
-        el('div', {className: 'ja-hl-callout-main'},
-          el('span', {className: 'ja-hl-callout-kicker'}, `Selected contrast · A minus B · ${fmtSiteShort(summary.site)}`),
-          el('strong', null, `${summary.arm_a} vs ${summary.arm_b}`),
-          deltaBadge(summary.delta),
-          summary.adjusted != null ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'}, `Adjusted P = ${fmtPval(summary.adjusted)}`) : null,
-        ),
-        summary.cid && onOpenComparison
-          ? el('button', {
-              type: 'button',
-              className: 'ja-btn-soft',
-              onClick: () => onOpenComparison(summary.cid),
-            }, 'Explore comparison →')
-          : null,
-      )
-    : null;
-
-  container.hidden = false;
-  container.replaceChildren(
-    el('section', {className: 'ja-card-surface ja-hl-ev-card'},
-      el('div', {className: 'ja-bar'},
-        el('div', null,
-          el('div', {className: 'ja-hl-ev-head-row'},
-            el('h3', null, 'Precomputed global evidence profile'),
-            provenancePill(detailData, 'Independent from cohort filters'),
-          ),
-          summary
-            ? el('div', {className: 'ja-hl-ev-meta'},
-                el('span', {className: `ja-badge ${summary.known ? 'ja-badge-ref' : 'ja-badge-novel'}`}, fmtSiteClass(summary)),
-                hlMotifBadge(summary.motif, summary.strand),
-                summary.rank_score != null && !hasTiers(detailData) ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'}, `Rank ${fmtScore(summary.rank_score)}`) : null,
-                badgeList(summary.badges, {max: 8}),
-              )
-            : null,
-        ),
-        el('div', {className: 'ja-action-group'},
-          profiles.length ? el('a', {className: 'ja-pill-link', href: profilesTsv}, 'Profiles TSV') : null,
-          effects.length ? el('a', {className: 'ja-pill-link', href: effectsTsv}, 'Effects TSV') : null,
-        ),
       ),
-      importanceBreakdown(summary),
-      topContrastBanner,
-      el('p', {className:'ja-muted'}, 'Support counts use ≥4 reads per record. Profiles pool records within each analysis unit. Effects show A minus B. Cassette values estimate inclusion from three junctions, anchored to the skipping intron. The plots and downloads show ranked subsets.'),
-      hasTiers(detailData) ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
-      atlas3Evidence(detailData, onOpenComparison),
-      structuralEvidence(detailData, onInspectJunction),
-      functionalEvidence(detailData.functional?.[0]),
-      advancedEvidence(detailData),
-      summary
-        ? el('div', {className: 'ja-hl-ev-overview', id: 'ja-global-support', tabIndex: -1}, statTiles, supportLadder(summary))
-        : null,
-      el('div', {className: 'ja-hl-subtabs', role: 'tablist', 'aria-label': 'Global evidence visualizations'}, ...tabBtns),
-      vizStage,
-    ),
+      supportLadder(summary),
+    ) : el('p', {className: 'ja-muted'}, 'This exact junction is absent from the precomputed support index. See Runs for live cohort support.'),
+    importance ? el('details', {className: 'ja-hl-details ja-atlas3-details', open: true},
+      el('summary', null, 'Importance score details'),
+      importance,
+    ) : summary?.rank_score != null ? el('p', {className: 'ja-muted'}, `Global rank score ${fmtScore(summary.rank_score)}`) : null,
+    profilesTsv || effectsTsv ? el('p', {className: 'ja-muted ja-hl-foot-note'}, 'Each TSV contains up to 250 ranked rows.') : null,
   );
-  renderViz();
+}
+
+export function renderEvidenceHighlights(slots, detailData, {api, key, onInspectJunction, onOpenComparison}) {
+  for (const slot of Object.values(slots)) {
+    slot?.classList.add('ja-hl-evidence-stack');
+    slot?.replaceChildren();
+  }
+  if (!detailData?.available) return;
+
+  const {overview, studies, patterns, structure, protein} = slots;
+  if (key.startsWith('chrM:')) {
+    overview?.append(mitochondrialSummary(detailData, null, '', true));
+    return;
+  }
+
+  const {profiles = [], effects = [], competitors = []} = detailData;
+  const summary = detailData.rows?.[0];
+  const atlas3 = detailData.analysis === 'atlas3';
+  const profilesTsv = profiles.length ? highlightsTsvUrl(api, {view: 'profiles', key, limit: 250}) : null;
+  const effectsTsv = effects.length ? highlightsTsvUrl(api, {view: 'effects', key, limit: 250}) : null;
+  overview?.append(globalSupport(summary, detailData, competitors, profilesTsv, effectsTsv));
+
+  const comparisons = effects.length ? el('section', {className: 'ja-hl-evidence-stack', id: 'ja-study-effects', tabIndex: -1},
+    el('h3', null, 'Comparison effects'),
+    hasTiers(detailData) ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
+    comparisonForestPlot(effects, {key, onOpenComparison, tsvUrl: effectsTsv}),
+    comparisonEffectsTable(effects, onOpenComparison),
+  ) : null;
+  studies?.append(...[
+    comparisons,
+    atlas3 ? replicationEvidence(detailData.families, onOpenComparison) : null,
+    repeatedEffects(detailData.replication),
+    advancedEvidence(detailData),
+  ].filter(Boolean));
+
+  const usage = profiles.length ? el('section', {className: 'ja-hl-evidence-stack', id: 'ja-global-usage', tabIndex: -1},
+    el('h3', null, 'Tissue and study-group usage'),
+    usageHeatmap(profiles, {key, tsvUrl: profilesTsv}),
+    profiles.some(row => row.median != null && row.covered > 0)
+      ? el('details', {className: 'ja-hl-details ja-atlas3-details'},
+        el('summary', null, 'Group usage quartiles'),
+        groupBoxPlot(profiles, {key}),
+      ) : null,
+  ) : null;
+  patterns?.append(...[
+    atlas3 ? abundanceEvidence(detailData.abundance, detailData.abundance_changes, detailData.abundance_breadth, onOpenComparison, summary) : null,
+    usage,
+  ].filter(Boolean));
+
+  structure?.append(...[
+    structuralEvidence(detailData, onInspectJunction),
+    summary && competitors.length ? el('section', {className: 'ja-hl-evidence-stack'},
+      el('h3', null, 'Competing splice sites'),
+      competingSpliceGraph(summary, competitors, {onInspect: onInspectJunction}),
+    ) : null,
+    competitorsTable(summary, competitors, onInspectJunction),
+  ].filter(Boolean));
+
+  const predictions = atlas3 ? proteinEvidence(detailData.protein) : null;
+  protein?.append(...[
+    predictions,
+    functionalEvidence(detailData.functional?.[0], detailData.context?.[0], !detailData.protein?.[0]?.predictions?.length),
+  ].filter(Boolean));
 }
 
 // ---------------------------------------------------------------------------

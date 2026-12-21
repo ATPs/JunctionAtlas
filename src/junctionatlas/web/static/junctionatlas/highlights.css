@@ -1,11 +1,7 @@
 /* Precomputed human splicing highlights, global discovery & comparison browser */
 
 .ja-atlas3-rankings {
-  padding: 10px;
   margin-bottom: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
 }
 
 .ja-atlas3-rankings .ja-seg {
@@ -15,43 +11,6 @@
 
 .ja-atlas3-rankings .ja-seg-btn {
   min-height: 37px;
-}
-
-.ja-atlas3-findings:not([hidden]) {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 12px;
-}
-
-.ja-atlas3-finding {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--green-border);
-  border-inline-start: 4px solid var(--green);
-  border-radius: var(--radius-md);
-  background: linear-gradient(120deg, var(--green-soft), var(--surface) 72%);
-}
-
-.ja-atlas3-finding h3 {
-  margin: 0;
-  color: var(--green-hover);
-  font-size: 13px;
-}
-
-.ja-atlas3-finding p {
-  margin: 0 0 3px;
-  color: var(--ink-strong);
-  font-weight: 550;
-  overflow-wrap: anywhere;
-}
-
-.ja-atlas3-finding a {
-  margin-top: auto;
-  font-size: 12.5px;
 }
 
 .ja .ja-atlas3-row-finding {
@@ -67,7 +26,8 @@
 
 .ja-atlas3-details,
 #ja-global-usage,
-#ja-global-support {
+#ja-global-support,
+#ja-study-effects {
   scroll-margin-top: calc(var(--ja-tabs-h, 44px) + 16px);
 }
 
@@ -76,8 +36,7 @@
 }
 
 .ja-atlas3-details .ja-atlas3-table {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  max-width: 100%;
 }
 
 .ja-atlas3-table tbody th {
@@ -108,10 +67,8 @@
 .ja-protein-model,
 .ja-atlas3-breadth {
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-  background: var(--surface);
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 12px;
 }
 
 .ja-family-card h4,
@@ -930,23 +887,29 @@
   font-size: 12px;
 }
 
-/* Evidence Tab Global Profile Card */
-.ja-hl-evidence-slot {
+/* Precomputed detail panels */
+.ja-hl-evidence-stack:not([hidden]) {
   display: grid;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
 }
 
-.ja-hl-ev-card {
-  border: 1px solid var(--green-border);
-  box-shadow: var(--shadow-sm);
-}
-
-.ja-hl-ev-head-row {
+.ja-hl-evidence-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin-bottom: 6px;
+}
+
+.ja-hl-evidence-head > .ja-action-group {
+  margin-inline-start: auto;
+  flex-wrap: wrap;
+}
+
+.ja-hl-evidence-stack > :is(h3, p),
+.ja-hl-evidence-head h3 {
+  margin: 0;
 }
 
 .ja-hl-ev-meta {
@@ -956,41 +919,11 @@
   gap: 6px;
 }
 
-.ja-hl-callout {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  background: #f2f8f7;
-  border: 1px solid var(--green-border);
-  margin: 10px 0 12px;
-}
-
-.ja-hl-callout-main {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  font-size: 13.5px;
-}
-
-.ja-hl-callout-kicker {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--green-hover);
-}
-
 .ja-hl-ev-overview {
   display: grid;
   grid-template-columns: minmax(0, 1.8fr) minmax(240px, 1fr);
   gap: 14px;
   align-items: stretch;
-  margin: 10px 0 14px;
 }
 
 .ja-hl-ev-stats {
@@ -1040,38 +973,6 @@
   text-align: right;
   font-size: 12px;
   color: var(--ink-strong);
-}
-
-/* Visualization sub-tabs inside Evidence Profile */
-.ja-hl-subtabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 10px;
-  margin-bottom: 12px;
-}
-
-.ja .ja-hl-subtab {
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: #ffffff;
-  color: var(--sub);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.ja button.ja-hl-subtab[aria-pressed="true"]:not(:disabled) {
-  background: var(--green-soft);
-  border-color: var(--green-border);
-  color: var(--green-hover);
-}
-
-.ja-hl-viz-stage {
-  display: grid;
-  gap: 14px;
-  min-width: 0;
 }
 
 .ja-hl-viz-block {
@@ -1181,10 +1082,9 @@
 }
 
 .ja-hl-details {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  background: #fafcfd;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 10px;
+  min-width: 0;
 }
 
 .ja-hl-details summary {
@@ -1192,10 +1092,6 @@
   font-size: 13px;
   font-weight: 620;
   color: var(--green-hover);
-}
-
-.ja-hl-comp-table h4 {
-  margin: 4px 0 6px;
 }
 
 /* Comparison Registry & Comparison Definition */
@@ -1282,6 +1178,9 @@
   .ja-hl-controls input[type="search"] {
     max-width: 100%;
   }
+  .ja-hl-evidence-head > .ja-action-group {
+    margin-inline-start: 0;
+  }
   .ja-hl-mini-desc,
   .ja-hl-scope-pill {
     overflow-wrap: anywhere;
@@ -1289,10 +1188,10 @@
 }
 
 /* Keep the genomic axis readable and constrain wide detail tables to their own scroll area. */
-.ja .ja-hl-viz-stage, .ja .ja-hl-viz-block {
+.ja .ja-hl-viz-block {
   grid-template-columns: minmax(0, 1fr);
 }
-.ja .ja-hl-viz-stage > *, .ja .ja-hl-comp-table, .ja .ja-hl-subtable {
+.ja .ja-hl-evidence-stack > *, .ja .ja-hl-subtable {
   min-width: 0;
   max-width: 100%;
 }
@@ -1300,7 +1199,7 @@
   max-width: 100%;
   overflow-x: auto;
 }
-.ja .ja-hl-context { margin-block: 12px; overflow-wrap: anywhere; }
+.ja .ja-hl-context { overflow-wrap: anywhere; }
 .ja .ja-hl-context .ja-action-group { flex-wrap: wrap; }
 .ja .ja-hl-event { border-block-start: 1px solid var(--border); padding: 8px 2px; }
 .ja .ja-hl-event summary { cursor: pointer; color: var(--green-hover); font-weight: 600; }
@@ -1314,11 +1213,6 @@
   grid-template-columns: minmax(125px, max-content) minmax(0, 1fr);
   gap: 16px;
   align-items: center;
-  margin-block: 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: #f7fafb;
 }
 .ja-hl-score-summary { display: grid; gap: 4px; justify-items: start; }
 .ja-hl-score-summary strong { font-size: 1.45rem; color: var(--ink-strong); }

@@ -147,7 +147,15 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         live.get_by_role("button", name=finding).wait_for()
         live.get_by_label("Snaptron flag").select_option("unannotated")
         live.get_by_role("button", name=finding).click()
+        page.locator("#ja-junction-heading").wait_for()
+        assert "mode=exact" in page.url and "q=chr1%3A100-250%3A-" in page.url
+        assert not page.locator(".ja-locus-banner").is_visible()
+        assert not page.locator(".ja-tabs").is_visible()
+        assert not page.locator("#ja-observation-controls").is_visible()
+        assert "Donor 250" in page.locator(".ja-junction-sites").inner_text()
+        nav = page.get_by_role("navigation", name="Junction sections")
         page.get_by_role("link", name="View study estimates").click()
+        assert "section=studies" in page.url
         forest = page.locator("#ja-family-evidence")
         assert forest.get_by_role("row").count() == 5
         assert forest.locator(".ja-family-point").count() == 3
@@ -155,18 +163,40 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert forest.get_by_text("Competing reads 127 / 175").is_visible()
         assert forest.get_by_role("cell", name="Insufficient coverage", exact=True).is_visible()
         assert forest.get_by_text("Uncertain design · excluded from ranking").is_visible()
+        nav.get_by_role("button", name="Overview").click()
         page.get_by_role("link", name="View group counts").click()
         assert page.get_by_role("cell", name="4 / 10 (40%)").is_visible()
         assert page.get_by_role("link", name="SRR12").is_visible()
+        nav.get_by_role("button", name="Overview").click()
         page.get_by_role("link", name="View sequence alignment").click()
         assert page.get_by_role("link", name="ALPHA-201").is_visible()
         assert page.get_by_text("MVK").is_visible()
 
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not page.locator("#ja-form").is_visible()
+        page.get_by_role("button", name="New search").click()
+        assert page.locator("#ja-form").is_visible()
+        page.get_by_role("button", name="Close search").click()
+        nav.get_by_role("button", name="Cohorts & runs").click()
+        assert page.locator("#ja-observation-controls").is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        nav.get_by_role("button", name="Study comparisons").click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.reload()
+        nav.locator('[aria-current="page"][data-section="studies"]').wait_for()
+        if not forest.get_by_role("table").first.is_visible():
+            forest.locator("summary").click()
         with page.expect_response(lambda response: "view=comparison&cid=0" in response.url):
             forest.get_by_role("button", name="Treated vs Vehicle").click()
-        page.get_by_role("button", name="Return to ALPHA").click()
+        page.get_by_role("button", name="Return to chr1:100-250:-").click()
+        assert "section=studies" in page.url
+        page.locator("#ja-junction-heading").wait_for()
+        page.goto("https://atlas3.test/?q=ALPHA&tab=novel&novel_mode=rare")
+        ranked.get_by_role("button", name=finding).click()
+        page.locator("#ja-junction-heading").wait_for()
+        page.get_by_role("button", name="Back to ALPHA").click()
+        ranked.get_by_role("button", name=finding).wait_for()
         page.locator('[data-tab="highlights"]').click()
         region = page.locator("#ja-highlights-panel")
         region.get_by_label("Order by").select_option("rare")
@@ -182,6 +212,25 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
         assert hub.get_by_text("RNA-seq", exact=True).is_visible()
+
+        detail["effects"] = [dict(
+            cid="17", study="Test study", arm_a="Muscle", arm_b="Blood",
+            site="acceptor", method="paired", unit="donor", n_a=45, n_b=45,
+            usage_a=0.1, usage_b=0.8, delta=-0.7, adjusted=0.0002,
+        )]
+        detail["findings"] = [dict(kind="differential", text="Comparison", cid="17", site="acceptor")]
+        page.goto("https://atlas3.test/?mode=exact&q=chr1:100-250:-")
+        lead = page.locator('[data-finding="differential"]')
+        lead.get_by_text("Lower acceptor usage in Muscle than Blood").wait_for()
+        assert "−70.0 pp" in lead.inner_text()
+        assert "Benjamini" in page.locator(".ja-junction-finding-limit").inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        lead.get_by_role("link", name="View study comparison").click()
+        assert "section=studies#ja-study-effects" in page.url
+        page.reload()
+        page.locator("#ja-study-effects").wait_for()
+        page.get_by_text("Tabular comparison effects", exact=False).click()
+        assert page.get_by_role("table", name="Comparison effects").is_visible()
 
         page.goto("https://atlas3.test/?q=chrM%3A50-400&mode=contained&compare=gtex&tab=overview")
         page.get_by_role("heading", name="Mitochondrial split-read landscape").wait_for()
@@ -199,7 +248,8 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert not evidence.get_by_text("Splice-site usage", exact=False).is_visible()
         assert not evidence.get_by_role("link", name="Isoform check", exact=False).is_visible()
         assert not evidence.get_by_text("Donor 250", exact=False).is_visible()
-        page.locator('[data-tab="compare"]').click()
+        assert nav.get_by_role("button").count() == 2
+        evidence.get_by_role("button", name="Compare groups").click()
         comparison = page.locator("#ja-compare-panel")
         comparison.get_by_role("heading", name="Split-read heatmap").wait_for()
         assert not comparison.get_by_text("Splice-site usage", exact=False).is_visible()
