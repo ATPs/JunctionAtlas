@@ -101,7 +101,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                     payload = {"rows": [], "definition": memberships[0]}
                 elif query["view"] == "registry":
                     payload = {"rows": [], "facets": {}, "total": 0}
-                elif query["view"] == "start":
+                elif query["view"] in ("start", "shortlist"):
                     reasons = [dict(kind="specific", text="Found in 5 of 10 samples of Treated."),
                                dict(kind="protein", text="Predicted protein effect.")]
                     payload = {"rows": [{**row, "reasons": reasons}]}
@@ -275,6 +275,23 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert not page.locator("#ja-locus-highlights").is_visible()
         start.get_by_role("button", name="100–250 (-)").click()
         page.locator("#ja-junction-heading").wait_for()
+
+        # Saved junctions survive a reload, and a link shows them without saving them.
+        star = page.locator('#ja-evidence [data-star="chr1:100-250:-"]')
+        star.click()
+        assert star.get_attribute("aria-pressed") == "true"
+        page.reload()
+        page.get_by_role("link", name="Shortlist (1)").click()
+        saved = page.locator("#ja-shortlist")
+        saved.get_by_text("Found in 5 of 10 samples of Treated.").wait_for()
+        assert "view=shortlist" in saved.get_by_role("link", name="TSV").get_attribute("href")
+        saved.locator("[data-star]").click()
+        assert not page.get_by_role("link", name="Shortlist (").is_visible()
+        page.reload()
+        saved.get_by_text("No junctions saved yet", exact=False).wait_for()
+        page.goto("https://atlas3.test/?tab=shortlist&keys=chr1:100-250:-")
+        saved.get_by_role("heading", name="Shared shortlist").wait_for()
+        assert not page.get_by_role("link", name="Shortlist (").is_visible()
 
         # A gene too large for a live query still opens its precomputed junctions.
         too_large.append(True)

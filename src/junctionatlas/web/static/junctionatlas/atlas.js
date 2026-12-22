@@ -34,6 +34,7 @@ import {fitWindow, regionSelection, viewportControls} from './zoom.js';
 import {transcriptStudio} from './transcripts.js';
 import {junctionPage} from './junction.js';
 import {renderHome} from './home.js';
+import {shortlistPage, starButton, syncShortlist} from './shortlist.js';
 import {renderStart} from './start.js';
 import {renderJunctionFindings} from './junction-findings.js';
 import {
@@ -469,6 +470,7 @@ function openGlobalMode(targetMode, options = {}) {
   $('message').replaceChildren();
   $('results').hidden = true;
   $('home').hidden = true;
+  closeShortlist();
   globalHub.open(targetMode, {
     meta: atlasMeta,
     locusLabel: currentTab === 'evidence' ? active?.key : currentLocusLabel(),
@@ -506,7 +508,8 @@ function closeGlobalHub(remember = true) {
 function inspectJunction(row) {
   if (!row) return;
   const query = state?.query || {assembly: field('assembly').value, cohort: field('cohort').value, min_reads: field('min_reads').value};
-  const origin = globalHub.isOpen()
+  const origin = shortlistView ? 'Shortlist'
+    : globalHub.isOpen()
     ? (viewParam('tab') === 'discover' ? 'Genome-wide discovery' : 'Comparison browser')
     : currentTab === 'evidence' ? active?.key
     : [currentLocusLabel(), document.querySelector('.ja-tabs [aria-current]')?.firstChild?.textContent.trim()].filter(Boolean).join(' · ');
@@ -1009,6 +1012,28 @@ rootEl.addEventListener('click', e => {
   form.requestSubmit();
 });
 
+let shortlistView = null;
+function closeShortlist() {
+  shortlistView?.close();
+  shortlistView = null;
+  $('shortlist').hidden = true;
+}
+
+function showShortlist(keys) {
+  state = active = null;
+  rootEl.classList.remove('ja-inspecting');
+  document.title = originalTitle;
+  for (const ctrl of queries.values()) ctrl.abort();
+  if (globalHub.isOpen()) globalHub.close();
+  $('results').hidden = true;
+  $('message').replaceChildren();
+  $('shortlist').hidden = false;
+  shortlistView = shortlistPage($('shortlist'), {
+    api, shared: keys ? keys.split('|') : null, onInspect: inspectJunction, onOpenGene: openGeneFromHighlight,
+  });
+  syncHubButtons();
+}
+
 function showHome(id) {
   state = active = null;
   rootEl.classList.remove('ja-inspecting');
@@ -1048,6 +1073,7 @@ function showHome(id) {
 function restore() {
   const id = ++navigationId;
   $('home').hidden = true;
+  closeShortlist();
   const restoredSearch = location.search;
   const rawParams = new URLSearchParams(restoredSearch);
   const p = Object.fromEntries(rawParams);
@@ -1117,6 +1143,10 @@ function restore() {
     $('results').hidden = true;
     return;
   }
+  if (p.tab === 'shortlist' && p.assembly === 'GRCh38') {
+    showShortlist(p.keys);
+    return;
+  }
   if (!p.q) {
     showHome(id);
     return;
@@ -1125,6 +1155,7 @@ function restore() {
 }
 
 window.addEventListener('popstate', restore);
+syncShortlist();
 
 function navigate(changes) {
   const p = {...state.query, tab: currentTab, ...changes};
@@ -1321,6 +1352,7 @@ async function load(p, id = ++navigationId) {
   for (const ctrl of queries.values()) ctrl.abort();
   queries.delete('hl-region');
   $('home').hidden = true;
+  closeShortlist();
   const keepHub = (p.tab === 'discover' || p.tab === 'comparisons' || Boolean(p.cid)) && p.assembly === 'GRCh38';
   if (!keepHub && globalHub.isOpen()) {
     globalHub.close();
@@ -2008,6 +2040,7 @@ async function loadEvidence() {
         onClick: e => copyText(row.key, e.currentTarget, 'Copied coord')}, 'Copy coord'),
       el('button', {type: 'button', className: 'ja-btn-ghost',
         onClick: e => copyText(location.href, e.currentTarget, 'Link copied')}, 'Copy link'),
+      isHumanAssembly() && !isMitochondrial(state) && ['+', '-'].includes(row.strand) ? starButton(row.key) : null,
       mt ? null : el('a', {className: 'ja-pill-link', href: isoHref}, 'Isoform check ↗'),
       downloadGroup(api, exact(), 'Export'));
     const links = el('div', {className: 'ja-junction-links'},

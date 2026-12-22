@@ -1,6 +1,7 @@
 // "Start here": a few junctions per gene, each with the reason it was chosen.
 import {el, pos} from './dom.js';
 import {hlKey} from './highlights-api.js';
+import {starButton} from './shortlist.js';
 
 const FIRST = 4;
 
@@ -22,6 +23,7 @@ function card(row, onInspect) {
     el('div', {className: 'ja-start-foot'},
       el('button', {type: 'button', className: 'ja-link ja-mono', title: 'Open the evidence for this junction', onClick: () => onInspect(row)}, pos(row)),
       ...others.map(reason => el('span', {className: 'ja-start-tag', title: reason.text}, REASON_TAGS[reason.kind] || reason.kind)),
+      starButton(hlKey(row)),
     ),
   );
 }

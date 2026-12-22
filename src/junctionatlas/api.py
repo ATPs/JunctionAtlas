@@ -167,7 +167,8 @@ class JunctionAtlas:
         for detail, profiles or effects, a comparison ID for comparison, or text
         in q to search the registry. Discover is the genome-wide top list. Start
         picks up to eight known and eight novel junctions in a region, each with
-        the reasons it was chosen.
+        the reasons it was chosen. Shortlist takes up to 100 pipe-delimited keys
+        from any chromosomes and returns them in order with their reasons.
         """
         from .analysis import serving
 

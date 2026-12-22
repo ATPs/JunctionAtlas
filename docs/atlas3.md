@@ -1,6 +1,6 @@
 # Atlas 3 junction evidence
 
-Search for a gene, then open **Novel candidates**. Three rankings use global evidence. **Live cohort** preserves the selected samples and their filters. Open an intron to see linked findings, the evidence behind each and the limits of the comparison. In **Genome-wide discovery**, the same rankings apply to known and novel junctions. The [Atlas 2 guide](discovery.md) describes the inherited importance score, original screening tests and event definitions.
+Search for a gene and read **Start here** first. It lists a few junctions with the reason each stands out. For full rankings, open **Highlights** or **Novel candidates**. Three rankings use global evidence. **Live cohort** preserves the selected samples and their filters. Open an intron to see linked findings, the evidence behind each and the limits of the comparison. In **Genome-wide discovery**, the same rankings apply to known and novel junctions. The [Atlas 2 guide](discovery.md) describes the inherited importance score, original screening tests and event definitions.
 
 ## What the scores mean
 
@@ -9,6 +9,22 @@ All three scores are priorities for exploration. None is a probability of replic
 - **Importance** uses the original five score components. This preserves the existing ordering and all trace evidence.
 - **Rare and specific** favors concentrated detection in a group, reproducible support and rarity across the catalog. The leading study, assay when reviewed, group, detected units and detection rate accompany the score. Expand **Normalized junction abundance** for the comparison and the study discount. A negative search for a protocol label leaves the assay unresolved. Study identifiers can overlap biologically.
 - **Replicated differences** ranks matched questions first (above 50). Related settings with a repeated direction remain exploratory (up to 50). A zero means that no reviewed family reached the directional criteria. Many junctions have no reviewed comparison. Inspect the forest plot to distinguish absent coverage from conflicting estimates. The original repeated-direction badge is a separate [Atlas 2](discovery.md) screen.
+
+## Start here
+
+No single score surfaces every kind of interesting junction. Start here gives up to eight known and eight novel junctions in a region of up to 3 Mb. The picks take turns through the reasons below, in this order, so a junction that leads on one kind of evidence is not hidden by the others. Sample filters do not change the list.
+
+| Reason | Condition | Order |
+| --- | --- | --- |
+| tested | adjusted P of at most 0.05, a difference of at least 10 percentage points and five units in the smaller group | difference, reduced below 20 units |
+| observed | no formal test, a difference of at least 20 points and three units in the smaller group | difference, reduced below eight units |
+| specific | three or more detected units in the leading group, and a detection contrast of at least 0.25 with a comparison group (D in the rare model below) | rare score |
+| repeated | same direction in at least two studies of one question | replicated score |
+| long_read | novel, with an exact match in collapsed GTEx long-read models | importance |
+| protein | novel, with a resolved protein prediction | importance |
+| recurrent | novel, with at least two samples in each of three or more studies | importance |
+
+The difference is the strongest contrast stored for the junction, chosen from many comparisons. It is a lead and needs checking in the evidence view. Conditions and wording are in `junctionatlas/analysis/start.py`.
 
 ## Rare ranking model
 
@@ -65,11 +81,13 @@ Use the existing highlights endpoint with these parameters, or the equivalent Py
 atlas.highlights(view="region", chrom="chr15", lo=72199024, hi=72231819,
                  kind="novel", order="rare")
 atlas.highlights(view="discover", order="replicated", limit=100)
+atlas.highlights(view="start", chrom="chr19", lo=17601327, hi=17688382, strand="-")
+atlas.highlights(view="shortlist", keys="chr19:17641557-17642413:-|chr8:79611215-79616821:+")
 atlas.highlights(view="detail", key="chr4:73413583-73418265:+")
 atlas.highlights(view="detail", key="chr1:44214899-44218587:+")
 ```
 
-The keys view accepts up to 100 pipe-delimited stranded keys spanning at most 2 Mb on one chromosome. Updated TSV exports include the physical snapshot and rare model identifier. Global discovery stores the exact top 250 for every available order, known status and evidence tier, using the same sort and tie-breaking as the API. Release validation checks every combination against the full index. Badge filters search this index, so they are not exhaustive. ERCC and SIRV spike-in control sequences are excluded from genome-wide discovery but remain available in region queries. For exhaustive queries use DuckDB directly.
+The keys view accepts up to 100 pipe-delimited stranded keys spanning at most 2 Mb on one chromosome. The shortlist view accepts up to 100 from any chromosomes and returns every Start here reason that holds for each. Updated TSV exports include the physical snapshot and rare model identifier. Global discovery stores the exact top 250 for every available order, known status and evidence tier, using the same sort and tie-breaking as the API. Release validation checks every combination against the full index. Badge filters search this index, so they are not exhaustive. ERCC and SIRV spike-in control sequences are excluded from genome-wide discovery but remain available in region queries. For exhaustive queries use DuckDB directly.
 
 | Table or view | Key and contents |
 | --- | --- |

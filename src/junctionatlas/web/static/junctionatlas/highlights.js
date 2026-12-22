@@ -39,6 +39,7 @@ import {
   hlMotifBadge,
   parseBadges,
 } from './highlights-api.js';
+import {starButton} from './shortlist.js';
 import {abundanceEvidence, proteinEvidence, replicationEvidence} from './atlas3-evidence.js';
 import {
   comparisonForestPlot,
@@ -387,6 +388,7 @@ function createSummaryTable({
           },
         }, pos(r)),
         el('small', {className: 'ja-muted ja-hl-block-sub'}, fmtSpan(r.lo, r.hi)),
+        starButton(key),
       );
 
       let restCells;

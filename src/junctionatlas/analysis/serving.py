@@ -146,7 +146,9 @@ ATLAS2_COLUMNS = {
 ATLAS3_SUMMARY = ATLAS2_SUMMARY + ("rare_score", "repeat_score", "finding")
 ATLAS3_COLUMNS = {
     **ATLAS2_COLUMNS,
-    **dict.fromkeys(("region", "discover", "detail", "keys", "start"), ATLAS3_SUMMARY),
+    **dict.fromkeys(
+        ("region", "discover", "detail", "keys", "start", "shortlist"), ATLAS3_SUMMARY
+    ),
 }
 RARE_FIELDS = (
     "rare_study",
@@ -163,7 +165,8 @@ RARE_FIELDS = (
 UPDATED_COLUMNS = {
     **ATLAS3_COLUMNS,
     **dict.fromkeys(
-        ("region", "discover", "detail", "keys", "start"), ATLAS3_SUMMARY + RARE_FIELDS
+        ("region", "discover", "detail", "keys", "start", "shortlist"),
+        ATLAS3_SUMMARY + RARE_FIELDS,
     ),
 }
 ADVANCED_COLUMNS = {
@@ -272,7 +275,7 @@ class HighlightQuery:
     def __post_init__(self):
         if not isinstance(self.view, str) or self.view not in ATLAS3_COLUMNS:
             raise QueryError(
-                "Choose start, region, keys, discover, registry, comparison, detail, profiles or effects."
+                "Choose start, shortlist, region, keys, discover, registry, comparison, detail, profiles or effects."
             )
         if self.kind not in ("", "known", "novel"):
             raise QueryError("Choose known or novel junctions.")
@@ -284,7 +287,7 @@ class HighlightQuery:
         if self.tier not in ("", *TIERS):
             raise QueryError("Choose an available evidence tier.")
 
-        if self.view == "keys":
+        if self.view in ("keys", "shortlist"):
             if (
                 not isinstance(self.keys, str)
                 or len(self.keys) > 12899
@@ -292,10 +295,11 @@ class HighlightQuery:
             ):
                 raise QueryError("Choose up to 100 junctions.")
             items = [parse_region(x) for x in self.keys.split("|")]
-            if any(
-                k["strand"] not in ("+", "-") or k["chrom"] != items[0]["chrom"]
-                for k in items
-            ):
+            if any(k["strand"] not in ("+", "-") for k in items):
+                raise QueryError("Choose + or - strand for every junction.")
+            if self.view == "shortlist":
+                return
+            if any(k["chrom"] != items[0]["chrom"] for k in items):
                 raise QueryError("Choose stranded junctions on one chromosome.")
             object.__setattr__(self, "chrom", items[0]["chrom"])
             object.__setattr__(self, "lo", min(k["lo"] for k in items))
@@ -393,6 +397,10 @@ def compatible(connection, info, manifest):
         digest and published.get(name) == digest
         for name, digest in manifest["sources"].items()
     )
+
+
+def _partition(chrom):
+    return f"{chrom if chrom in PARTITIONS else 'other'}.parquet"
 
 
 def _read(
@@ -737,7 +745,22 @@ def load(connection, root, query, manifest=None):
                 connection, web / "discover.parquet", query, columns[query.view]
             )
         )
-    partition = f"{query.chrom if query.chrom in PARTITIONS else 'other'}.parquet"
+    if query.view == "shortlist":
+        if columns is not UPDATED_COLUMNS:
+            return dict(rows=[])
+        from . import start
+
+        return dict(
+            rows=start.load_keys(
+                connection,
+                web / "region",
+                _partition,
+                columns["shortlist"],
+                [parse_region(k) for k in query.keys.split("|")],
+                _rows,
+            )
+        )
+    partition = _partition(query.chrom)
     if columns is UPDATED_COLUMNS and query.chrom == "chrM":
         if query.kind or query.view in ("effects", "profiles"):
             return dict(rows=[])
@@ -848,7 +871,7 @@ def to_tsv(payload):
     if payload.get("rare_model"):
         schema = UPDATED_COLUMNS
     columns = schema[payload["view"]]
-    if payload["view"] == "start":
+    if payload["view"] in ("start", "shortlist"):
         columns = ("reasons", *columns)
         for row in payload["rows"]:
             row["reasons"] = " ".join(reason["text"] for reason in row["reasons"])

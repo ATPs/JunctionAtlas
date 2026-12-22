@@ -106,6 +106,45 @@ def choose(rows, limit=PER_CLASS):
     return list(picked.values())
 
 
+def _projection(columns):
+    return ",".join(
+        "cast(cid as varchar) as cid" if name == "cid" else name for name in columns
+    )
+
+
+def load_keys(connection, folder, partition, columns, items, read):
+    """Return named junctions in the given order, each with every reason that holds."""
+    groups = {}
+    for item in items:
+        groups.setdefault(partition(item["chrom"]), []).append(item)
+    flags = ",".join(
+        f"coalesce({condition},false) as why_{kind}"
+        for kind, (condition, _) in REASONS.items()
+    )
+    found = {}
+    for name, members in groups.items():
+        path = folder / name
+        if not path.is_file():
+            continue
+        wanted = ",".join(["(?,?,?,?)"] * len(members))
+        rows = read(
+            connection,
+            f"""select {_projection(columns)},{flags} from read_parquet(?,hive_partitioning=false)
+            where lo in ({",".join("?" * len(members))}) and (chrom,lo,hi,strand) in ({wanted})""",
+            [
+                str(path),
+                *(m["lo"] for m in members),
+                *(m[part] for m in members for part in ("chrom", "lo", "hi", "strand")),
+            ],
+        )
+        for row in rows:
+            held = [kind for kind in REASONS if row.pop(f"why_{kind}")]
+            row["reasons"] = [dict(kind=k, text=describe(k, row)) for k in held]
+            found[row["chrom"], row["lo"], row["hi"], row["strand"]] = row
+    keys = [(i["chrom"], i["lo"], i["hi"], i["strand"]) for i in items]
+    return [found[key] for key in dict.fromkeys(keys) if key in found]
+
+
 def load(connection, path, columns, where, values, read):
     """Return the known picks, then the novel picks. read runs the bounded query."""
     ranked = ",".join(
@@ -113,9 +152,7 @@ def load(connection, path, columns, where, values, read):
         f"coalesce({condition},false) order by {order} nulls last,{_TIES}),null) as why_{kind}"
         for kind, (condition, order) in REASONS.items()
     )
-    names = ",".join(
-        "cast(cid as varchar) as cid" if name == "cid" else name for name in columns
-    )
+    names = _projection(columns)
     keep = " or ".join(f"why_{kind}<={PER_CLASS}" for kind in REASONS)
     found = read(
         connection,

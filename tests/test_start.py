@@ -93,6 +93,26 @@ def test_reason_text(tmp_path):
     )
 
 
+def test_named_junctions_keep_their_order(tmp_path):
+    pick(tmp_path, OBSERVED, dict(replicated_studies=1), dict(OBSERVED, delta=0.1))
+    seen = []
+
+    def read(*args):
+        seen.append(args)
+        return serving._rows(*args)
+
+    items = [
+        dict(chrom=chrom, lo=lo, hi=900, strand="+")
+        for chrom, lo in (("chr1", 101), ("chr7", 5), ("chr1", 100), ("chr1", 100), ("chr1", 999))
+    ]
+    rows = start.load_keys(
+        duckdb.connect(), tmp_path, serving._partition, COLUMNS, items, read
+    )
+    assert [row["lo"] for row in rows] == [101, 100]
+    assert [[r["kind"] for r in row["reasons"]] for row in rows] == [[], ["observed"]]
+    assert len(seen) == 1  # One read for each chromosome that has a file.
+
+
 @pytest.mark.skipif(
     not os.environ.get("JA_SNAPSHOT_TEST_CONFIG"), reason="requires a release catalog"
 )
@@ -115,3 +135,15 @@ def test_published_junctions_are_listed(gene, junctions):
     )["rows"]
     assert junctions <= {(r["lo"], r["hi"]) for r in rows}
     assert len(rows) <= 2 * start.PER_CLASS and all(r["reasons"] for r in rows)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("JA_SNAPSHOT_TEST_CONFIG"), reason="requires a release catalog"
+)
+def test_shortlist_spans_chromosomes():
+    atlas = JunctionAtlas.from_config(os.environ["JA_SNAPSHOT_TEST_CONFIG"])
+    keys = ["chr19:17641557-17642413:-", "chr8:79611215-79616821:+"]
+    rows = atlas.highlights("shortlist", keys="|".join(keys))["rows"]
+    assert [r["symbol"] for r in rows] == ["UNC13A", "STMN2"]
+    assert "tdp-43 negative" in rows[0]["reasons"][0]["text"]
+    assert "UNC13A" in atlas.export_highlights("shortlist", keys=keys[0])

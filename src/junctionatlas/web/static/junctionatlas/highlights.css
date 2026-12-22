@@ -1309,3 +1309,42 @@
 .ja-more-filters[open] > summary {
   margin-bottom: 6px;
 }
+
+/* Shortlist */
+.ja .ja-star {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sub);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ja .ja-star:hover,
+.ja .ja-star[aria-pressed="true"] {
+  color: var(--green);
+}
+
+.ja .ja-star[aria-pressed="true"] {
+  font-weight: 600;
+}
+
+.ja-shortlist-why {
+  min-width: 18rem;
+  max-width: 32rem;
+  white-space: normal;
+}
+
+.ja-shortlist-why > div + div {
+  margin-top: 4px;
+}
+
+.ja .ja-hl-table .ja-star {
+  display: block;
+}
+
+#ja-shortlist > .ja-card-surface {
+  padding-left: 0;
+  padding-right: 0;
+}
