@@ -1,0 +1,363 @@
+disease	label	group	material	study	field	case_label	control_label	only	only_arm	note
+psoriasis	Psoriasis	Skin	tissue	SRP035988	tissue	lesional psoriatic skin	normal skin			
+psoriasis	Psoriasis	Skin	tissue	SRP050971	tissue	psoriatic skin	normal skin			
+psoriasis	Psoriasis	Skin	tissue	SRP154474	disease	psoriasis	healthy control			
+psoriasis	Psoriasis	Skin	tissue	SRP076982	tissue	psoriasis | skin biopsy	skin biopsy | uninvolved			Compared with uninvolved skin
+psoriasis	Psoriasis	Skin	tissue	SRP016583	condition	lesional	non-lesional			Compared with uninvolved skin
+psoriasis	Psoriasis	Skin	tissue	SRP165679	study_group	PSO lesional	PSO non-lesional			Compared with uninvolved skin
+psoriasis	Psoriasis	Skin	tissue	SRP126422	condition	lesional skin of psoriasis patients (pp)	normal skin from control individuals (nn)	tissue:skin biopsy		
+psoriasis	Psoriasis	Skin	tissue	SRP065812	tissue	lesional skin from psoriasis patient	normal skin	time_point:before adalimumab treatment	case	
+psoriasis	Psoriasis	Skin	tissue	SRP026042	tissue	lesion	healthy	treatment:untreated		Biopsies kept in culture
+psoriasis	Psoriasis		tissue	SRP173379						Pustular psoriasis, blood cells
+psoriasis	Psoriasis		tissue	SRP173378						Pustular psoriasis, blood
+psoriasis	Psoriasis		tissue	SRP093255						Cultured skin stem cells
+psoriasis	Psoriasis		tissue	SRP116922						Treated patients
+psoriasis	Psoriasis		tissue	SRP155483						Psoriatic arthritis, blood
+atopic	Atopic dermatitis	Skin	tissue	SRP053794	tissue	lesional skin	non-lesional skin			Compared with uninvolved skin
+atopic	Atopic dermatitis	Skin	tissue	SRP165679	study_group	AD lesional	AD non-lesional			Compared with uninvolved skin
+crohn	Crohn disease	Intestinal biopsy	tissue	SRP113470	disease	cd	non-ibd			
+crohn	Crohn disease	Intestinal biopsy	tissue	SRP149847	disease	crohn's disease (cd)	healthy non-ibd			
+crohn	Crohn disease	Intestinal biopsy	tissue	ERP023272	disease	crohn's disease	normal			Uninvolved ileum, archived tissue
+crohn	Crohn disease	Intestinal biopsy	tissue	SRP067311	disease	crohn's disease	normal			
+crohn	Crohn disease	Intestinal biopsy	tissue	SRP055438	disease	crohn's disease	normal, colon cancer			
+crohn	Crohn disease	Intestinal epithelium	cells	ERP106487	disease	crohn's disease	normal			
+crohn	Crohn disease	Intestinal epithelium	cells	SRP155771	disease	newly-diagnosed crohn's disease	healthy control			
+crohn	Crohn disease	Intestinal epithelium	cells	SRP118364	disease	crohn's disease	healthy			
+crohn	Crohn disease		tissue	SRP042228						Same RISK cohort as SRP113470
+crohn	Crohn disease		tissue	SRP096757						Same RISK cohort as SRP113470
+crohn	Crohn disease		tissue	SRP048801						Same RISK cohort as SRP113470
+crohn	Crohn disease		tissue	SRP155976						Same RISK cohort as SRP113470
+crohn	Crohn disease		tissue	SRP136057						Only study of whole blood
+crohn	Crohn disease		tissue	SRP058953						Only study of monocytes
+crohn	Crohn disease		tissue	SRP076599						Only study of macrophages
+crohn	Crohn disease		tissue	SRP056520						Cultured fibroblasts
+uc	Ulcerative colitis	Colon or rectum biopsy	tissue	SRP129004	disease	ulcerative colitis	control			
+uc	Ulcerative colitis	Colon or rectum biopsy	tissue	ERP115036	disease	ulcerative colitis	normal			
+uc	Ulcerative colitis	Colon or rectum biopsy	tissue	SRP067311	disease	ulcerative colitis	normal			
+uc	Ulcerative colitis	Colon or rectum biopsy	tissue	SRP100787	condition	uc active	control			
+uc	Ulcerative colitis	Intestinal epithelium	cells	ERP106487	disease	ulcerative colitis	normal			
+uc	Ulcerative colitis	Intestinal epithelium	cells	SRP118364	disease	ulcerative colitis	healthy			
+uc	Ulcerative colitis	Intestinal epithelium	cells	SRP115575	phenotype	ulcerative colitis	normal			Organoids
+uc	Ulcerative colitis		tissue	SRP136057						Only study of whole blood
+uc	Ulcerative colitis		tissue	ERP002414						Plasma
+celiac	Celiac disease	Duodenum	tissue	SRP216420	disease	active celiac	control			
+celiac	Celiac disease	Duodenum	tissue	SRP189239	condition	active celiac disease	healthy			
+celiac	Celiac disease	Duodenum	tissue	SRP077708	disease	celiac disease	control	cell_type:complete biopsy		
+celiac	Celiac disease		cells	SRP059057						Only study of CD4 T cells
+ipf	Pulmonary fibrosis	Lung	tissue	SRP095361	disease	idiopathic pulmonary fibrosis	control			
+ipf	Pulmonary fibrosis	Lung	tissue	SRP108496	disease	idiopathic pulmonary fibrosis	healthy control			
+ipf	Pulmonary fibrosis	Lung	tissue	SRP033095	phenotype	idiopathic pulmonary fibrosis	normal			
+ipf	Pulmonary fibrosis	Lung	tissue	SRP063838	tissue	idiopathic pulmonary fibrosis	nomral lung tissue adjacent to benign pulmonary tumors			
+ipf	Pulmonary fibrosis		cells	SRP072242						Only study of lavage macrophages
+ipf	Pulmonary fibrosis		cells	SRP102487						Only study of fibroblasts
+asthma	Asthma	Airway epithelium	cells	SRP081599	disease	asthma	control			
+asthma	Asthma	Airway epithelium	cells	SRP103819	disease	asthmatic	non-asthmatic	time_point:one week before infection		
+asthma	Asthma	Airway epithelium	cells	SRP131120	disease	asthmatic	healthy			
+asthma	Asthma	Airway epithelium	cells	SRP046226	disease	asthmatic	non-asthmatic	treatment:vehicle		
+asthma	Asthma	Airway smooth muscle	cells	SRP043162	disease	asthma	control	treatment:baseline		
+asthma	Asthma	Airway smooth muscle	cells	SRP159841	disease	asthmatic	nonasthmatic			
+asthma	Asthma	Airway smooth muscle	cells	SRP050390	disease	asthma	healthy			
+asthma	Asthma	Blood	tissue	SRP102104	condition	asthma	control			
+asthma	Asthma	Blood	tissue	SRP121666	disease	eosinophilic asthmatics	healthy			
+asthma	Asthma	Blood	tissue	SRP073347	disease_stage	classic asthma	health			
+asthma	Asthma		cells	SRP124965						One sample per group and treatment
+asthma	Asthma		cells	SRP159842						Same laboratory series as SRP159841
+asthma	Asthma		cells	SRP153228						Same laboratory series as SRP121666
+asthma	Asthma		cells	ERP002323						Only study of dendritic cells
+asthma	Asthma		cells	SRP086245						Compares obesity among children with asthma
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP026208	disease	ischemic cardiomyopathy (icm)	control			
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP151309	disease	dilated cardiomyopathy	non-failing			
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP021193	disease	ischemic cardiomyopathy	non-failing			
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP108065	disease	idiopathic dilated cardiomyopathy | pediatric idiopathic dilated cardiomyopathy	healthy control | idiopathic dilated cardiomyopathy			
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP052978	disease	dcm-diagnosed patients who had undergone heart transplant (hdcm)	control			
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP186138	disease	hypertrophic cardiomyopathy; doid:11984	healthy			
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP108571	disease	dilated cardiomyopathy	normal			
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP163432	condition	dcm	control			
+cardiomyopathy	Heart failure or cardiomyopathy	Heart	tissue	SRP100426	disease	arrhythmogenic cardiomyopathy (acm)	healthy control			
+cardiomyopathy	Heart failure or cardiomyopathy	iPSC heart cells	ipsc	SRP144188	disease	hcm	wt			
+cardiomyopathy	Heart failure or cardiomyopathy	iPSC heart cells	ipsc	SRP166274	disease	cardiomyopathy	familial control			
+cardiomyopathy	Heart failure or cardiomyopathy		cells	SRP112744						Only study of blood
+cardiomyopathy	Heart failure or cardiomyopathy		cells	SRP212866						Fibroblasts
+cardiomyopathy	Heart failure or cardiomyopathy		cells	SRP045355						Mixed cell types
+als	Amyotrophic lateral sclerosis	Brain or spinal cord	tissue	SRP056477	genotype	sals	healthy	tissue:frontal cortex		
+als	Amyotrophic lateral sclerosis	Brain or spinal cord	tissue	SRP169128	disease	sals	non-neurological control			
+als	Amyotrophic lateral sclerosis	Brain or spinal cord	tissue	SRP033464	disease	sals	healthy donor			
+als	Amyotrophic lateral sclerosis	Brain or spinal cord	tissue	SRP067645	disease	sporadic amyotrophic lateral sclerosis (sals)	control			Motor neurons cut from tissue
+als	Amyotrophic lateral sclerosis	Brain or spinal cord	tissue	SRP064478	isolate	sALS Patient	Neurologically Healthy Control			
+als	Amyotrophic lateral sclerosis	iPSC motor neurons	ipsc	SRP032798	disease	als	normal control			
+als	Amyotrophic lateral sclerosis	iPSC motor neurons	ipsc	SRP105349	disease	amyotrophic lateral dystrophy (als)	none (control)	cell_type:electrically mature motor neurons		
+als	Amyotrophic lateral sclerosis	Blood	tissue	SRP045500	disease	als	healthy control	cell_type:whole blood		
+als	Amyotrophic lateral sclerosis	Blood	tissue	SRP149638	disease	amyotrophic lateral sclerosis	healthy donor			
+als	Amyotrophic lateral sclerosis		cells	SRP032165						Only study of fibroblasts
+als	Amyotrophic lateral sclerosis		cells	SRP105348						Precursor cells from the same laboratory as SRP105349
+als	Amyotrophic lateral sclerosis		cells	SRP151960						Labels are for frontotemporal dementia
+als	Amyotrophic lateral sclerosis		cells	SRP113495						Patient blood compared with other tissues
+als	Amyotrophic lateral sclerosis		cells	SRP132715						Overexpression in a cell line
+alzheimer	Alzheimer disease	Brain	tissue	SRP181886	disease	alzheimer's disease	control			
+alzheimer	Alzheimer disease	Brain	tissue	SRP034831	disease	advanced alzheimer's disease	control			
+alzheimer	Alzheimer disease	Brain	tissue	SRP056604	condition	load (late onset of alzheimer’s disease)	age-matched control			
+alzheimer	Alzheimer disease		tissue	SRP100948						Same brain region and laboratory as SRP181886, so donors may be shared
+alzheimer	Alzheimer disease		tissue	SRP179061						Only study of sorted brain cells
+alzheimer	Alzheimer disease		tissue	ERP015139						Patients and controls differ in brain region
+alzheimer	Alzheimer disease		tissue	SRP168410						Only study of blood
+alzheimer	Alzheimer disease		tissue	SRP103588						Only study of fibroblasts
+alzheimer	Alzheimer disease		tissue	SRP034829						CLIP, not RNA-seq
+parkinson	Parkinson disease	iPSC or reprogrammed neurons	ipsc	ERP014707	disease	parkinson's disease	healthy			
+parkinson	Parkinson disease	iPSC or reprogrammed neurons	ipsc	SRP049203	disease	parkinson's disease	healthy			
+parkinson	Parkinson disease	iPSC or reprogrammed neurons	ipsc	SRP179954	disease	parkinsons disease	control	cell_type:in		Neurons made from fibroblasts
+parkinson	Parkinson disease	Blood	tissue	ERP010003	disease	parkinson's disease (synucleinopathy)	control			
+parkinson	Parkinson disease	Blood	tissue	SRP091714	condition	Parkinson's disease	control			Monocytes
+parkinson	Parkinson disease		tissue	SRP151040						Two samples per group and cell type
+parkinson	Parkinson disease		tissue	SRP015668						Only study of brain
+parkinson	Parkinson disease		tissue	SRP093918						Fibroblasts
+huntington	Huntington disease	iPSC or reprogrammed neurons	ipsc	SRP131174	disease	huntington's disease	control	cell_type:ipsc-derived cortical neurons		
+huntington	Huntington disease	iPSC or reprogrammed neurons	ipsc	SRP100681	genotype	huntington's disease	control			
+huntington	Huntington disease	iPSC or reprogrammed neurons	ipsc	SRP175270	disease	huntington disease	control			
+huntington	Huntington disease	iPSC or reprogrammed neurons	ipsc	SRP077915	disease	hutington's disease patient	healthy patient			
+huntington	Huntington disease	Brain	tissue	SRP051844	disease	huntington's disease	neurologically normal			
+huntington	Huntington disease	Brain	tissue	SRP191427	disease	huntington's disease	control			
+huntington	Huntington disease	Blood	tissue	ERP014531	disease	huntington's disease	control	stimulus:unstimulated		Monocytes
+huntington	Huntington disease	Blood	tissue	SRP047122	source_name	Huntington's disease patient	normal control			
+huntington	Huntington disease		ipsc	SRP102550						Only study of blood vessel cells
+schizophrenia	Schizophrenia	Brain	tissue	SRP073813	disease	schizophrenia	control			
+schizophrenia	Schizophrenia	Brain	tissue	SRP071203	disease_stage	schizophrenia	control			
+schizophrenia	Schizophrenia	Brain	tissue	SRP035524	disease	schizophrenia	normal control	tissue:frontal cortex		
+schizophrenia	Schizophrenia	Brain	tissue	ERP001304	phenotype	schizophrenia	control			
+schizophrenia	Schizophrenia	Brain	tissue	SRP102186	disease	schizo	control			
+schizophrenia	Schizophrenia	Brain	tissue	SRP126056	disease	schizophrenia	control			Sorted neurons
+schizophrenia	Schizophrenia	iPSC neural cells	ipsc	SRP183146	disease	schizophrenia	healthy control			
+schizophrenia	Schizophrenia	iPSC neural cells	ipsc	SRP124299	disease	cos	control	cell_type:npc		
+schizophrenia	Schizophrenia	iPSC neural cells	ipsc	SRP089857	disease	schizophrenia	control			
+schizophrenia	Schizophrenia		ipsc	SRP165962						Same laboratory series as SRP183146
+schizophrenia	Schizophrenia		ipsc	SRP156776						Same laboratory series as SRP183146
+schizophrenia	Schizophrenia		ipsc	SRP182776						Same cell lines as SRP183146
+schizophrenia	Schizophrenia		ipsc	SRP159190						Drug screen with donors of SRP124299
+schizophrenia	Schizophrenia		ipsc	SRP073163						Same laboratory series as SRP124299
+schizophrenia	Schizophrenia		ipsc	SRP050377						Same laboratory series as SRP124299
+schizophrenia	Schizophrenia		ipsc	SRP050376						Same laboratory series as SRP124299
+schizophrenia	Schizophrenia		ipsc	SRP108559						Tissue degradation experiment
+bipolar	Bipolar disorder	Brain	tissue	SRP073813	disease	bipolar disorder	control			
+bipolar	Bipolar disorder	Brain	tissue	SRP071203	disease_stage	bipolar disorder	control			
+bipolar	Bipolar disorder	Brain	tissue	SRP073382	disease	dorsal striatum, bipolar	dorsal striatum, control			
+bipolar	Bipolar disorder	Brain	tissue	SRP033725	disease	bd	control			
+bipolar	Bipolar disorder	Brain	tissue	SRP035524	disease	bipolar disorder (bp)	normal control	tissue:frontal cortex		
+bipolar	Bipolar disorder	Brain	tissue	SRP074904	disease	bipolar disorder individual	healthy control			
+depression	Major depression	Brain	tissue	SRP115956	phenotype	mdd	ctrl	tissue:dorsolateral prefrontal cortex (dlpfc; ba8/9)		
+depression	Major depression	Brain	tissue	SRP073813	disease	major depression	control			
+depression	Major depression	Brain	tissue	SRP112551	disease	dsm-iv major depressive disorder suicides (mdd-s)	non-psychiatric controls (con)			
+autism	Autism	iPSC neural cells	ipsc	ERP091820	disease	autism spectrum disorder	normal	cell_type:neuron		
+autism	Autism	iPSC neural cells	ipsc	SRP056822	condition	asd	control	cell_type:ipsc-derived neurons		
+autism	Autism	iPSC neural cells	ipsc	SRP174367	disease	asd	healthy control			
+autism	Autism		tissue	SRP115571						Only bulk study of brain
+autism	Autism		tissue	SRP132816						Single-nucleus libraries
+autism	Autism		tissue	SRP190888						Single-nucleus libraries
+autism	Autism		tissue	SRP125710						Rett syndrome
+ms	Multiple sclerosis	Blood	tissue	SRP055874	disease	relapsing-remitting multiple sclerosis (rrms)	healthy			
+ms	Multiple sclerosis	Blood	tissue	SRP132699	disease	ms	control			
+ms	Multiple sclerosis	Blood	tissue	SRP045500	disease	ms pretreatment	healthy control	cell_type:whole blood		
+ms	Multiple sclerosis		tissue	SRP173190						Only independent study of brain
+ms	Multiple sclerosis		tissue	SRP110016						Same laboratory as SRP173190, so donors may be shared
+ms	Multiple sclerosis		tissue	SRP166888						Single-nucleus libraries
+ms	Multiple sclerosis		tissue	SRP069333						Cell type not given
+ms	Multiple sclerosis		tissue	SRP093349						Platelets
+dm1	Myotonic dystrophy	Brain, heart or muscle	tissue	SRP058351	disease	dm1	control			
+dm1	Myotonic dystrophy	Brain, heart or muscle	tissue	SRP057118	disease	myotonic dystrophy	control			
+dm1	Myotonic dystrophy	Brain, heart or muscle	tissue	SRP082676	disease	myotonic dystrophy type i (dm1) patient	control patient			
+dm1	Myotonic dystrophy		cells	SRP113495						Patient blood compared with other tissues
+dmd	Duchenne muscular dystrophy	Cultured muscle cells	cells	SRP078945	disease	duchenne muscular dystrophy	healthy donor			
+dmd	Duchenne muscular dystrophy	Cultured muscle cells	cells	ERP023564	disease	duchenne muscular dystrophy	normal			
+dmd	Duchenne muscular dystrophy	Cultured muscle cells	cells	SRP059957	disease	dmd	wt			
+fshd	Facioscapulohumeral dystrophy	Cultured muscle cells	cells	SRP172788	pathology	fshd	control			
+fshd	Facioscapulohumeral dystrophy	Cultured muscle cells	cells	SRP117155	disease	facioscapulohumeral dystrophy	healthy donor			
+fshd	Facioscapulohumeral dystrophy	Cultured muscle cells	cells	SRP043221	tissue	fshd2 myotubes	control myotubes			
+fshd	Facioscapulohumeral dystrophy	Cultured muscle cells	cells	SRP058319	sample_group	positive	negative			Cells with and without DUX4
+fshd	Facioscapulohumeral dystrophy	Muscle biopsy	tissue	SRP043221	tissue	fshd1 muscle biopsy	control muscle biopsy			
+fshd	Facioscapulohumeral dystrophy	Muscle biopsy	tissue	SRP150311	disease	facioscapulohumeral muscular dystrophy (fshd)	control			
+fshd	Facioscapulohumeral dystrophy		cells	SRP115815						Same cell lines as SRP172788
+lupus	Lupus	Blood	tissue	SRP136102	phenotype	sle	healthy			
+lupus	Lupus	Blood	tissue	SRP062966	disease	systemic lupus erythematosus (sle)	healthy			
+lupus	Lupus	Blood	tissue	SRP132939	disease	lupus	healthy control			
+lupus	Lupus	Blood	tissue	SRP168421	disease	systemic lupus erythematosus	healthy			
+lupus	Lupus	B cells	cells	SRP095109	disease	systemic lupus erythematosus	healthy control donor			
+lupus	Lupus	B cells	cells	SRP221351	disease	systemic lupus erythematosus	healthy donor			
+lupus	Lupus		cells	SRP131775						Patient blood compared with T cells
+lupus	Lupus		cells	SRP133278						Patients and controls differ in cell type
+lupus	Lupus		cells	SRP178271						Only study of keratinocytes
+lupus	Lupus		cells	SRP106008						Only study of kidney
+lupus	Lupus		cells	SRP063355						Only study of T cells
+lupus	Lupus		cells	SRP155704						Mixed cell types
+lupus	Lupus		cells	ERP110106						Compares patients with each other
+ra	Rheumatoid arthritis	Blood	tissue	SRP155483	phenotype	rheumatoid arthritis	healthy			
+ra	Rheumatoid arthritis	Blood	tissue	SRP162125	disease	rheumatoid arthritis	healthy			
+ra	Rheumatoid arthritis	Blood	tissue	SRP152983	phenotype	rheumatoid arthritis	healthy	tissue:blood		Neutrophils
+ra	Rheumatoid arthritis		cells	SRP092408						Only study of synovium
+ra	Rheumatoid arthritis		cells	SRP133278						Only study of B cells
+ra	Rheumatoid arthritis		cells	ERP114936						Only study of lymph node cells
+jia	Juvenile arthritis	Blood	tissue	SRP136057	disease	oligoarticular jia	control			
+jia	Juvenile arthritis	Blood	tissue	SRP074736	condition	juvenile idiopathic arthritis (jia)	age-matched control			
+jia	Juvenile arthritis	Blood	tissue	SRP212148	infected_with/healthy_control	juvenile idiopathic arthritis	Control			
+jia	Juvenile arthritis	Blood	tissue	SRP116312	disease	systemic jia patient	healthy control			Neutrophils
+jia	Juvenile arthritis		cells	SRP061881						Joint fluid compared with blood
+jia	Juvenile arthritis		cells	SRP072920						Compares patients with each other
+tb	Tuberculosis	Blood	tissue	SRP092402	disease	tb subjects	healthy controls	time:dx	case	
+tb	Tuberculosis	Blood	tissue	SRP126691	condition	active_tb	control			
+tb	Tuberculosis	Blood	tissue	SRP126580	condition	active_tb	control			
+tb	Tuberculosis		tissue	SRP098758						People who later developed disease
+tb	Tuberculosis		tissue	SRP071965						People who later developed disease
+tb	Tuberculosis		tissue	SRP116272						People who later developed disease
+tb	Tuberculosis		tissue	SRP126583						Latent infection
+mds	Myelodysplastic syndrome	Bone marrow stem and progenitor cells	cells	SRP133442	disease	myelodysplastic syndrome	healthy			
+mds	Myelodysplastic syndrome	Bone marrow stem and progenitor cells	cells	SRP149374	disease	myelodysplastic syndrome	healthy	cell_type:cd34+ hematopoietic stem/progenitor cells		
+mds	Myelodysplastic syndrome	Bone marrow stem and progenitor cells	cells	SRP050146	disease	myelodysplastic syndromes (mds)	healthy			
+mds	Myelodysplastic syndrome	Bone marrow stem and progenitor cells	cells	SRP050493	disease	myelodysplastic syndrome (mds)	normal			
+mds	Myelodysplastic syndrome	Bone marrow stem and progenitor cells	cells	SRP062025	phenotype	mds	age-matched normal control	tissue:bone marrow hsc		
+mds	Myelodysplastic syndrome		cells	SRP095249						Made from iPSCs
+mds	Myelodysplastic syndrome		cells	SRP125822						Stromal cells
+cll	Chronic lymphocytic leukemia	B cells	cells	SRP055390	tissue	tumor	normal			
+cll	Chronic lymphocytic leukemia	B cells	cells	SRP060715	genotype	igvh non-mutated cll	normal			
+cll	Chronic lymphocytic leukemia		cells	SRP141180						Marker genes suggest that controls are mixed blood cells
+liver_cancer	Liver cancer	Liver	tissue	SRP068976	disease	tumor	normal			
+liver_cancer	Liver cancer	Liver	tissue	SRP174991	tissue	hcc	non-tumor			
+liver_cancer	Liver cancer	Liver	tissue	SRP099053	tissue	tumor tissue	non-neoplastic liver tissue			
+liver_cancer	Liver cancer	Liver	tissue	SRP069212	tissue	primary tumor	adjacent normal			
+liver_cancer	Liver cancer	Liver	tissue	SRP062885	disease	hepatocellular carcinoma (hcc)	non-tumor liver			
+liver_cancer	Liver cancer	Liver	tissue	SRP050551	tissue	hepatocellular carcinoma primary tumor	adjacent non-tumor			
+liver_cancer	Liver cancer	Liver	tissue	SRP161530	tissue	liver tumor	non-tumor tissue adjacent to liver tumor			
+liver_cancer	Liver cancer	Liver	tissue	SRP040998	tissue	hcc non-recurrent tumor	hcc non-recurrent tumor's adjacent normal			
+liver_cancer	Liver cancer	Liver	tissue	SRP039694	tissue	liver tumor	non-tumor liver			
+liver_cancer	Liver cancer	Liver	tissue	SRP118972	tissue	tumor	non-tumor			
+liver_cancer	Liver cancer	Liver	tissue	SRP056696	tumor_status	tumor	adjacent normal tissue			
+liver_cancer	Liver cancer	Liver	tissue	SRP220308	disease	liver cancer	paracancerous liver			
+liver_cancer	Liver cancer	Liver	tissue	SRP030040	disease	early hcc (ehcc)	surrounding non-tumor liver (sl)			
+liver_cancer	Liver cancer	Liver	tissue	SRP037982	tissue	hcc	paratumoral liver tissue			
+liver_cancer	Liver cancer	Liver	tissue	SRP064431	tissue	hepatocellular cancer	normal liver			
+liver_cancer	Liver cancer	Liver	tissue	SRP188371	tissue	tumor	paratumor			
+liver_cancer	Liver cancer	Liver	tissue	SRP009123	phenotype	hepatocellular carcinoma	non-tumor			
+liver_cancer	Liver cancer	Liver	tissue	SRP075319	tissue	hepatocellular carcinoma (hcc)	adjacent non-tumor tissue			
+liver_cancer	Liver cancer	Liver	tissue	SRP076032	disease	tumor	control			
+liver_cancer	Liver cancer	Liver	tissue	TCGA-LIHC	specimen	Primary Tumor	Solid Tissue Normal			
+liver_cancer	Liver cancer		tissue	SRP102722						Marker genes suggest that tumor and normal labels are swapped
+liver_cancer	Liver cancer		tissue	SRP049592						Fibrolamellar carcinoma
+liver_cancer	Liver cancer		tissue	SRP094909						Blood compared with liver
+liver_cancer	Liver cancer		tissue	SRP155089						Sorted immune cells
+liver_cancer	Liver cancer		tissue	SRP162958						Blood
+liver_cancer	Liver cancer		tissue	ERP114711						Cell lines
+liver_cancer	Liver cancer		tissue	ERP109267						Cell lines
+liver_cancer	Liver cancer		tissue	ERP013191						Cell lines
+hepatoblastoma	Hepatoblastoma	Liver	tissue	SRP119676	cell_type	tumour	normal			
+hepatoblastoma	Hepatoblastoma	Liver	tissue	SRP124458	tissue	hepatoblastoma	adjacent normal liver tissue			
+hepatoblastoma	Hepatoblastoma	Liver	tissue	SRP075759	tissue	hepatoblastoma	normal			
+hepatoblastoma	Hepatoblastoma	Liver	tissue	SRP093259	tissue	hepatoblastoma liver	normal liver			
+breast_cancer	Breast cancer	Breast	tissue	SRP042620	tissue	er+ breast cancer primary tumor	uninvolved breast tissue adjacent to er+ primary tumor			
+breast_cancer	Breast cancer	Breast	tissue	SRP157974	tissue	primary breast tumor tissue	paired normal breast tissue			
+breast_cancer	Breast cancer	Breast	tissue	SRP111343	tissue	breast tumor	adjacent normal			
+breast_cancer	Breast cancer	Breast	tissue	SRP090689	tissue	breast (tumor)	breast (normal)			
+breast_cancer	Breast cancer	Breast	tissue	SRP218935	tissue	breast cancer	normal breast tissue			
+breast_cancer	Breast cancer	Breast	tissue	SRP062132	tissue	cancer	adjacent noncancerous tissue			
+breast_cancer	Breast cancer	Breast	tissue	SRP023262	disease	invasive ductal carcinoma	normal breast			
+breast_cancer	Breast cancer	Breast	tissue	SRP132172	tissue	breast cancer tissue	adjacent normal tissue			
+breast_cancer	Breast cancer	Breast	tissue	SRP158730	histologic_subtype	mammary gland tumor	normal adjacent			
+breast_cancer	Breast cancer	Breast	tissue	TCGA-BRCA	specimen	Primary Tumor	Solid Tissue Normal			
+breast_cancer	Breast cancer		tissue	SRP157590						Sorted CD44-positive cells
+breast_cancer	Breast cancer		tissue	SRP108616						Whole tumor compared with sorted cells
+breast_cancer	Breast cancer		tissue	SRP058722						Tumor compared with organoids
+breast_cancer	Breast cancer		tissue	SRP032789						Tumor compared with organoids
+breast_cancer	Breast cancer		tissue	SRP019936						Tumor compared with cell lines
+breast_cancer	Breast cancer		tissue	ERP023890						Controls include skin
+breast_cancer	Breast cancer		tissue	SRP155941						Immune cells
+breast_cancer	Breast cancer		tissue	SRP198979						Serum
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP010181	disease	colorectal tumour	normal			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP029880	tissue	primary colorectal cancer	normal-looking surrounding colonic epithelium			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP007584	disease	colorectal carcinoma	normal			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP119775	tissue	colon cancer tissue	nontumor colon tissue			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP060016	tissue	primary colon cancer	normal colon			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP090137	disease	tumor	normal			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP068591	tissue	colon adenocarcinoma	control left colon			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP118775	tissue	CRC: colorectal cancer | frozen mucosal tissue	frozen mucosal tissue | matched normal mucosa (NM)			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP100445	tissue	primary tumor	adjacent normal colon			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	SRP022054	disease	tumor	benign			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	TCGA-COAD	specimen	Primary Tumor	Solid Tissue Normal			
+colorectal_cancer	Colorectal cancer	Colon or rectum	tissue	TCGA-READ	specimen	Primary Tumor	Solid Tissue Normal			
+colorectal_cancer	Colorectal cancer		tissue	SRP057500						Platelets
+colorectal_cancer	Colorectal cancer		tissue	SRP194929						Plasma vesicles
+colorectal_cancer	Colorectal cancer		tissue	SRP097470						Lymphatic vessel cells
+colorectal_cancer	Colorectal cancer		tissue	SRP091981						Cell lines
+prostate_cancer	Prostate cancer	Prostate	tissue	SRP212704	tissue	Frozen tissue | Tumor	Frozen tissue | Normal			
+prostate_cancer	Prostate cancer	Prostate	tissue	SRP114904	tissue	prostate cancer	normal prostate			
+prostate_cancer	Prostate cancer	Prostate	tissue	SRP119917	tissue	higher grade prostate tumor	normal prostate tissue			
+prostate_cancer	Prostate cancer	Prostate	tissue	SRP118614	tissue	prostate tumor	normal prostate			
+prostate_cancer	Prostate cancer	Prostate	tissue	SRP002628	tissue	prostate cancer tissue	normal prostate tissue			
+prostate_cancer	Prostate cancer	Prostate	tissue	ERP006077	disease	prostate tumour	benign prostate (normal)			
+prostate_cancer	Prostate cancer	Prostate	tissue	SRP003611	subtype	prostate adenocarcinoma	adjacent normal prostate			
+prostate_cancer	Prostate cancer	Prostate	tissue	SRP133789	histology	prostate adenocarcinoma	normal prostate			
+prostate_cancer	Prostate cancer	Prostate	tissue	TCGA-PRAD	specimen	Primary Tumor	Solid Tissue Normal			
+prostate_cancer	Prostate cancer		cells	SRP004637						Mostly cell lines
+prostate_cancer	Prostate cancer		cells	SRP075919						Sorted cells
+lung_cancer	Lung cancer	Adenocarcinoma	tissue	SRP012656	tissue	tumor	normal			
+lung_cancer	Lung cancer	Adenocarcinoma	tissue	SRP032833	tissue	invasive lung carcinoma (inv)	surrounding normal lung (nor)			
+lung_cancer	Lung cancer	Adenocarcinoma	tissue	TCGA-LUAD	specimen	Primary Tumor	Solid Tissue Normal			
+lung_cancer	Lung cancer	Squamous carcinoma	tissue	SRP114315	disease	lung squamous cell carcinoma	normal			
+lung_cancer	Lung cancer	Squamous carcinoma	tissue	SRP079676	tissue	lung squamous cell carcinoma	adjacent normal lung tissue			
+lung_cancer	Lung cancer	Squamous carcinoma	tissue	TCGA-LUSC	specimen	Primary Tumor	Solid Tissue Normal			
+lung_cancer	Lung cancer	Mixed or unstated type	tissue	SRP074349	disease	human nsclc tissue	human non-malignant tissue			
+lung_cancer	Lung cancer	Mixed or unstated type	tissue	SRP075725	disease	nsclc	normal			
+lung_cancer	Lung cancer	Mixed or unstated type	tissue	SRP058237	tissue	lung tumor	normal adjacent lung tissue			
+lung_cancer	Lung cancer	Mixed or unstated type	tissue	SRP223534	condition	lung tumor	normal lung			
+lung_cancer	Lung cancer		tissue	SRP045225						Small cell cancer
+lung_cancer	Lung cancer		tissue	SRP093349						Platelets
+lung_cancer	Lung cancer		tissue	SRP028180						Premalignant lesions
+stomach_cancer	Stomach cancer	Stomach	tissue	SRP172499	tissue	gastric cancer	normal stomach			
+stomach_cancer	Stomach cancer	Stomach	tissue	SRP135952	tissue	tumor	adjacent matched normal tissue			
+stomach_cancer	Stomach cancer	Stomach	tissue	SRP119102	tissue	gastric adenocarcinoma tissues	normal tumor-adjacent tissues			
+stomach_cancer	Stomach cancer	Stomach	tissue	SRP170025	tissue	gastric cancer	normal tissue adjacent to gastric cancer			
+stomach_cancer	Stomach cancer	Stomach	tissue	TCGA-STAD	specimen	Primary Tumor	Solid Tissue Normal			
+stomach_cancer	Stomach cancer		tissue	SRP073447						Targeted sequencing
+stomach_cancer	Stomach cancer		tissue	SRP014574						Half cell lines
+stomach_cancer	Stomach cancer		tissue	SRP122939						Tumors grown in mice
+stomach_cancer	Stomach cancer		tissue	SRP081272						Cell lines
+esophageal_cancer	Esophageal cancer	Squamous carcinoma	tissue	SRP064894	disease	esophageal squamous cell carcinoma (escc)	paratumor normal esophagus			
+esophageal_cancer	Esophageal cancer	Squamous carcinoma	tissue	SRP133303	tissue	esophageal squamous cell carcinoma	normal tissue			
+esophageal_cancer	Esophageal cancer	Squamous carcinoma	tissue	SRP159526	tissue	esophageal squamous cell carcinoma	normal esophagus			
+esophageal_cancer	Esophageal cancer	Squamous carcinoma	tissue	SRP007169	tissue	tumor	non-tumor			
+esophageal_cancer	Esophageal cancer	Squamous carcinoma	tissue	SRP008496	tissue	tumor	non-tumor			
+esophageal_cancer	Esophageal cancer	Adenocarcinoma	tissue	SRP099599	tissue	esophageal adenocarcinoma	matched non-malignant esophageal epithelial tissue			
+esophageal_cancer	Esophageal cancer	Adenocarcinoma	tissue	ERP013206	disease_staging	esophageal adenocarcinoma	normal squamous esophagus			
+esophageal_cancer	Esophageal cancer		tissue	TCGA-ESCA						Mixes both cancer types
+esophageal_cancer	Esophageal cancer		tissue	SRP119895						Plasma vesicles
+pancreatic_cancer	Pancreatic cancer	Pancreas	tissue	SRP161484	tissue	pancreas tumor	normal pancreas			
+pancreatic_cancer	Pancreatic cancer	Pancreas	tissue	SRP158639	tissue	pancreatic ductal adenocarcinoma	adjacent tissue of cancer			
+pancreatic_cancer	Pancreatic cancer	Pancreas	tissue	TCGA-PAAD	specimen	Primary Tumor	Solid Tissue Normal			
+pancreatic_cancer	Pancreatic cancer		tissue	SRP212755						Plasma vesicles
+pancreatic_cancer	Pancreatic cancer		tissue	SRP116284						Circulating cells
+kidney_cancer	Kidney cancer, clear cell	Kidney	tissue	SRP114482	tissue	ccrcc tumor	adjacent normal kidney			
+kidney_cancer	Kidney cancer, clear cell	Kidney	tissue	SRP058667	tissue_subtype	renal cell carcinoma (rcc)	uninvolved kidney			
+kidney_cancer	Kidney cancer, clear cell	Kidney	tissue	TCGA-KIRC	specimen	Primary Tumor	Solid Tissue Normal			
+kidney_cancer	Kidney cancer, clear cell		tissue	SRP003901						Short tag sequencing
+kidney_cancer	Kidney cancer, clear cell		tissue	SRP066118						Tumor compared with cell lines
+kidney_cancer	Kidney cancer, clear cell		tissue	SRP077885						Cell lines
+thyroid_cancer	Thyroid cancer	Thyroid	tissue	ERP012979	disease	classical papillary thyroid carcinoma	normal thyroid tissue			
+thyroid_cancer	Thyroid cancer	Thyroid	tissue	SRP050087	tissue	thyroid tumor	normal thyroid			
+thyroid_cancer	Thyroid cancer	Thyroid	tissue	SRP027364	disease	tumor	normal			
+thyroid_cancer	Thyroid cancer	Thyroid	tissue	SRP052056	disease	papillary thyroid carcinoma	healthy			
+thyroid_cancer	Thyroid cancer	Thyroid	tissue	TCGA-THCA	specimen	Primary Tumor	Solid Tissue Normal			
+head_neck_cancer	Head and neck cancer	Mouth or larynx	tissue	ERP007185	disease	tumour (squamous cell carcinoma)	normal mucosa			
+head_neck_cancer	Head and neck cancer	Mouth or larynx	tissue	ERP015831	disease	tongue squamous cell carcinoma	normal			
+head_neck_cancer	Head and neck cancer	Mouth or larynx	tissue	SRP221590	tissue	tumor	normal tissue			
+head_neck_cancer	Head and neck cancer	Mouth or larynx	tissue	TCGA-HNSC	specimen	Primary Tumor	Solid Tissue Normal			
+head_neck_cancer	Head and neck cancer		tissue	SRP058243						Nasopharynx, a different cancer
+head_neck_cancer	Head and neck cancer		tissue	SRP102818						Cultured cells
+bladder_cancer	Bladder cancer	Bladder	tissue	SRP212702	tissue	bladder cancer tumor tissue	paracancerous tissue of bladder cancer			
+bladder_cancer	Bladder cancer	Bladder	tissue	SRP123728	tissue	lymph node-positive bladder cancer tissue	normal adjacent tissue			
+bladder_cancer	Bladder cancer	Bladder	tissue	TCGA-BLCA	specimen	Primary Tumor	Solid Tissue Normal			
+endometrial_cancer	Endometrial cancer	Endometrium	tissue	SRP040442	tissue	endometrial tumor	adjacent normal tissue			
+endometrial_cancer	Endometrial cancer	Endometrium	tissue	SRP045645	tissue	tumor	adjacent non-tumorous			
+endometrial_cancer	Endometrial cancer	Endometrium	tissue	TCGA-UCEC	specimen	Primary Tumor	Solid Tissue Normal			
+glioma	Glioma	Brain	tissue	SRP044668	tissue	glioma - contrast-enhancing sample	non-neoplastic brain			
+glioma	Glioma	Brain	tissue	SRP100620	tissue	pediatric high-grade gliomas (phgg)	normal brain			
+glioma	Glioma	Brain	tissue	TCGA-GBM	specimen	Primary Tumor	Solid Tissue Normal			
+glioma	Glioma		tissue	SRP057500						Platelets
+glioma	Glioma		tissue	SRP168558						Exosomes
+endometriosis	Endometriosis	Endometrium	tissue	SRP213937	condition	disease	control			
+endometriosis	Endometriosis	Endometrium	tissue	SRP217667	tissue	endometrial samples and lesions	healthy endometrium			
+nafld	Fatty liver disease	Liver	tissue	SRP174668	disease_stage	steatosis 2	normal			
+nafld	Fatty liver disease	Liver	tissue	SRP186450	disease	nafld	healthy			
