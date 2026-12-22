@@ -146,7 +146,7 @@ ATLAS2_COLUMNS = {
 ATLAS3_SUMMARY = ATLAS2_SUMMARY + ("rare_score", "repeat_score", "finding")
 ATLAS3_COLUMNS = {
     **ATLAS2_COLUMNS,
-    **dict.fromkeys(("region", "discover", "detail", "keys"), ATLAS3_SUMMARY),
+    **dict.fromkeys(("region", "discover", "detail", "keys", "start"), ATLAS3_SUMMARY),
 }
 RARE_FIELDS = (
     "rare_study",
@@ -163,7 +163,7 @@ RARE_FIELDS = (
 UPDATED_COLUMNS = {
     **ATLAS3_COLUMNS,
     **dict.fromkeys(
-        ("region", "discover", "detail", "keys"), ATLAS3_SUMMARY + RARE_FIELDS
+        ("region", "discover", "detail", "keys", "start"), ATLAS3_SUMMARY + RARE_FIELDS
     ),
 }
 ADVANCED_COLUMNS = {
@@ -272,7 +272,7 @@ class HighlightQuery:
     def __post_init__(self):
         if not isinstance(self.view, str) or self.view not in ATLAS3_COLUMNS:
             raise QueryError(
-                "Choose region, keys, discover, registry, comparison, detail, profiles or effects."
+                "Choose start, region, keys, discover, registry, comparison, detail, profiles or effects."
             )
         if self.kind not in ("", "known", "novel"):
             raise QueryError("Choose known or novel junctions.")
@@ -302,7 +302,7 @@ class HighlightQuery:
             object.__setattr__(self, "hi", max(k["hi"] for k in items))
             if self.hi - self.lo + 1 > MAX_SPAN:
                 raise RegionTooLarge("Choose junctions within 2 Mb.")
-        elif self.view == "region":
+        elif self.view in ("region", "start"):
             if not isinstance(self.chrom, str) or not re.fullmatch(
                 r"[a-zA-Z0-9_.-]{1,100}", self.chrom
             ):
@@ -404,13 +404,18 @@ def _read(
     projection = ", ".join(
         "CAST(cid AS VARCHAR) AS cid" if name == "cid" else name for name in columns
     )
+    return _rows(
+        connection,
+        f"SELECT {projection} FROM read_parquet(?, hive_partitioning=false) "
+        f"WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+        [str(path), *values, limit, offset],
+    )
+
+
+def _rows(connection, sql, values):
+    """Run one evidence query. Non-finite numbers become null."""
     try:
-        data = rows(
-            connection,
-            f"SELECT {projection} FROM read_parquet(?, hive_partitioning=false) "
-            f"WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
-            [str(path), *values, limit, offset],
-        )
+        data = rows(connection, sql, values)
     except (DuckDBError, OSError):
         raise Unavailable("The precomputed evidence files could not be read.") from None
     for row in data:
@@ -775,12 +780,23 @@ def load(connection, root, query, manifest=None):
                 sparse=True,
             )
         )
-    if query.view == "region":
+    if query.view in ("region", "start"):
         where = "chrom=? AND lo BETWEEN ? AND ? AND hi<=?"
         values = [query.chrom, query.lo, query.hi, query.hi]
         if query.strand:
             where += " AND strand=?"
             values.append(query.strand)
+    if query.view == "start":
+        path = web / "region" / partition
+        # The reasons need the group fields that this release model introduced.
+        if columns is not UPDATED_COLUMNS or query.chrom == "chrM" or not path.is_file():
+            return dict(rows=[])
+        from . import start
+
+        return dict(
+            rows=start.load(connection, path, columns["start"], where, values, _rows)
+        )
+    if query.view == "region":
         return dict(
             rows=_ranked(
                 connection,
@@ -832,6 +848,10 @@ def to_tsv(payload):
     if payload.get("rare_model"):
         schema = UPDATED_COLUMNS
     columns = schema[payload["view"]]
+    if payload["view"] == "start":
+        columns = ("reasons", *columns)
+        for row in payload["rows"]:
+            row["reasons"] = " ".join(reason["text"] for reason in row["reasons"])
     writer = csv.writer(output, delimiter="\t", lineterminator="\n")
     fields = ("analysis", "reference", "scope") + (
         ("snapshot", "rare_model") if payload.get("rare_model") else ()

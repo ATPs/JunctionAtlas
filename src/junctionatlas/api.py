@@ -163,7 +163,9 @@ class JunctionAtlas:
 
         Region coordinates are 1-based and inclusive. Pass a stranded junction key
         for detail, profiles or effects, a comparison ID for comparison, or text
-        in q to search the registry. Discover is the genome-wide top list.
+        in q to search the registry. Discover is the genome-wide top list. Start
+        picks up to eight known and eight novel junctions in a region, each with
+        the reasons it was chosen.
         """
         from .analysis import serving
 

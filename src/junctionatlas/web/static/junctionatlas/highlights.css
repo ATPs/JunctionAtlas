@@ -1234,3 +1234,62 @@
   .ja-hl-score-card { grid-template-columns: 1fr; }
   .ja-hl-score-summary { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 }
+
+/* Start here: a few junctions per gene, each led by the reason it was chosen. */
+.ja-start-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 32px;
+}
+
+.ja .ja-start-col h3 {
+  margin: 0;
+}
+
+.ja .ja-start-col > p {
+  margin: 2px 0 6px;
+}
+
+.ja-start-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ja-start-item {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.ja .ja-start-reason {
+  margin: 0 0 4px;
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ja-start-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.ja .ja-start-foot .ja-link {
+  padding: 0;
+}
+
+.ja-start-tag {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.ja-start-tag::before {
+  content: "+ ";
+}
+
+@media (max-width: 860px) {
+  .ja-start-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

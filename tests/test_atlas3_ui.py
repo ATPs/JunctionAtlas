@@ -101,6 +101,10 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                     payload = {"rows": [], "definition": memberships[0]}
                 elif query["view"] == "registry":
                     payload = {"rows": [], "facets": {}, "total": 0}
+                elif query["view"] == "start":
+                    reasons = [dict(kind="specific", text="Found in 5 of 10 samples of Treated."),
+                               dict(kind="protein", text="Predicted protein effect.")]
+                    payload = {"rows": [{**row, "reasons": reasons}]}
                 elif query["view"] == "discover":
                     # Known junctions outrank novel ones, as in the real genome-wide list.
                     known = {**row, "lo": 400, "hi": 500, "symbol": "BETA", "known": True}
@@ -237,11 +241,21 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         hub.get_by_label("Filter loaded rows").fill("GAMMA")
         hub.get_by_role("button", name="Search GAMMA as a gene").wait_for()
 
+        # Gene pages lead with reasons, and each one opens its junction.
+        page.goto("https://atlas3.test/?q=ALPHA")
+        start = page.locator("#ja-start")
+        start.get_by_text("Found in 5 of 10 samples of Treated.").wait_for()
+        assert start.get_by_text("Protein effect", exact=True).is_visible()
+        assert not page.locator("#ja-locus-highlights").is_visible()
+        start.get_by_role("button", name="100–250 (-)").click()
+        page.locator("#ja-junction-heading").wait_for()
+
         # A gene too large for a live query still opens its precomputed junctions.
         too_large.append(True)
         page.goto("https://atlas3.test/?q=ALPHA")
         page.get_by_text("ALPHA is too large for a live cohort query", exact=False).wait_for()
         region.get_by_role("button", name=finding).wait_for()
+        page.locator("#ja-start-large").get_by_text("Found in 5 of 10", exact=False).wait_for()
         assert page.locator('[data-tab="transcripts"]').is_enabled()
         assert not page.locator('[data-tab="overview"]').is_enabled()
         too_large.clear()

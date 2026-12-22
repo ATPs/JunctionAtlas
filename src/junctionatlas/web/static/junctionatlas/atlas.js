@@ -33,6 +33,7 @@ import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, regionSelection, viewportControls} from './zoom.js';
 import {transcriptStudio} from './transcripts.js';
 import {junctionPage} from './junction.js';
+import {renderStart} from './start.js';
 import {renderJunctionFindings} from './junction-findings.js';
 import {
   ATLAS3_RANKINGS,
@@ -448,6 +449,7 @@ function syncAtlasUi() {
   }
   if (!activeHuman) {
     globalHub.close();
+    clearStart();
     if ($('locus-highlights')) {
       $('locus-highlights').hidden = true;
       $('locus-highlights').replaceChildren();
@@ -664,6 +666,38 @@ function renderBriefHighlights(row) {
   );
 }
 
+// Gene pages open with a short list of reasons. Genes without an Overview show it above Highlights.
+function clearStart() {
+  queries.get('start')?.abort();
+  for (const id of ['start', 'start-large']) renderStart($(id), null, {});
+}
+
+async function loadStart(targetState) {
+  const loc = targetState.location;
+  const ctrl = new AbortController();
+  queries.set('start', ctrl);
+  try {
+    const data = await fetchHighlights(api, {
+      view: 'start', chrom: loc.chrom, lo: loc.lo, hi: loc.hi,
+      strand: loc.strand === '+' || loc.strand === '-' ? loc.strand : '',
+    }, ctrl.signal);
+    if (state !== targetState || ctrl.signal.aborted) return;
+    const shown = renderStart($(targetState.cohorts ? 'start' : 'start-large'), data.rows, {
+      label: currentLocusLabel(),
+      onInspect: inspectJunction,
+      onSeeAll: () => {
+        showTab('highlights');
+        $('highlights-panel').scrollIntoView({block: 'start', behavior: 'smooth'});
+      },
+    });
+    if (shown) $('locus-highlights').hidden = true;
+  } catch {
+    // The older summary stays in place when this list is unavailable.
+  } finally {
+    if (queries.get('start') === ctrl) queries.delete('start');
+  }
+}
+
 async function loadLocusHighlights(targetState) {
   queries.get('hl-region')?.abort();
   if (!targetState || targetState.version?.assembly !== 'GRCh38') return;
@@ -703,6 +737,7 @@ async function loadLocusHighlights(targetState) {
       },
       onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
     });
+    if (data.analysis === 'atlas3' && !isMitochondrial(targetState)) loadStart(targetState);
     if (active) renderBriefHighlights(active);
     if (queries.get('hl-region') === ctrl) queries.delete('hl-region');
     if (pendingAutoHlTab && !globalHub.isOpen()) {
@@ -815,6 +850,8 @@ function showTab(tab, remember = true, lookup = null) {
   toggleSearch(false);
   document.title = originalTitle;
   restoreControls();
+  // The sample controls do not affect Start here, so they follow it.
+  if (tab === 'overview') $('start').after(controls);
   if (tabBar.hidden) {
     const origin = history.state?.junctionOrigin;
     const returnToSource = () => {
@@ -1291,6 +1328,7 @@ async function load(p, id = ++navigationId) {
   pendingHlPreset = {};
   pendingAutoHlTab = false;
   locusHlPanel.clear();
+  clearStart();
   if ($('locus-highlights')) {
     $('locus-highlights').hidden = true;
     $('locus-highlights').replaceChildren();
