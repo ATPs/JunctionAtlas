@@ -241,6 +241,28 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         hub.get_by_label("Filter loaded rows").fill("GAMMA")
         hub.get_by_role("button", name="Search GAMMA as a gene").wait_for()
 
+        # The start page offers three ways in and hides the results of earlier searches.
+        page.goto("https://atlas3.test/?assembly=GRCh38")
+        home = page.locator("#ja-home")
+        home.get_by_role("heading", name="A tissue, disease or treatment").wait_for()
+        assert not page.locator("#ja-results").is_visible()
+        with page.expect_response(lambda response: "view=registry" in response.url and "q=heart" in response.url):
+            home.get_by_label("Tissue, disease, treatment or study").fill("heart")
+            home.get_by_role("button", name="Search").click()
+        assert "comparison_search=heart" in page.url and not home.is_visible()
+        page.go_back()
+        home.get_by_role("heading", name="A gene").wait_for()
+        assert not hub.is_visible()
+
+        # Pasted coordinates open the junction, or the interval when no junction matches.
+        page.locator('[name="q"]').fill("1 100 250 -")
+        page.get_by_role("button", name="Explore").click()
+        page.wait_for_url("**q=chr1%3A100-250%3A-**")
+        assert not home.is_visible()
+        page.goto("https://atlas3.test/?q=chr1 90 260")
+        page.get_by_text("No junction has exactly these ends", exact=False).wait_for()
+        assert "mode=contained" in page.url
+
         # Gene pages lead with reasons, and each one opens its junction.
         page.goto("https://atlas3.test/?q=ALPHA")
         start = page.locator("#ja-start")

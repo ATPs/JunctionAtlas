@@ -33,6 +33,7 @@ import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, regionSelection, viewportControls} from './zoom.js';
 import {transcriptStudio} from './transcripts.js';
 import {junctionPage} from './junction.js';
+import {renderHome} from './home.js';
 import {renderStart} from './start.js';
 import {renderJunctionFindings} from './junction-findings.js';
 import {
@@ -76,21 +77,18 @@ const builds = {
     label: 'Human · GRCh38 / GENCODE v50',
     gene: 'STMN2',
     compare: 'gtex',
-    examples: ['STMN2', 'TP53', 'MAPT', 'ENSG00000104435', 'ENST00000220876.12', 'chr8:79613938-79615701 (+)', ['chr17:7668000-7690000 (-)', 'contained'], ['chrM:1-1000', 'contained']],
     placeholder: 'STMN2, ENSG00000104435 or chr8:79613938-79615701 (+)',
   },
   GRCm39: {
     label: 'Mouse · GRCm39 / GENCODE M39',
     gene: 'Stmn2',
     compare: 'smartseq',
-    examples: ['Stmn2', 'Trp53', 'Mapt', 'ENSMUSG00000027500', 'ENSMUST00000029002', 'chr3:8610806-8619851 (+)', ['chr3:8600000-8630000 (+)', 'contained']],
     placeholder: 'Stmn2, Trp53 or mm39 coordinates (chr3:8610806-8619851 (+))',
   },
   GRCm38: {
     label: 'Mouse · GRCm38 / GENCODE M25',
     gene: 'Stmn2',
     compare: 'smartseq',
-    examples: ['Stmn2', 'Trp53', 'Mapt', 'ENSMUSG00000027500', 'ENSMUST00000029002', 'chr3:8545746-8554791 (+)', ['chr3:8535000-8565000 (+)', 'contained']],
     placeholder: 'Stmn2, Trp53 or mm10 coordinates (chr3:8545746-8554791 (+))',
   },
 };
@@ -199,29 +197,6 @@ function setTabBadge(tabName, count) {
   }
 }
 
-function renderExamples(spec) {
-  const container = $('example-chips');
-  if (!container) return;
-  // Plain strings are genes, IDs or exact junctions; [term, mode] pairs are interval searches.
-  container.replaceChildren(
-    ...spec.examples.map(item => {
-      const [term, mode] = Array.isArray(item) ? item : [item, item.includes(':') ? 'exact' : 'auto'];
-      const kind = {exact: 'junction', contained: 'region', overlap: 'region'}[mode];
-      return el(
-        'button',
-        {
-          type: 'button',
-          className: `ja-eg-chip ${term.includes(':') ? 'ja-mono' : ''}`,
-          dataset: {eg: term, mode},
-          title: kind ? `Search ${kind === 'region' ? `junctions ${mode === 'contained' ? 'contained in' : 'overlapping'} this region` : 'this exact junction'}` : undefined,
-        },
-        kind ? el('span', {className: 'ja-eg-kind'}, kind) : null,
-        term.startsWith('chrM:') ? 'Mitochondrial split reads' : term,
-      );
-    }),
-  );
-}
-
 function setAssembly(assembly) {
   const select = field('assembly');
   const aliases = {mm10: 'GRCm38', mm39: 'GRCm39', hg38: 'GRCh38', grch38: 'GRCh38', grcm38: 'GRCm38', grcm39: 'GRCm39'};
@@ -234,7 +209,6 @@ function setAssembly(assembly) {
   populateSelect(field('compare'), {'': 'None', ...options}, '');
   $('reference').textContent = spec.label;
   $('projection').hidden = select.value !== 'GRCm39';
-  renderExamples(spec);
   field('q').placeholder = spec.placeholder;
   closeSuggestions();
 }
@@ -370,6 +344,11 @@ field('assembly').onchange = () => {
   const prior = state?.version?.assembly;
   const sameSpecies = prior && (prior === 'GRCh38') === (assembly === 'GRCh38');
   const term = field('q').value.trim();
+  if (!$('home').hidden) {
+    url({assembly});
+    restore();
+    return;
+  }
   const reusable = sameSpecies && term && !term.includes(':') && !term.toUpperCase().startsWith('ENSMUST');
   url({assembly, q: reusable ? term.split('.')[0] : builds[assembly].gene});
   restore();
@@ -436,7 +415,8 @@ function syncAtlasUi() {
   const hlTab = document.querySelector('#ja [data-tab="highlights"]');
   const hlToggle = $('hl-toggle-wrap');
   const hlLegend = $('lg-hl');
-  if (nav) nav.hidden = !activeHuman;
+  // The start page and the open discovery panel have their own links to these views.
+  if (nav) nav.hidden = !activeHuman || globalHub.isOpen() || !$('home').hidden;
   if (scopePill && activeHuman) {
     scopePill.textContent = [atlasMeta.analysis || 'Precomputed', atlasMeta.reference || 'GRCh38', 'Global']
       .filter(Boolean).join(' · ');
@@ -461,6 +441,7 @@ function syncAtlasUi() {
 
 function syncHubButtons(activeHubMode = null) {
   const open = globalHub.isOpen();
+  if ($('atlas-nav')) $('atlas-nav').hidden = open || !$('home').hidden || !isHumanAssembly() || !atlasMeta.available;
   const discBtn = $('open-discover');
   const cmpBtn = $('open-comparisons');
   if (discBtn) discBtn.setAttribute('aria-pressed', String(open && activeHubMode === 'discover'));
@@ -488,6 +469,7 @@ function openGlobalMode(targetMode, options = {}) {
   }
   $('message').replaceChildren();
   $('results').hidden = true;
+  $('home').hidden = true;
   globalHub.open(targetMode, {
     meta: atlasMeta,
     locusLabel: currentTab === 'evidence' ? active?.key : currentLocusLabel(),
@@ -1028,8 +1010,45 @@ rootEl.addEventListener('click', e => {
   form.requestSubmit();
 });
 
+function showHome(id) {
+  state = active = null;
+  rootEl.classList.remove('ja-inspecting');
+  document.title = originalTitle;
+  for (const ctrl of queries.values()) ctrl.abort();
+  if (globalHub.isOpen()) globalHub.close();
+  $('results').hidden = true;
+  $('message').replaceChildren();
+  const assembly = field('assembly').value;
+  const spec = builds[assembly];
+  const draw = evidence => renderHome($('home'), {
+    assembly, evidence,
+    urls: {
+      isoform: isoformUrl,
+      browse: `${rootEl.dataset.browse}?${new URLSearchParams({assembly})}`,
+      example: '?' + new URLSearchParams({
+        assembly, q: spec.gene, ...(assembly === 'GRCh38' ? {pin: 'chr8:79613938-79615701:+'} : {}),
+      }),
+    },
+    onFocusSearch: () => qInput.focus(),
+    onDiscover: () => openGlobalMode('discover'),
+    onTopic: topic => {
+      if (evidence) openGlobalMode('comparisons', {search: topic});
+      else location.href = `${rootEl.dataset.browse}?${new URLSearchParams({assembly, text: topic})}`;
+    },
+  });
+  $('home').hidden = false;
+  if (assembly !== 'GRCh38') draw(false);
+  else {
+    ensureHighlightsProbe(id).then(info => {
+      if (id === navigationId) draw(Boolean(info.available));
+    });
+  }
+  syncAtlasUi();
+}
+
 function restore() {
   const id = ++navigationId;
+  $('home').hidden = true;
   const restoredSearch = location.search;
   const rawParams = new URLSearchParams(restoredSearch);
   const p = Object.fromEntries(rawParams);
@@ -1100,8 +1119,8 @@ function restore() {
     return;
   }
   if (!p.q) {
-    p.q = field('q').value = builds[p.assembly].gene;
-    if (p.assembly === 'GRCh38') p.pin = 'chr8:79613938-79615701:+';
+    showHome(id);
+    return;
   }
   load(p, id);
 }
@@ -1302,6 +1321,7 @@ function topicLinks(term) {
 async function load(p, id = ++navigationId) {
   for (const ctrl of queries.values()) ctrl.abort();
   queries.delete('hl-region');
+  $('home').hidden = true;
   const keepHub = (p.tab === 'discover' || p.tab === 'comparisons' || Boolean(p.cid)) && p.assembly === 'GRCh38';
   if (!keepHub && globalHub.isOpen()) {
     globalHub.close();

@@ -26,7 +26,7 @@
         </label>
         <label class="ja-field-mode">Search mode
           <select name="mode">
-            <option value="auto">Gene or transcript</option>
+            <option value="auto">Automatic</option>
             <option value="exact">Exact junction</option>
             <option value="contained">Contained in region</option>
             <option value="overlap">Overlapping region</option>
@@ -49,18 +49,7 @@
         </label>
         <button class="ja-primary ja-explore-btn" type="submit">Explore →</button>
       </div>
-      <div class="ja-examples">
-        <span class="ja-examples-label">Try</span>
-        <div id="ja-example-chips" class="ja-example-chips">
-          <button type="button" class="ja-eg-chip" data-eg="STMN2">STMN2</button>
-          <button type="button" class="ja-eg-chip" data-eg="TP53">TP53</button>
-          <button type="button" class="ja-eg-chip" data-eg="MAPT">MAPT</button>
-          <button type="button" class="ja-eg-chip" data-eg="ENSG00000104435">ENSG00000104435</button>
-          <button type="button" class="ja-eg-chip" data-eg="ENST00000220876.12">ENST00000220876.12</button>
-          <button type="button" class="ja-eg-chip ja-mono" data-eg="chr8:79613938-79615701 (+)">chr8:79613938-79615701 (+)</button>
-        </div>
-        <span class="ja-examples-hint">Press <kbd>/</kbd> to search · 1-based inclusive introns · <a href="{{ help_url }}#inputs">Input formats</a></span>
-      </div>
+      <p class="ja-search-hint">Press <kbd>/</kbd> to search. Coordinates are 1-based and inclusive on the intron. <a href="{{ help_url }}#inputs">Input formats</a></p>
     </form>
 
     <div id="ja-atlas-nav" class="ja-atlas-nav" hidden>
@@ -75,6 +64,8 @@
     </div>
 
     <div id="ja-message" role="status" aria-live="polite"></div>
+
+    <div id="ja-home" class="ja-home" hidden></div>
 
     <div id="ja-atlas-hub" class="ja-atlas-hub" hidden></div>
 

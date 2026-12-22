@@ -291,6 +291,7 @@ export function renderFailure(container, error, onChoose) {
             onClick: onChoose ? () => onChoose(g.gene_id) : undefined,
           },
           el('strong', null, g.symbol),
+          g.label && g.label !== g.symbol && g.label !== g.gene_id ? ` (${g.label})` : null,
           ` · ${g.chrom} · `,
           el('code', null, g.gene_id),
         ),
