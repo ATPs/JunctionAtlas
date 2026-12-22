@@ -418,8 +418,7 @@ function syncAtlasUi() {
   // The start page and the open discovery panel have their own links to these views.
   if (nav) nav.hidden = !activeHuman || globalHub.isOpen() || !$('home').hidden;
   if (scopePill && activeHuman) {
-    scopePill.textContent = [atlasMeta.analysis || 'Precomputed', atlasMeta.reference || 'GRCh38', 'Global']
-      .filter(Boolean).join(' · ');
+    scopePill.textContent = atlasMeta.reference || 'GRCh38';
   }
   if (hlTab) hlTab.hidden = !activeHuman;
   if (hlToggle) hlToggle.hidden = !activeHuman || !highlightMap.size;

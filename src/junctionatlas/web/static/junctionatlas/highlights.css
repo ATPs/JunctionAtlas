@@ -1293,3 +1293,19 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.ja-more-filters {
+  margin: 0 0 12px;
+}
+
+.ja .ja-more-filters > summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: var(--green);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ja-more-filters[open] > summary {
+  margin-bottom: 6px;
+}

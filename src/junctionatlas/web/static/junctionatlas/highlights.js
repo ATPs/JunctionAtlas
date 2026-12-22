@@ -20,7 +20,10 @@ import {
   ATLAS3_RANKINGS,
   ORDERS,
   TIERS,
+  TIER_LABELS,
+  badgeLabel,
   badgeList,
+  fetchClasses,
   fetchHighlights,
   fmtArmSizes,
   fmtDelta,
@@ -81,14 +84,43 @@ function tierSelect(data, tier, change) {
   if (!hasTiers(data)) return null;
   return el('label', null, 'Evidence tier', el('select', {'aria-label': 'Evidence tier', onChange: e => change(e.target.value)},
     el('option', {value: ''}, 'All tiers'),
-    ...TIERS.map(label => el('option', {value: label, selected: label === tier}, label)),
+    ...TIERS.map(label => el('option', {value: label, selected: label === tier}, TIER_LABELS[label])),
   ));
 }
 
+// Text filters match the labels on screen as well as the stored names.
+function badgeText(row) {
+  const names = parseBadges(row.badges);
+  return [...names, ...names.map(badgeLabel)].join(' ');
+}
+
+// Most readers need only the order and the text filter. The rest stays one click away.
+function moreFilters(memory, active, ...children) {
+  return el('details', {
+    className: 'ja-more-filters', open: memory.open || active > 0,
+    onToggle: event => { memory.open = event.target.open; },
+  },
+    el('summary', null, active ? `More filters (${active} active)` : 'More filters'),
+    ...children,
+  );
+}
+
+function rowLimit(value, change) {
+  return el('label', null, 'Max rows', el('select', {onChange: e => change(Number(e.target.value))},
+    ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === value}, String(n)))));
+}
+
+function exportLinks(api, params, kind) {
+  return (kind === 'split' ? ['known', 'novel'] : [kind]).map(value => el('a', {
+    className: 'ja-pill-link', href: highlightsTsvUrl(api, {...params, kind: value}),
+    title: 'Includes every returned row before the local filters',
+  }, kind === 'split' ? `Export ${value} TSV` : 'Export returned rows TSV'));
+}
+
 function screenTier(row) {
-  if (row.tier !== 'Adjusted') return row.tier;
+  if (row.tier !== 'Adjusted') return TIER_LABELS[row.tier] || row.tier;
   const n = Math.min(row.n_a, row.n_b);
-  return n < 30 ? 'Adjusted · small group (n=' + n + ')' : 'Adjusted';
+  return n < 30 ? 'Tested · small group (n=' + n + ')' : TIER_LABELS.Adjusted;
 }
 
 function importanceBreakdown(row) {
@@ -146,15 +178,14 @@ function withPreservedFocus(root, fn) {
 }
 
 function provenancePill(meta, extraText = '') {
-  const parts = ['Global precomputed evidence'];
-  if (meta?.analysis) parts.push(meta.analysis);
+  const parts = ['All human samples'];
   if (meta?.reference) parts.push(meta.reference);
   if (extraText) parts.push(extraText);
   return el(
     'span',
     {
       className: 'ja-hl-scope-pill',
-      title: 'Precomputed across all indexed human compilations; independent from active cohort and sample filters.',
+      title: `Precomputed across all indexed human compilations, independent of the active cohort and sample filters.${meta?.analysis ? ` Evidence model ${meta.analysis}.` : ''}`,
     },
     parts.join(' · '),
   );
@@ -219,7 +250,7 @@ function renderBadgeFilterBar(activeBadge, countsMap, onSelect, badges = BADGES)
           title: meta.desc,
           onClick: () => onSelect(activeBadge === name ? '' : name),
         },
-        name,
+        badgeLabel(name),
         n != null && n > 0 ? el('span', {className: 'ja-hl-chip-count'}, fmt(n)) : null,
       );
     }),
@@ -558,7 +589,7 @@ export function renderLocusHighlightsStrip(container, data, actions = {}) {
             title: BADGE_META[name]?.desc,
             onClick: () => onOpenHighlightsTab?.({reset: true, kind, badge: name}),
           },
-          name,
+          badgeLabel(name),
           el('strong', null, fmt(counts.get(name))),
         ),
       ),
@@ -667,7 +698,7 @@ export function renderLocusHighlightsStrip(container, data, actions = {}) {
         'div',
         {className: 'ja-hl-strip-title'},
         el('h2', null, 'Locus splicing highlights'),
-        provenancePill(data, 'Independent of cohort filters'),
+        provenancePill(data, 'Not affected by sample filters'),
         data.rows.length === LOCUS_PREVIEW_LIMIT
           ? el('span', {className: 'ja-muted'}, `From the first ${fmt(LOCUS_PREVIEW_LIMIT)} ranked junctions`)
           : null,
@@ -694,7 +725,8 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
   let order = 'rank';
   let limit = 100;
   let filterText = '';
-  let showVolcano = !onlyNovel;
+  const advanced = {open: false};
+  let showVolcano = false;
   let lastData = null;
   let dataQuery = null;
   let lastKey = null;
@@ -747,16 +779,14 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
     const allRows = lastData.rows || [];
     const filtered = term
       ? allRows.filter(r =>
-          `${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.arm_a || ''} ${r.arm_b || ''} ${r.cid || ''} ${r.peak_label || ''} ${r.site_class || ''} ${r.finding || ''}`
+          `${hlKey(r)} ${r.symbol || ''} ${badgeText(r)} ${r.arm_a || ''} ${r.arm_b || ''} ${r.cid || ''} ${r.peak_label || ''} ${r.site_class || ''} ${r.finding || ''}`
             .toLowerCase().includes(term))
       : allRows;
 
     const knownRows = filtered.filter(r => r.known);
     const novelRows = filtered.filter(r => !r.known);
     const countsMap = badgeCounts(allRows);
-    const params = queryParams();
-    const tsvHref = highlightsTsvUrl(api, params);
-    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${limit})`;
+    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${limit}${kindMode === 'split' ? ' per class' : ''})`;
     const splitText = `Split (${fmt(knownRows.length)} known · ${fmt(novelRows.length)} novel)`;
 
     const kindSeg = el(
@@ -795,11 +825,6 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           load();
         },
       }, ...Object.entries(rankingOrders(lastData)).map(([k, lbl]) => el('option', {value: k, selected: k === order}, lbl)))),
-      tierSelect(lastData, tier, next => { tier = next; load(); }),
-      el('label', null, 'Max rows', el('select', {
-        value: String(limit),
-        onChange: e => { limit = Number(e.target.value); load(); },
-      }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === limit}, String(n))))),
       el('label', {className: 'ja-hl-search-lbl'}, 'Filter loaded', el('input', {
         type: 'search',
         className: 'ja-inline-search',
@@ -815,10 +840,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
         el('input', {type: 'checkbox', checked: showVolcano, onChange: e => { showVolcano = e.target.checked; renderContent(true); }}),
         'Volcano plot',
       ),
-      el('a', {
-        className: 'ja-pill-link', href: tsvHref,
-        title: 'Includes every returned row before the local text filter',
-      }, 'Export returned rows TSV'),
+      ...exportLinks(api, queryParams(), kindMode),
     );
 
     const hasDiff = filtered.some(r => r.delta != null);
@@ -893,15 +915,20 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           el('div', null,
             el('h2', null, `${onlyNovel ? 'Ranked novel candidates' : 'Precomputed splicing highlights'} · ${locus?.symbol || `${locus?.chrom}:${fmt(locus?.lo)}–${fmt(locus?.hi)}`}`),
             el('div', {className: 'ja-hl-meta-line'},
-              provenancePill(lastData, 'Independent from cohort filters'),
+              provenancePill(lastData, 'Not affected by sample filters'),
               el('span', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
             ),
           ),
         ),
         controls,
         rankingNote(lastData, order),
-        renderBadgeFilterBar(badge, countsMap, next => { badge = next; load(); },
-          hasTiers(lastData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
+        moreFilters(advanced, Boolean(badge) + Boolean(tier),
+          el('div', {className: 'ja-hl-controls'},
+            tierSelect(lastData, tier, next => { tier = next; load(); }),
+            rowLimit(limit, next => { limit = next; load(); }),
+          ),
+          renderBadgeFilterBar(badge, countsMap, next => { badge = next; load(); },
+            hasTiers(lastData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES)),
         results,
       ),
     );
@@ -927,7 +954,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
         el('p', {className: 'ja-loading-inline'}, 'Loading precomputed global highlights for this locus…')),
     );
     try {
-      const data = await fetchHighlights(api, params, request.signal);
+      const data = await fetchClasses(api, params, kindMode === 'split' && locus.chrom !== 'chrM', request.signal);
       if (controller !== request || request.signal.aborted || JSON.stringify(queryParams()) !== key) return;
       lastData = data;
       dataQuery = key;
@@ -970,12 +997,6 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
           dataQuery = JSON.stringify(queryParams());
           renderContent();
         } else load();
-      } else if (initialData && kindMode === 'split' && !badge && !tier && order === 'rank' && limit <= LOCUS_PREVIEW_LIMIT) {
-        controller?.abort();
-        controller = null;
-        lastData = {...initialData, rows: (initialData.rows || []).slice(0, limit)};
-        dataQuery = JSON.stringify(queryParams());
-        renderContent();
       } else {
         load();
       }
@@ -1230,7 +1251,7 @@ function globalSupport(summary, data, competitors, profilesTsv, effectsTsv) {
   return el('section', {className: 'ja-hl-evidence-stack', id: 'ja-global-support', tabIndex: -1},
     el('div', {className: 'ja-hl-evidence-head'},
       el('h3', null, 'Global support'),
-      provenancePill(data, 'Independent from cohort filters'),
+      provenancePill(data, 'Not affected by sample filters'),
       profilesTsv || effectsTsv ? el('div', {className: 'ja-action-group'},
         profilesTsv ? el('a', {className: 'ja-pill-link', href: profilesTsv}, 'Profiles TSV') : null,
         effectsTsv ? el('a', {className: 'ja-pill-link', href: effectsTsv}, 'Effects TSV') : null,
@@ -1335,13 +1356,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   let discOrder = 'rank';
   let discLimit = 100;
   let discFilter = '';
-  let discVolcano = true;
+  let discVolcano = false;
   let discData = null;
   let discCtrl = null;
   const discTables = {known: {}, novel: {}};
-  const discKinds = () => (discKind === 'split' ? ['known', 'novel'] : [discKind]);
-  const discParams = kind => ({
-    view: 'discover', kind, badge: discBadge, tier: discTier, order: discOrder, limit: discLimit,
+  const discAdvanced = {open: false};
+  const discParams = () => ({
+    view: 'discover', kind: discKind === 'split' ? '' : discKind, badge: discBadge, tier: discTier, order: discOrder, limit: discLimit,
   });
 
   function changeDiscover() {
@@ -1398,6 +1419,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   let cmpFilter = '';
   let cmpGeneFilter = '';
   let cmpVolcano = true;
+  const cmpAdvanced = {open: false};
   let cmpData = null;
   let cmpCtrl = null;
   let cmpError = null;
@@ -1442,7 +1464,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         }, 'Comparison browser'),
       ),
       el('div', {className: 'ja-hl-hub-right'},
-        provenancePill(meta, 'Human GRCh38 · Independent of cohort filters'),
+        provenancePill(meta, 'Not affected by sample filters'),
         locusLabel && onClose
           ? el('button', {type: 'button', className: 'ja-btn-soft', onClick: () => onClose()}, `← Return to ${locusLabel}`)
           : null,
@@ -1471,7 +1493,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     const allRows = discData.rows || [];
     const filtered = term
       ? allRows.filter(r =>
-          `${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.arm_a || ''} ${r.arm_b || ''} ${r.peak_label || ''} ${r.cid || ''} ${r.finding || ''}`
+          `${hlKey(r)} ${r.symbol || ''} ${badgeText(r)} ${r.arm_a || ''} ${r.arm_b || ''} ${r.peak_label || ''} ${r.cid || ''} ${r.finding || ''}`
             .toLowerCase().includes(term))
       : allRows;
     const knownRows = filtered.filter(r => r.known);
@@ -1514,10 +1536,6 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           changeDiscover();
         },
       }, ...Object.entries(rankingOrders(discData)).map(([k, lbl]) => el('option', {value: k, selected: k === discOrder}, lbl)))),
-      tierSelect(discData, discTier, next => { discTier = next; changeDiscover(); }),
-      el('label', null, 'Limit', el('select', {
-        onChange: e => { discLimit = Number(e.target.value); changeDiscover(); },
-      }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === discLimit}, String(n))))),
       el('label', {className: 'ja-hl-search-lbl'}, 'Filter loaded rows', el('input', {
         type: 'search',
         className: 'ja-inline-search',
@@ -1533,10 +1551,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         el('input', {type: 'checkbox', checked: discVolcano, onChange: e => { discVolcano = e.target.checked; renderDiscover(true); }}),
         'Volcano plot',
       ),
-      ...discKinds().map(kind => el('a', {
-        className: 'ja-pill-link', href: highlightsTsvUrl(api, discParams(kind)),
-        title: 'Includes every returned row before the local text filter',
-      }, discKind === 'split' ? `Export ${kind} TSV` : 'Export returned rows TSV')),
+      ...exportLinks(api, discParams(), discKind),
     );
 
     const hasDiff = filtered.some(r => r.delta != null);
@@ -1625,8 +1640,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         controls,
         rankingNote(discData, discOrder),
         el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
-        renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; changeDiscover(); },
-          hasTiers(discData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
+        moreFilters(discAdvanced, Boolean(discBadge) + Boolean(discTier),
+          el('div', {className: 'ja-hl-controls'},
+            tierSelect(discData, discTier, next => { discTier = next; changeDiscover(); }),
+            rowLimit(discLimit, next => { discLimit = next; changeDiscover(); }),
+          ),
+          renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; changeDiscover(); },
+            hasTiers(discData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES)),
         discBadge ? el('p', {className: 'ja-muted'}, 'Badge filters search the genome-wide shortlist and can miss lower-ranked junctions. Open a gene to filter all of its junctions.') : null,
         results,
       ),
@@ -1640,9 +1660,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     discData = null;
     if (mode === 'discover') renderDiscover();
     try {
-      // Rank each class separately. Known junctions fill a joint list and hide every novel one.
-      const parts = await Promise.all(discKinds().map(kind => fetchHighlights(api, discParams(kind), request.signal)));
-      const data = {...parts[0], rows: parts.flatMap(part => part.rows || [])};
+      const data = await fetchClasses(api, discParams(), discKind === 'split', request.signal);
       if (discCtrl !== request || request.signal.aborted) return;
       meta = {available: data.available, analysis: data.analysis, reference: data.reference};
       discData = data;
@@ -1838,13 +1856,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     const term = cmpFilter.trim().toLowerCase();
     const filtered = allRows.filter(r => {
       if (cmpGeneFilter && (r.symbol || '') !== cmpGeneFilter) return false;
-      if (term && !`${hlKey(r)} ${r.symbol || ''} ${r.badges || ''} ${r.site_class || ''}`.toLowerCase().includes(term)) return false;
+      if (term && !`${hlKey(r)} ${r.symbol || ''} ${badgeText(r)} ${r.site_class || ''}`.toLowerCase().includes(term)) return false;
       return true;
     });
     const knownRows = filtered.filter(r => r.known);
     const novelRows = filtered.filter(r => !r.known);
     const splitText = `Split (${fmt(knownRows.length)} known · ${fmt(novelRows.length)} novel)`;
-    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${fmt(cmpLimit)})`;
+    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${fmt(cmpLimit)}${cmpKind === 'split' ? ' per class' : ''})`;
     const countsMap = badgeCounts(allRows);
 
     // Top genes in this comparison
@@ -1855,15 +1873,9 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     }
     const topGenes = [...geneCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
 
-    const tsvHref = highlightsTsvUrl(api, {
-      view: 'comparison',
-      cid: activeCid,
-      kind: cmpKind === 'split' ? '' : cmpKind,
-      badge: cmpBadge,
-      tier: cmpTier,
-      order: cmpOrder,
-      limit: cmpLimit,
-    });
+    const exports = exportLinks(api, {
+      view: 'comparison', cid: activeCid, badge: cmpBadge, tier: cmpTier, order: cmpOrder, limit: cmpLimit,
+    }, cmpKind);
 
     const defHeader = el('div', {className: 'ja-hl-def-banner'},
           el('div', {className: 'ja-hl-def-main'},
@@ -1885,10 +1897,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
             hasTiers(cmpData) ? el('p', {className: 'ja-muted'}, ATLAS2_STATISTICS) : null,
           ),
           el('div', {className: 'ja-action-group'},
-            el('a', {
-              className: 'ja-pill-link', href: tsvHref,
-              title: 'Includes every returned row before the local gene and text filters',
-            }, 'Export returned comparison rows TSV'),
+            ...exports,
             closeButton,
           ),
         );
@@ -1924,10 +1933,6 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         'aria-label': 'Order by',
         onChange: e => { cmpOrder = e.target.value; loadComparison(activeCid); },
       }, ...Object.entries(rankingOrders(cmpData, true)).map(([k, lbl]) => el('option', {value: k, selected: k === cmpOrder}, lbl)))),
-      tierSelect(cmpData, cmpTier, next => { cmpTier = next; loadComparison(activeCid); }),
-      el('label', null, 'Limit', el('select', {
-        onChange: e => { cmpLimit = Number(e.target.value); loadComparison(activeCid); },
-      }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === cmpLimit}, String(n))))),
       el('label', {className: 'ja-hl-search-lbl'}, 'Filter rows', el('input', {
         type: 'search',
         className: 'ja-inline-search',
@@ -2021,8 +2026,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       defHeader,
       controls,
       el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
-      renderBadgeFilterBar(cmpBadge, countsMap, next => { cmpBadge = next; loadComparison(activeCid); },
-        ['Differential', 'Switch', ...(cmpKind === 'known' ? [] : ['Unannotated']), ...(hasTiers(cmpData) ? ATLAS2_BADGES : [])]),
+      moreFilters(cmpAdvanced, Boolean(cmpBadge) + Boolean(cmpTier),
+        el('div', {className: 'ja-hl-controls'},
+          tierSelect(cmpData, cmpTier, next => { cmpTier = next; loadComparison(activeCid); }),
+          rowLimit(cmpLimit, next => { cmpLimit = next; loadComparison(activeCid); }),
+        ),
+        renderBadgeFilterBar(cmpBadge, countsMap, next => { cmpBadge = next; loadComparison(activeCid); },
+          ['Differential', 'Switch', ...(cmpKind === 'known' ? [] : ['Unannotated']), ...(hasTiers(cmpData) ? ATLAS2_BADGES : [])])),
       geneBar,
       results,
     );
@@ -2090,7 +2100,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     cmpError = null;
     if (mode === 'comparisons') renderComparisons({registry: false});
     try {
-      const data = await fetchHighlights(api, {
+      const data = await fetchClasses(api, {
         view: 'comparison',
         cid,
         kind: cmpKind === 'split' ? '' : cmpKind,
@@ -2098,7 +2108,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         tier: cmpTier,
         order: cmpOrder,
         limit: cmpLimit,
-      }, request.signal);
+      }, cmpKind === 'split', request.signal);
       if (cmpCtrl !== request || request.signal.aborted || cid !== activeCid) return;
       meta = {available: data.available, analysis: data.analysis, reference: data.reference};
       cmpData = data;

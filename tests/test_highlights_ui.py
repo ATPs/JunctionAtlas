@@ -204,6 +204,7 @@ def test_atlas2_registry_and_evidence():
             exact=False,
         ).wait_for()
         page.evaluate("discover()")
+        page.locator("#global").get_by_text("More filters", exact=True).click()
         with page.expect_response(lambda response: "tier=Trace" in response.url):
             page.get_by_label("Evidence tier").select_option("Trace")
         with page.expect_response(lambda response: "order=replication" in response.url):

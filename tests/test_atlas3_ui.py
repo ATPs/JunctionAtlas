@@ -211,7 +211,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         page.locator('[data-tab="highlights"]').click()
         region = page.locator("#ja-highlights-panel")
         region.get_by_label("Order by").select_option("rare")
-        region.get_by_role("cell", name="73.00").wait_for()
+        region.get_by_role("cell", name="73.00").first.wait_for()
         assert "highlights_order=rare" in page.url
 
         page.goto("https://atlas3.test/?tab=discover&discover_order=replicated")
@@ -227,6 +227,8 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         # The default view ranks each class separately and keeps its filters in the URL.
         page.goto("https://atlas3.test/?tab=discover")
         hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
+        assert not hub.get_by_label("Evidence tier").is_visible()
+        hub.get_by_text("More filters", exact=True).click()
         hub.get_by_label("Evidence tier").select_option("Supported")
         page.wait_for_url("**discover_tier=Supported**")
         hub.get_by_role("button", name="Novel only").click()
@@ -234,6 +236,8 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         page.reload()
         hub.get_by_text("1 shown of 1 returned").wait_for()
         assert hub.get_by_role("button", name="Novel only").get_attribute("aria-pressed") == "true"
+        # An active filter keeps its section open after a reload.
+        assert hub.get_by_text("More filters (1 active)").is_visible()
         assert hub.get_by_label("Evidence tier").input_value() == "Supported"
         assert seen[-1]["kind"] == "novel" and seen[-1]["tier"] == "Supported"
         page.go_back()
@@ -276,7 +280,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         too_large.append(True)
         page.goto("https://atlas3.test/?q=ALPHA")
         page.get_by_text("ALPHA is too large for a live cohort query", exact=False).wait_for()
-        region.get_by_role("button", name=finding).wait_for()
+        region.get_by_role("button", name=finding).first.wait_for()
         page.locator("#ja-start-large").get_by_text("Found in 5 of 10", exact=False).wait_for()
         assert page.locator('[data-tab="transcripts"]').is_enabled()
         assert not page.locator('[data-tab="overview"]').is_enabled()

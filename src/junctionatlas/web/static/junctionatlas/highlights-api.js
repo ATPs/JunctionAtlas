@@ -3,6 +3,24 @@ import {el, fmtFrac} from './dom.js';
 
 export const MAX_HIGHLIGHT_SPAN = 3_000_000;
 export const TIERS = ['Trace', 'Supported', 'Exploratory', 'Adjusted'];
+// Plain names for the values stored in the evidence release.
+export const TIER_LABELS = {
+  Trace: 'Very few reads', Supported: 'No clear difference', Exploratory: 'Untested difference', Adjusted: 'Tested difference',
+};
+const BADGE_LABELS = {
+  Differential: 'Tested difference',
+  Switch: 'Isoform switch',
+  Recurrent: 'Many studies',
+  Hotspot: 'Several alternatives',
+  Unannotated: 'Not in reference',
+  Trace: 'Very few reads',
+  Exploratory: 'Untested difference',
+};
+
+export function badgeLabel(name) {
+  return BADGE_LABELS[name] || name;
+}
+
 export const ATLAS2_BADGES = ['Trace', 'Exploratory', 'Long read'];
 
 export const BADGES = [
@@ -210,7 +228,7 @@ export function badgePill(name, extra = {}) {
       className: `ja-hl-badge ja-hl-badge-${meta.tone}${extra.compact ? ' ja-hl-badge-sm' : ''}`,
       title: meta.desc,
     },
-    name,
+    badgeLabel(name),
   );
 }
 
@@ -228,7 +246,7 @@ export function badgeList(raw, {max = 6, compact = false} = {}) {
           'span',
           {
             className: `ja-hl-badge ja-hl-badge-neutral${compact ? ' ja-hl-badge-sm' : ''}`,
-            title: list.slice(max).join(', '),
+            title: list.slice(max).map(badgeLabel).join(', '),
           },
           `+${rest}`,
         )
@@ -272,6 +290,13 @@ export async function fetchHighlights(api, params = {}, signal = undefined) {
     });
   }
   return json;
+}
+
+// Known junctions usually outrank novel ones, so a joint list can hide every novel junction.
+export async function fetchClasses(api, params, split, signal) {
+  if (!split) return fetchHighlights(api, params, signal);
+  const parts = await Promise.all(['known', 'novel'].map(kind => fetchHighlights(api, {...params, kind}, signal)));
+  return {...parts[0], rows: parts.flatMap(part => part.rows || [])};
 }
 
 const probes = new Map();
