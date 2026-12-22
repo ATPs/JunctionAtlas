@@ -5,6 +5,8 @@ has its own condition and order. The picks take turns through the reasons, so a
 junction that leads on one kind of evidence is not hidden by the others.
 """
 
+from . import repeats
+
 PER_CLASS = 8
 MIN_GROUP = 3  # Units in the smaller arm before a difference counts as a reason.
 
@@ -14,6 +16,7 @@ _REPEATED = r"^(Matched|Related) · .+ · ([2-9]|[0-9]{2,})/[0-9]+ (donor|accept
 
 # kind: (condition, order). Differences shrink when the smaller arm has few units.
 REASONS = {
+    "topic": ("topic_hit is not null", "topic_hit.chance, topic_hit.size desc"),
     "tested": (
         f"{_TESTED} and abs(delta)>=0.1 and {_SMALLER}>=5",
         f"abs(delta)*least(1,{_SMALLER}/20.0) desc",
@@ -82,6 +85,8 @@ def describe(kind, row):
         change = "Used more" if direction == "increases" else "Used less"
         note = "" if review == "Matched" else " The study settings differ."
         return f"{change} in {found} of {total} studies of {label}.{note}"
+    if kind == "topic":
+        return repeats.describe(row["topic_hit"])
     if kind == "long_read":
         return "Present in GTEx long-read transcripts."
     if kind == "protein":
@@ -112,6 +117,19 @@ def _projection(columns):
     )
 
 
+def _with_topics(web, where, values):
+    """SQL for the evidence rows with the best topic of each junction."""
+    topic = repeats.best_topic(web, where) if web else None
+    if topic is None:
+        return f"select *,null as topic_hit from read_parquet(?,hive_partitioning=false) where {where}", values
+    sql, paths = topic
+    return (
+        f"""select r.*,topic_hit from (select * from read_parquet(?,hive_partitioning=false)
+        where {where}) r left join ({sql}) t using(chrom,lo,hi,strand)""",
+        [*values, *paths, *values],
+    )
+
+
 def load_keys(connection, folder, partition, columns, items, read):
     """Return named junctions in the given order, each with every reason that holds."""
     groups = {}
@@ -127,25 +145,29 @@ def load_keys(connection, folder, partition, columns, items, read):
         if not path.is_file():
             continue
         wanted = ",".join(["(?,?,?,?)"] * len(members))
-        rows = read(
-            connection,
-            f"""select {_projection(columns)},{flags} from read_parquet(?,hive_partitioning=false)
-            where lo in ({",".join("?" * len(members))}) and (chrom,lo,hi,strand) in ({wanted})""",
+        located, extra = _with_topics(
+            folder.parent,
+            f"lo in ({','.join('?' * len(members))}) and (chrom,lo,hi,strand) in ({wanted})",
             [
-                str(path),
                 *(m["lo"] for m in members),
                 *(m[part] for m in members for part in ("chrom", "lo", "hi", "strand")),
             ],
         )
+        rows = read(
+            connection,
+            f"select {_projection(columns)},topic_hit,{flags} from ({located})",
+            [str(path), *extra],
+        )
         for row in rows:
             held = [kind for kind in REASONS if row.pop(f"why_{kind}")]
             row["reasons"] = [dict(kind=k, text=describe(k, row)) for k in held]
+            del row["topic_hit"]
             found[row["chrom"], row["lo"], row["hi"], row["strand"]] = row
     keys = [(i["chrom"], i["lo"], i["hi"], i["strand"]) for i in items]
     return [found[key] for key in dict.fromkeys(keys) if key in found]
 
 
-def load(connection, path, columns, where, values, read):
+def load(connection, path, columns, where, values, read, web=None):
     """Return the known picks, then the novel picks. read runs the bounded query."""
     ranked = ",".join(
         f"if(coalesce({condition},false),row_number() over(partition by known,"
@@ -154,11 +176,12 @@ def load(connection, path, columns, where, values, read):
     )
     names = _projection(columns)
     keep = " or ".join(f"why_{kind}<={PER_CLASS}" for kind in REASONS)
+    located, values = _with_topics(web, where, values)
     found = read(
         connection,
-        f"""with locus as materialized (select * from read_parquet(?,hive_partitioning=false) where {where}),
+        f"""with locus as materialized ({located}),
         ranked as (select *,{ranked} from locus)
-        select {names},{",".join(f"why_{kind}" for kind in REASONS)} from ranked where {keep} order by {_TIES}""",
+        select {names},topic_hit,{",".join(f"why_{kind}" for kind in REASONS)} from ranked where {keep} order by {_TIES}""",
         [str(path), *values],
     )
     for row in found:
@@ -166,7 +189,7 @@ def load(connection, path, columns, where, values, read):
     output = []
     for known in (True, False):
         for row, kinds in choose([r for r in found if r["known"] is known]):
-            row = {name: row[name] for name in columns}
-            row["reasons"] = [dict(kind=k, text=describe(k, row)) for k in kinds]
+            reasons = [dict(kind=k, text=describe(k, row)) for k in kinds]
+            row = {**{name: row[name] for name in columns}, "reasons": reasons}
             output.append(row)
     return output

@@ -7,10 +7,11 @@ const FIRST = 4;
 
 // Short names for the further reasons that support the same junction.
 const REASON_TAGS = {
+  topic: 'Repeats across studies',
   tested: 'Tested difference',
   observed: 'Observed difference',
   specific: 'Specific to a group',
-  repeated: 'Repeated across studies',
+  repeated: 'Reviewed study set',
   long_read: 'Long-read support',
   protein: 'Protein effect',
   recurrent: 'Many studies',

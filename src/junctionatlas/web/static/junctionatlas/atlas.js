@@ -35,6 +35,7 @@ import {transcriptStudio} from './transcripts.js';
 import {junctionPage} from './junction.js';
 import {renderHome} from './home.js';
 import {shortlistPage, starButton, syncShortlist} from './shortlist.js';
+import {loadTopics, matchTopics, topicsPage} from './topics.js';
 import {renderStart} from './start.js';
 import {renderJunctionFindings} from './junction-findings.js';
 import {
@@ -508,7 +509,7 @@ function closeGlobalHub(remember = true) {
 function inspectJunction(row) {
   if (!row) return;
   const query = state?.query || {assembly: field('assembly').value, cohort: field('cohort').value, min_reads: field('min_reads').value};
-  const origin = shortlistView ? 'Shortlist'
+  const origin = shortlistView ? (viewParam('tab') === 'topics' ? 'Topics' : 'Shortlist')
     : globalHub.isOpen()
     ? (viewParam('tab') === 'discover' ? 'Genome-wide discovery' : 'Comparison browser')
     : currentTab === 'evidence' ? active?.key
@@ -622,6 +623,7 @@ if ($('open-discover')) {
     }
   };
 }
+if ($('open-topics')) $('open-topics').onclick = () => openPage({assembly: 'GRCh38', tab: 'topics'});
 if ($('open-comparisons')) {
   $('open-comparisons').onclick = () => {
     if (globalHub.isOpen() && $('open-comparisons').getAttribute('aria-pressed') === 'true' && state) {
@@ -1019,7 +1021,14 @@ function closeShortlist() {
   $('shortlist').hidden = true;
 }
 
-function showShortlist(keys) {
+function openPage(params) {
+  history.pushState(null, '', '?' + new URLSearchParams(Object.entries(params).filter(([, value]) => value)));
+  restore();
+  rootEl.scrollIntoView({block: 'start'});
+}
+
+// The shortlist and the topics each take over the page below the search form.
+function showPage(create) {
   state = active = null;
   rootEl.classList.remove('ja-inspecting');
   document.title = originalTitle;
@@ -1028,10 +1037,30 @@ function showShortlist(keys) {
   $('results').hidden = true;
   $('message').replaceChildren();
   $('shortlist').hidden = false;
-  shortlistView = shortlistPage($('shortlist'), {
-    api, shared: keys ? keys.split('|') : null, onInspect: inspectJunction, onOpenGene: openGeneFromHighlight,
-  });
+  shortlistView = create($('shortlist'));
   syncHubButtons();
+}
+
+function showShortlist(keys) {
+  showPage(container => shortlistPage(container, {
+    api, shared: keys ? keys.split('|') : null, onInspect: inspectJunction, onOpenGene: openGeneFromHighlight,
+  }));
+}
+
+// Tissues and single studies have no topic, so those words go to the comparison search.
+async function searchTopics(text) {
+  const rows = await loadTopics(api).catch(() => []);
+  openPage(matchTopics(rows, text).length
+    ? {assembly: 'GRCh38', tab: 'topics', topic_search: text}
+    : {assembly: 'GRCh38', tab: 'comparisons', comparison_search: text});
+}
+
+function showTopics(params) {
+  showPage(container => topicsPage(container, {
+    api, params, open: openPage, onInspect: inspectJunction, onOpenGene: openGeneFromHighlight,
+    onOpenComparison: cid => openPage({assembly: 'GRCh38', tab: 'comparisons', cid}),
+    onSearchComparisons: search => openPage({assembly: 'GRCh38', tab: 'comparisons', comparison_search: search}),
+  }));
 }
 
 function showHome(id) {
@@ -1055,8 +1084,10 @@ function showHome(id) {
     },
     onFocusSearch: () => qInput.focus(),
     onDiscover: () => openGlobalMode('discover'),
+    topics: evidence ? loadTopics(api).catch(() => []) : null,
+    onOpenPage: openPage,
     onTopic: topic => {
-      if (evidence) openGlobalMode('comparisons', {search: topic});
+      if (evidence) searchTopics(topic);
       else location.href = `${rootEl.dataset.browse}?${new URLSearchParams({assembly, text: topic})}`;
     },
   });
@@ -1145,6 +1176,10 @@ function restore() {
   }
   if (p.tab === 'shortlist' && p.assembly === 'GRCh38') {
     showShortlist(p.keys);
+    return;
+  }
+  if (p.tab === 'topics' && p.assembly === 'GRCh38') {
+    showTopics(p);
     return;
   }
   if (!p.q) {
@@ -1342,7 +1377,7 @@ function topicLinks(term) {
   const browse = `${rootEl.dataset.browse}?${new URLSearchParams({assembly: field('assembly').value, text: term})}`;
   return el('div', {className: 'ja-alert ja-alert-info'},
     `Looking for a tissue, disease, treatment or study called “${term}”? `,
-    comparisons ? el('button', {type: 'button', className: 'ja-link', onClick: () => openGlobalMode('comparisons', {search: term})}, 'Search group comparisons →') : null,
+    comparisons ? el('button', {type: 'button', className: 'ja-link', onClick: () => searchTopics(term)}, 'Search topics and comparisons →') : null,
     ' ',
     el('a', {className: 'ja-link', href: browse}, 'Search studies and samples →'),
   );

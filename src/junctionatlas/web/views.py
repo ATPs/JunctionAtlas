@@ -271,6 +271,7 @@ def highlights(request):
             "strategy",
             "with_results",
             "registry_sort",
+            "topic",
         )
         if field in params
     }

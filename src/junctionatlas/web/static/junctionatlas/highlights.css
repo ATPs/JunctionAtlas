@@ -1348,3 +1348,102 @@
   padding-left: 0;
   padding-right: 0;
 }
+
+/* Topics: changes that repeat across studies. */
+.ja {
+  --topic-up: #008573;
+  --topic-down: #bc491f;
+}
+
+.ja-topic-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 0 28px;
+}
+
+.ja-topic-item {
+  padding: 9px 0;
+  font-size: 13px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.ja .ja-topic-item .ja-link {
+  font-weight: 600;
+  padding: 0;
+}
+
+.ja-topic-genes {
+  color: var(--sub);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ja .ja-topic-groups h3 {
+  margin: 20px 0 6px;
+}
+
+.ja-topic-empty {
+  margin-top: 20px;
+}
+
+.ja-topic-filter input {
+  width: min(100%, 360px);
+}
+
+.ja-topic-controls,
+.ja-topic-controls form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.ja .ja-topic-table .ja-link,
+.ja .ja-topic-studies .ja-link {
+  padding: 0;
+}
+
+.ja table.ja-topic-table .ja-topic-study {
+  vertical-align: bottom;
+  text-align: center;
+  text-transform: none;
+}
+
+.ja-topic-study span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.ja table.ja-topic-table td.ja-topic-cell {
+  text-align: center;
+  min-width: 42px;
+  border-left: 2px solid var(--surface);
+  color: var(--ink-strong);
+}
+
+.ja table.ja-topic-table td.ja-topic-none {
+  color: var(--muted);
+}
+
+.ja table.ja-topic-studies td.ja-topic-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 160px;
+}
+
+.ja-topic-strip {
+  display: block;
+}
+
+.ja-topic-axis { stroke: var(--border-strong); }
+.ja-topic-up { fill: var(--topic-up); }
+.ja-topic-down { fill: var(--topic-down); }
+.ja-topic-flat { fill: var(--border-strong); }
+
+.ja .ja-home-topics {
+  margin-top: 28px;
+}

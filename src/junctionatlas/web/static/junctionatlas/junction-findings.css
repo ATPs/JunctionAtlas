@@ -157,3 +157,13 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.ja .ja-junction-finding-topics ul {
+  margin: 4px 0 16px;
+  padding-left: 18px;
+}
+
+.ja .ja-junction-finding-topics li {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}

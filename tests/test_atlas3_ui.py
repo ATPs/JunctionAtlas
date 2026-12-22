@@ -105,6 +105,16 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                     reasons = [dict(kind="specific", text="Found in 5 of 10 samples of Treated."),
                                dict(kind="protein", text="Predicted protein effect.")]
                     payload = {"rows": [{**row, "reasons": reasons}]}
+                elif query["view"] in ("topics", "topic"):
+                    index = dict(topic="loss_BETA", kind="gene", label="BETA loss", aliases="B-52",
+                                 studies=2, genes=1, junctions=1, novel=1, top_genes=["ALPHA"], top_novel=[])
+                    quiet = {**index, "topic": "quiet", "label": "Quiet", "aliases": "", "genes": 0, "top_genes": []}
+                    study = dict(study="S1", cid="7", sign=1, case_label="siBETA", control_label="siCtrl",
+                                 n_case=3, n_control=3, review="")
+                    hit = {**row, "site": "donor", "rising": True, "agree": 1, "opposite": 0, "tested": 1, "size": 0.4,
+                           "chance": 0.004, "copies": False, "others": 0, "changes": [0.4, None]}
+                    payload = {"rows": [index, quiet]} if query["view"] == "topics" else {
+                        "definition": index, "studies": [study, {**study, "study": "S2"}], "rows": [hit]}
                 elif query["view"] == "discover":
                     # Known junctions outrank novel ones, as in the real genome-wide list.
                     known = {**row, "lo": 400, "hi": 500, "symbol": "BETA", "known": True}
@@ -257,6 +267,21 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         page.go_back()
         home.get_by_role("heading", name="A gene").wait_for()
         assert not hub.is_visible()
+
+        # A word that names a topic opens it, whatever the punctuation.
+        home.get_by_label("Tissue, disease, treatment or study").fill("b52")
+        home.get_by_role("button", name="Search").click()
+        topics = page.locator("#ja-shortlist")
+        topics.get_by_role("link", name="BETA loss").click()
+        page.wait_for_url("**topic=loss_BETA**")
+        topics.get_by_text("1 gene has a junction that changes the same way across 2 studies", exact=False).wait_for()
+        assert topics.locator(".ja-topic-cell").all_inner_texts() == ["+40", "·"]
+        topics.get_by_role("button", name="Novel", exact=True).click()
+        page.wait_for_url("**topic_kind=novel**")
+        assert "view=topic&" in topics.get_by_role("link", name="TSV").get_attribute("href")
+        topics.get_by_role("button", name="← All topics").click()
+        topics.get_by_text("1 topic has no junction that repeats beyond chance").wait_for()
+        page.goto("https://atlas3.test/?assembly=GRCh38")
 
         # Pasted coordinates open the junction, or the interval when no junction matches.
         page.locator('[name="q"]').fill("1 100 250 -")

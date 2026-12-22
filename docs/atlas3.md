@@ -16,6 +16,7 @@ No single score surfaces every kind of interesting junction. Start here gives up
 
 | Reason | Condition | Order |
 | --- | --- | --- |
+| topic | listed in a topic (see below) with a chance rate of at most 5%, in a gene without near-identical copies | chance rate, then size of the change |
 | tested | adjusted P of at most 0.05, a difference of at least 10 percentage points and five units in the smaller group | difference, reduced below 20 units |
 | observed | no formal test, a difference of at least 20 points and three units in the smaller group | difference, reduced below eight units |
 | specific | three or more detected units in the leading group, and a detection contrast of at least 0.25 with a comparison group (D in the rare model below) | rare score |
@@ -25,6 +26,22 @@ No single score surfaces every kind of interesting junction. Start here gives up
 | recurrent | novel, with at least two samples in each of three or more studies | importance |
 
 The difference is the strongest contrast stored for the junction, chosen from many comparisons. It is a lead and needs checking in the evidence view. Conditions and wording are in `junctionatlas/analysis/start.py`.
+
+## Topics
+
+A topic gathers independent studies of one disease, treatment, infection or lost gene and lists the junctions that change the same way in them.
+
+**Membership.** Submitted group labels decide which comparisons belong. The rules were fixed before reading any splicing result. Each topic uses bulk comparisons with at least three units in both groups and a control-like comparison group. Combination treatments are left out. Each study contributes one comparison, chosen by group size. For lost genes, the comparison whose two labels differ least comes first. Studies whose accessions lie within 25 of each other often share samples and count once. The build stops if two studies of a topic share a sample. Disease, treatment and infection patterns are in `analysis/data/topics.tsv`. Lost genes are read from labels such as `siTDP-43`, `EZH2 KO` or an ENCODE target. A few comparisons need a reader and are listed with a written reason in `analysis/data/topic_additions.tsv`. The interface marks them.
+
+**Agreement.** A study counts when both groups have at least three covered units and donor or acceptor usage changes by at least 10 percentage points. A junction is listed when at least two studies change and at most one study disagrees for every five that agree.
+
+**Chance rate.** A junction in which studies disagree cannot be a shared effect. Disagreements therefore show how often unrelated changes agree by luck. For each study, let u be its share of changes that are rises. The chance q that a set of studies agrees follows from their values of u, so a study with mostly rises does not look like agreement. Each disagreeing junction stands for q/(1−q) lucky agreements. The rate divides these by the agreeing junctions with the same number of changed studies and at least the same mean change. Lists stop at 20%. Many topics list nothing.
+
+The rate assumes that studies are independent. It does not cover a bias that studies share, such as RNA quality that differs between patients and controls, or a change in cell composition. It describes a list and not a single junction. Topics with two studies rest on less evidence than their rate suggests.
+
+**Reading a topic.** Each study keeps its own column, including opposite changes and gaps with too few samples. Genes with near-identical copies are placed last because their reads can align to the wrong copy. Python: `atlas.highlights("topics")` and `atlas.highlights("topic", topic="loss_TARDBP", q="STMN2")`.
+
+**Rebuild.** `python -m junctionatlas.analysis.topics STAGED_RELEASE CATALOG` writes the three topic tables and `topics.json`.
 
 ## Rare ranking model
 

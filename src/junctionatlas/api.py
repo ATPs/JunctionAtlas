@@ -160,6 +160,7 @@ class JunctionAtlas:
         strategy="",
         with_results="",
         registry_sort="-results",
+        topic="",
     ):
         """Query global precomputed evidence by region, junction or comparison.
 
@@ -168,7 +169,10 @@ class JunctionAtlas:
         in q to search the registry. Discover is the genome-wide top list. Start
         picks up to eight known and eight novel junctions in a region, each with
         the reasons it was chosen. Shortlist takes up to 100 pipe-delimited keys
-        from any chromosomes and returns them in order with their reasons.
+        from any chromosomes and returns them in order with their reasons. Topics
+        lists diseases, treatments, infections and gene losses. Topic returns the
+        junctions that change the same way in the studies of one of them, with one
+        value per study. There, q names a gene to show all of its junctions.
         """
         from .analysis import serving
 
@@ -193,6 +197,7 @@ class JunctionAtlas:
             strategy=strategy,
             with_results=with_results,
             registry_sort=registry_sort,
+            topic=topic,
         )
         if self.species != "human":
             return serving.response(query)

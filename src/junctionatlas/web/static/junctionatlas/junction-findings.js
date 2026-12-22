@@ -109,22 +109,33 @@ function evidenceLimit(summary, kind) {
   ].filter(Boolean).join(' ');
 }
 
+// Agreement between independent studies comes before any single comparison.
+function renderTopics(topics) {
+  return el('article', {className: 'ja-junction-finding-topics', dataset: {finding: 'topics'}},
+    el('div', {className: 'ja-junction-finding-label'}, 'Repeats across studies'),
+    el('ul', null, ...topics.slice(0, 4).map(topic => el('li', null, topic.text, ' ',
+      el('a', {className: 'ja-link', href: '?' + new URLSearchParams({assembly: 'GRCh38', tab: 'topics', topic: topic.topic})}, 'See the studies →')))),
+    topics.some(topic => topic.copies) ? el('p', {className: 'ja-muted'}, 'This gene has near-identical copies, so reads can align to the wrong one.') : null);
+}
+
 export function renderJunctionFindings(container, data, openSection) {
   if (!container) return;
   const [lead, ...support] = (data?.findings || [])
     .filter(finding => Object.hasOwn(FINDINGS, finding.kind) && finding.text)
     .slice(0, 3);
-  container.hidden = !lead;
-  if (!lead) {
+  const topics = data?.topics || [];
+  container.hidden = !lead && !topics.length;
+  if (container.hidden) {
     container.replaceChildren();
     return;
   }
 
   container.classList.add('ja-junction-findings');
-  const limit = evidenceLimit(data.rows?.[0], lead.kind);
+  const limit = lead ? evidenceLimit(data.rows?.[0], lead.kind) : '';
   // replaceChildren prints null as text, so drop the absent parts first.
   container.replaceChildren(...[
-    renderLead(lead, data, openSection),
+    topics.length ? renderTopics(topics) : null,
+    lead ? renderLead(lead, data, openSection) : null,
     limit ? el('p', {className: 'ja-junction-finding-limit'}, limit) : null,
     support.length ? el('div', {className: 'ja-junction-finding-support'}, ...support.map(finding =>
       el('article', {dataset: {finding: finding.kind}},

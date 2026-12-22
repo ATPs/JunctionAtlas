@@ -13,6 +13,7 @@ from duckdb import Error as DuckDBError
 
 from ..locus import rows
 from ..query import QueryError, RegionTooLarge, Unavailable, parse_region
+from . import repeats
 
 
 MAX_SPAN = 2_000_000
@@ -168,6 +169,7 @@ UPDATED_COLUMNS = {
         ("region", "discover", "detail", "keys", "start", "shortlist"),
         ATLAS3_SUMMARY + RARE_FIELDS,
     ),
+    **repeats.COLUMNS,
 }
 ADVANCED_COLUMNS = {
     "longitudinal": (
@@ -271,11 +273,12 @@ class HighlightQuery:
     strategy: str = ""
     with_results: str = ""
     registry_sort: str = "-results"
+    topic: str = ""
 
     def __post_init__(self):
-        if not isinstance(self.view, str) or self.view not in ATLAS3_COLUMNS:
+        if not isinstance(self.view, str) or self.view not in UPDATED_COLUMNS:
             raise QueryError(
-                "Choose start, shortlist, region, keys, discover, registry, comparison, detail, profiles or effects."
+                "Choose start, shortlist, topics, topic, region, keys, discover, registry, comparison, detail, profiles or effects."
             )
         if self.kind not in ("", "known", "novel"):
             raise QueryError("Choose known or novel junctions.")
@@ -328,6 +331,13 @@ class HighlightQuery:
             self._coordinates(self.key)
             if self.strand not in ("+", "-"):
                 raise QueryError("Choose + or - strand for the junction.")
+        elif self.view == "topic":
+            if not isinstance(self.topic, str) or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", self.topic
+            ):
+                raise QueryError("Choose a topic from the list.")
+            if not isinstance(self.q, str) or len(self.q) > 64:
+                raise QueryError("Enter one gene symbol to filter a topic.")
         elif self.view == "comparison":
             if not isinstance(self.cid, str) or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.cid
@@ -569,7 +579,11 @@ def _exact(connection, web, partition, query, columns):
         12,
         sparse=True,
     )
+    topics = []
+    if atlas3_detail:
+        topics = repeats.junction(connection, web, coords, _rows)
     output = dict(
+        topics=topics,
         context=context.load(connection, web, partition, coords),
         replication=replication,
         rows=summary,
@@ -615,8 +629,15 @@ def _registry(connection, path, query, atlas2):
         fields += ", strategy, eligibility_note"
     fields += ")"
     terms = query.q.split() if atlas2 else [query.q.strip()]
-    clauses = [f"contains(lower({fields}), lower(?))" for _ in terms]
-    values = list(terms)
+    clauses, values, linked = [], [], []
+    plain = f"regexp_replace(lower({fields}),'[-_.]','','g')"
+    for term in terms:
+        names = repeats.spellings(connection, term) if atlas2 else []
+        options = [f"contains(lower({fields}), lower(?))"]
+        options += [f"contains({plain}, ?)"] * len(names)
+        clauses.append(f"({' OR '.join(options)})")
+        values += [term, *(key for key, _ in names)]
+        linked += [(key, name) for key, name in names if name.lower() != term.lower()]
     for field in REGISTRY_FACETS:
         value = getattr(query, field)
         if value and (field != "strategy" or atlas2):
@@ -642,17 +663,20 @@ def _registry(connection, path, query, atlas2):
         f"list(DISTINCT {field} ORDER BY {field}) FILTER (WHERE {field} IS NOT NULL AND {field}<>'') AS {field}"
         for field in REGISTRY_FACETS
     )
+    # Report only the names that found something.
+    used = f"[{', '.join([f'count(*) FILTER (contains({plain}, ?))'] * len(linked))}]"
     try:
         (metadata,) = rows(
             connection,
-            f"SELECT count(*) FILTER (WHERE {where}) AS total, {facets_sql} FROM read_parquet(?, hive_partitioning=false)",
-            [*values, str(path)],
+            f"SELECT count(*) FILTER (WHERE {where}) AS total, {used} AS used, {facets_sql} FROM read_parquet(?, hive_partitioning=false)",
+            [*values, *(key for key, _ in linked), str(path)],
         )
     except (DuckDBError, OSError):
         raise Unavailable(
             "The precomputed comparison registry could not be read."
         ) from None
     count = metadata.pop("total")
+    used = metadata.pop("used")
     offset = (query.page - 1) * query.limit
     selected = (
         _read(
@@ -664,6 +688,7 @@ def _registry(connection, path, query, atlas2):
     return dict(
         rows=selected,
         total=count,
+        linked_names=[name for (_, name), hits in zip(linked, used) if hits],
         page=query.page,
         page_size=query.limit,
         facets={field: metadata[field] or [] for field in REGISTRY_FACETS},
@@ -745,6 +770,14 @@ def load(connection, root, query, manifest=None):
                 connection, web / "discover.parquet", query, columns[query.view]
             )
         )
+    if query.view in repeats.COLUMNS:
+        if columns is not UPDATED_COLUMNS:
+            return dict(rows=[])
+        if query.view == "topics":
+            return repeats.index(connection, web, _rows)
+        return repeats.topic(
+            connection, web, query.topic, query.kind, query.q.strip(), query.limit, _rows
+        )
     if query.view == "shortlist":
         if columns is not UPDATED_COLUMNS:
             return dict(rows=[])
@@ -817,7 +850,7 @@ def load(connection, root, query, manifest=None):
         from . import start
 
         return dict(
-            rows=start.load(connection, path, columns["start"], where, values, _rows)
+            rows=start.load(connection, path, columns["start"], where, values, _rows, web)
         )
     if query.view == "region":
         return dict(
@@ -846,8 +879,10 @@ def response(query, data=None, manifest=None):
     )
     if query.view == "detail":
         payload.update(profiles=[], effects=[], competitors=[])
-    if query.view == "comparison":
+    if query.view in ("comparison", "topic"):
         payload["definition"] = None
+    if query.view == "topic":
+        payload["studies"] = []
     if manifest is not None:
         payload.update(analysis=manifest["analysis"], reference=manifest["reference"])
         if manifest.get("rare_model"):
@@ -870,11 +905,23 @@ def to_tsv(payload):
     )
     if payload.get("rare_model"):
         schema = UPDATED_COLUMNS
-    columns = schema[payload["view"]]
+    # A catalog without this release still exports the header of the newer views.
+    columns = schema.get(payload["view"]) or UPDATED_COLUMNS[payload["view"]]
     if payload["view"] in ("start", "shortlist"):
         columns = ("reasons", *columns)
         for row in payload["rows"]:
             row["reasons"] = " ".join(reason["text"] for reason in row["reasons"])
+    if payload["view"] == "topics":
+        for row in payload["rows"]:
+            for name in ("top_genes", "top_novel"):
+                row[name] = ",".join(row[name] or [])
+    if payload["view"] == "topic":
+        names = [study["study"] for study in payload["studies"]]
+        for row in payload["rows"]:
+            row["changes"] = ";".join(
+                f"{name}={'NA' if change is None else format(change, '+.3f')}"
+                for name, change in zip(names, row["changes"])
+            )
     writer = csv.writer(output, delimiter="\t", lineterminator="\n")
     fields = ("analysis", "reference", "scope") + (
         ("snapshot", "rare_model") if payload.get("rare_model") else ()

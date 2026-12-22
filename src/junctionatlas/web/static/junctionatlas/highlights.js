@@ -1827,6 +1827,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
             !paged && allRows.length === LOCUS_PREVIEW_LIMIT
               ? el('p', {className: 'ja-muted'}, `Source and design filters apply to the first ${fmt(LOCUS_PREVIEW_LIMIT)} search matches. Refine the search to narrow the results.`)
               : null,
+            regData?.linked_names?.length ? el('p', {className: 'ja-muted'}, `Also searched other names of the same gene: ${regData.linked_names.join(', ')}.`) : null,
             tableBody,
             pager,
           ],

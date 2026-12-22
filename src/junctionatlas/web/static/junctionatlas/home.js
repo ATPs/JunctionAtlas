@@ -1,11 +1,12 @@
 // Start page: three ways in, by what the visitor already has.
 import {el} from './dom.js';
+import {topicPreview} from './topics.js';
 
 const EXAMPLES = {
   GRCh38: {
     genes: ['STMN2', 'UNC13A', 'PKM', 'MET'],
     coordinates: [['chr8:79611215-79616821:+'], ['chr17:7668000-7690000:-', 'contained']],
-    topics: ['TDP-43', 'Alzheimer', 'Muscle'],
+    topics: ['TDP-43', 'Psoriasis', 'Hypoxia'],
   },
   GRCm39: {
     genes: ['Stmn2', 'Trp53', 'Mapt'],
@@ -33,12 +34,13 @@ function way(title, text, ...rest) {
 
 /* evidence: whether group comparisons are published for this assembly.
    Example genes and coordinates use data-eg, which the page submits as a search. */
-export function renderHome(container, {assembly, evidence, urls, onTopic, onDiscover, onFocusSearch}) {
+export function renderHome(container, {assembly, evidence, topics, urls, onTopic, onDiscover, onFocusSearch, onOpenPage}) {
   const examples = EXAMPLES[assembly];
   const search = el('input', {
     type: 'search', name: 'topic', required: true, maxLength: 128,
     'aria-label': 'Tissue, disease, treatment or study', placeholder: 'Tissue, disease, treatment…',
   });
+  const preview = el('div');
   container.replaceChildren(
     el('div', {className: 'ja-home-intro'},
       el('h1', null, 'Find splice junctions worth following up'),
@@ -61,7 +63,7 @@ export function renderHome(container, {assembly, evidence, urls, onTopic, onDisc
       ),
       way('A tissue, disease or treatment',
         evidence
-          ? 'Find comparisons between groups of samples, then the junctions that differ in each.'
+          ? 'See the junctions that change the same way in independent studies, or find a single comparison.'
           : 'Find studies and samples, then compare groups in a gene.',
         el('form', {className: 'ja-home-topic', onSubmit: event => {
           event.preventDefault();
@@ -70,6 +72,7 @@ export function renderHome(container, {assembly, evidence, urls, onTopic, onDisc
         chips('Try', examples.topics.map(topic => chip(topic, {onClick: () => onTopic(topic)}))),
       ),
     ),
+    preview,
     el('p', {className: 'ja-home-more'},
       evidence ? [el('button', {type: 'button', className: 'ja-link', onClick: onDiscover}, 'Browse top junctions across the genome'), ' · '] : null,
       el('a', {className: 'ja-link', href: urls.browse}, 'Browse studies and samples'), ' · ',
@@ -77,4 +80,8 @@ export function renderHome(container, {assembly, evidence, urls, onTopic, onDisc
       el('a', {className: 'ja-link', href: urls.example}, `Open the ${examples.genes[0]} example (the earlier start page)`),
     ),
   );
+  topics?.then(rows => {
+    const section = topicPreview(rows, onOpenPage);
+    if (section) preview.replaceChildren(section);
+  });
 }

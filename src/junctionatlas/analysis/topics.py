@@ -74,6 +74,8 @@ WORDS = frozenset(
 )
 # HGNC lists YAP under YY1AP1, but sample labels mean YAP1.
 COMMON = {"YAP": "YAP1"}
+# Names that readers use more often than the approved symbol.
+FAMILIAR = {"TARDBP": "TDP-43", "TP53": "p53", "EXOSC3": "RRP40", "MTREX": "MTR4", "KMT2C": "MLL3"}
 
 
 class Entry(NamedTuple):
@@ -163,6 +165,10 @@ def lost_gene(label, names):
     return genes.pop() if len(genes) == 1 else None
 
 
+def loss_label(gene):
+    return f"{gene} ({FAMILIAR[gene]}) loss" if gene in FAMILIAR else f"{gene} loss"
+
+
 def _leftover(label):
     """Words that describe neither the perturbation nor its control."""
     text = LOSS_CONTROL.sub(" ", LOSS.sub(" ", CONTROL.sub(" ", label.lower())))
@@ -205,7 +211,7 @@ def match(rows, entries, names):
                 extra = _leftover(case) ^ _leftover(control)
                 extra = {w for w in extra if names.get(plain(REAGENT.sub("", w))) != gene}
                 members.append(
-                    Member(f"loss_{gene}", "gene", f"{gene} loss", study, cid, sign, case, control,
+                    Member(f"loss_{gene}", "gene", loss_label(gene), study, cid, sign, case, control,
                            n_case, n_control, sum(not w.isdigit() for w in extra))
                 )
     return members
