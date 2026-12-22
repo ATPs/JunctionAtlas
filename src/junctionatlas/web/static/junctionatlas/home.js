@@ -1,5 +1,6 @@
 // Start page: three ways in, by what the visitor already has.
 import {el} from './dom.js';
+import {diseasePreview} from './diseases.js';
 import {topicPreview} from './topics.js';
 
 const EXAMPLES = {
@@ -34,13 +35,14 @@ function way(title, text, ...rest) {
 
 /* evidence: whether group comparisons are published for this assembly.
    Example genes and coordinates use data-eg, which the page submits as a search. */
-export function renderHome(container, {assembly, evidence, topics, urls, onTopic, onDiscover, onFocusSearch, onOpenPage}) {
+export function renderHome(container, {assembly, evidence, topics, diseases, urls, onTopic, onDiscover, onFocusSearch, onOpenPage}) {
   const examples = EXAMPLES[assembly];
   const search = el('input', {
     type: 'search', name: 'topic', required: true, maxLength: 128,
     'aria-label': 'Tissue, disease, treatment or study', placeholder: 'Tissue, disease, treatment…',
   });
   const preview = el('div');
+  const diseaseList = el('div');
   container.replaceChildren(
     el('div', {className: 'ja-home-intro'},
       el('h1', null, 'Find splice junctions worth following up'),
@@ -72,6 +74,7 @@ export function renderHome(container, {assembly, evidence, topics, urls, onTopic
         chips('Try', examples.topics.map(topic => chip(topic, {onClick: () => onTopic(topic)}))),
       ),
     ),
+    diseaseList,
     preview,
     el('p', {className: 'ja-home-more'},
       evidence ? [el('button', {type: 'button', className: 'ja-link', onClick: onDiscover}, 'Browse top junctions across the genome'), ' · '] : null,
@@ -83,5 +86,9 @@ export function renderHome(container, {assembly, evidence, topics, urls, onTopic
   topics?.then(rows => {
     const section = topicPreview(rows, onOpenPage);
     if (section) preview.replaceChildren(section);
+  });
+  diseases?.then(rows => {
+    const section = diseasePreview(rows, onOpenPage);
+    if (section) diseaseList.replaceChildren(section);
   });
 }

@@ -37,6 +37,7 @@ import {junctionPage} from './junction.js';
 import {renderHome} from './home.js';
 import {shortlistPage, starButton, syncShortlist} from './shortlist.js';
 import {loadTopics, matchTopics, topicsPage} from './topics.js';
+import {diseasesPage, loadDiseases, matchDiseases} from './diseases.js';
 import {renderStart} from './start.js';
 import {renderJunctionFindings} from './junction-findings.js';
 import {
@@ -420,6 +421,9 @@ function syncAtlasUi() {
   const hlLegend = $('lg-hl');
   // The start page and the open discovery panel have their own links to these views.
   if (nav) nav.hidden = !activeHuman || globalHub.isOpen() || !$('home').hidden;
+  if (activeHuman && $('open-diseases')?.hidden) {
+    loadDiseases(api).then(rows => { $('open-diseases').hidden = !rows.length; }).catch(() => {});
+  }
   if (scopePill && activeHuman) {
     scopePill.textContent = atlasMeta.reference || 'GRCh38';
   }
@@ -510,7 +514,7 @@ function closeGlobalHub(remember = true) {
 function inspectJunction(row) {
   if (!row) return;
   const query = state?.query || {assembly: field('assembly').value, cohort: field('cohort').value, min_reads: field('min_reads').value};
-  const origin = shortlistView ? (viewParam('tab') === 'topics' ? 'Topics' : 'Shortlist')
+  const origin = shortlistView ? ({topics: 'Topics', diseases: 'Diseases'}[viewParam('tab')] || 'Shortlist')
     : globalHub.isOpen()
     ? (viewParam('tab') === 'discover' ? 'Genome-wide discovery' : 'Comparison browser')
     : currentTab === 'evidence' ? active?.key
@@ -624,6 +628,7 @@ if ($('open-discover')) {
     }
   };
 }
+if ($('open-diseases')) $('open-diseases').onclick = () => openPage({assembly: 'GRCh38', tab: 'diseases'});
 if ($('open-topics')) $('open-topics').onclick = () => openPage({assembly: 'GRCh38', tab: 'topics'});
 if ($('open-comparisons')) {
   $('open-comparisons').onclick = () => {
@@ -1049,8 +1054,15 @@ function showShortlist(keys) {
 }
 
 // Tissues and single studies have no topic, so those words go to the comparison search.
-async function searchTopics(text) {
-  const rows = await loadTopics(api).catch(() => []);
+async function searchTopics(text, skipDiseases = false) {
+  const [rows, diseases] = await Promise.all([
+    loadTopics(api).catch(() => []), skipDiseases ? [] : loadDiseases(api).catch(() => []),
+  ]);
+  const named = matchDiseases(diseases, text, false);
+  if (named.length) {
+    openPage({assembly: 'GRCh38', tab: 'diseases', ...(named.length === 1 ? {disease: named[0].disease} : {disease_search: text})});
+    return;
+  }
   openPage(matchTopics(rows, text).length
     ? {assembly: 'GRCh38', tab: 'topics', topic_search: text}
     : {assembly: 'GRCh38', tab: 'comparisons', comparison_search: text});
@@ -1061,6 +1073,14 @@ function showTopics(params) {
     api, params, open: openPage, onInspect: inspectJunction, onOpenGene: openGeneFromHighlight,
     onOpenComparison: cid => openPage({assembly: 'GRCh38', tab: 'comparisons', cid}),
     onSearchComparisons: search => openPage({assembly: 'GRCh38', tab: 'comparisons', comparison_search: search}),
+  }));
+}
+
+function showDiseases(params) {
+  showPage(container => diseasesPage(container, {
+    api, params, open: openPage, onInspect: inspectJunction, onOpenGene: openGeneFromHighlight,
+    onOpenComparison: cid => openPage({assembly: 'GRCh38', tab: 'comparisons', cid}),
+    onSearchTopics: text => searchTopics(text, true),
   }));
 }
 
@@ -1086,6 +1106,7 @@ function showHome(id) {
     onFocusSearch: () => qInput.focus(),
     onDiscover: () => openGlobalMode('discover'),
     topics: evidence ? loadTopics(api).catch(() => []) : null,
+    diseases: evidence ? loadDiseases(api).catch(() => []) : null,
     onOpenPage: openPage,
     onTopic: topic => {
       if (evidence) searchTopics(topic);
@@ -1177,6 +1198,10 @@ function restore() {
   }
   if (p.tab === 'shortlist' && p.assembly === 'GRCh38') {
     showShortlist(p.keys);
+    return;
+  }
+  if (p.tab === 'diseases' && p.assembly === 'GRCh38') {
+    showDiseases(p);
     return;
   }
   if (p.tab === 'topics' && p.assembly === 'GRCh38') {

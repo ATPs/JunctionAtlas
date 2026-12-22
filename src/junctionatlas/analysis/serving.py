@@ -13,7 +13,7 @@ from duckdb import Error as DuckDBError
 
 from ..locus import rows
 from ..query import QueryError, RegionTooLarge, Unavailable, parse_region
-from . import repeats
+from . import disease_view, repeats
 
 
 MAX_SPAN = 2_000_000
@@ -174,6 +174,7 @@ UPDATED_COLUMNS = {
         ATLAS3_SUMMARY + RARE_FIELDS,
     ),
     **repeats.COLUMNS,
+    **disease_view.COLUMNS,
 }
 # Releases with a headline model also store how many samples cover the peak.
 CURRENT_COLUMNS = {
@@ -298,11 +299,12 @@ class HighlightQuery:
     genes: str = ""
     group: str = ""
     min_group: int | str = ""
+    rare: str = ""
 
     def __post_init__(self):
         if not isinstance(self.view, str) or self.view not in UPDATED_COLUMNS:
             raise QueryError(
-                "Choose start, shortlist, topics, topic, region, keys, discover, registry, comparison, detail, profiles or effects."
+                "Choose start, shortlist, diseases, disease, topics, topic, region, keys, discover, registry, comparison, detail, profiles or effects."
             )
         if self.kind not in ("", "known", "novel"):
             raise QueryError("Choose known or novel junctions.")
@@ -370,13 +372,17 @@ class HighlightQuery:
                 object.__setattr__(
                     self, "min_group", _integer(self.min_group, 10_000, "Smallest group")
                 )
-        elif self.view == "topic":
+        elif self.view in ("topic", "disease"):
             if not isinstance(self.topic, str) or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", self.topic
             ):
-                raise QueryError("Choose a topic from the list.")
+                raise QueryError(f"Choose a {self.view} from the list.")
             if not isinstance(self.q, str) or len(self.q) > 64:
-                raise QueryError("Enter one gene symbol to filter a topic.")
+                raise QueryError(f"Enter one gene symbol to filter a {self.view}.")
+            if not isinstance(self.group, str) or len(self.group) > 96:
+                raise QueryError("Choose a tissue from the list.")
+            if self.rare not in ("", "yes"):
+                raise QueryError("Choose whether to show only junctions that are rare in GTEx.")
         elif self.view == "comparison":
             if not isinstance(self.cid, str) or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.cid
@@ -652,11 +658,13 @@ def _exact(connection, web, partition, query, columns):
         12,
         sparse=True,
     )
-    topics = []
+    topics, diseases = [], []
     if atlas3_detail:
         topics = repeats.junction(connection, web, coords, _rows)
+        diseases = disease_view.junction(connection, web, coords, _rows)
     output = dict(
         topics=topics,
+        diseases=diseases,
         context=context.load(connection, web, partition, coords),
         replication=replication,
         rows=summary,
@@ -840,6 +848,15 @@ def load(connection, root, query, manifest=None):
         )
     if query.view == "discover":
         return _discover(connection, web, query, columns[query.view])
+    if query.view in disease_view.COLUMNS:
+        if not updated:
+            return dict(rows=[])
+        if query.view == "diseases":
+            return disease_view.index(connection, web, _rows)
+        return disease_view.page(
+            connection, web, query.topic, query.group, query.kind, query.q.strip(),
+            bool(query.rare), query.limit, _rows,
+        )
     if query.view in repeats.COLUMNS:
         if not updated:
             return dict(rows=[])
@@ -949,10 +966,12 @@ def response(query, data=None, manifest=None):
     )
     if query.view == "detail":
         payload.update(profiles=[], effects=[], competitors=[])
-    if query.view in ("comparison", "topic"):
+    if query.view in ("comparison", "topic", "disease"):
         payload["definition"] = None
-    if query.view == "topic":
+    if query.view in ("topic", "disease"):
         payload["studies"] = []
+    if query.view == "disease":
+        payload["left_out"] = []
     if manifest is not None:
         payload.update(analysis=manifest["analysis"], reference=manifest["reference"])
         if manifest.get("rare_model"):
@@ -983,6 +1002,8 @@ def to_tsv(payload):
         columns = ("reasons", *columns)
         for row in payload["rows"]:
             row["reasons"] = " ".join(reason["text"] for reason in row["reasons"])
+    if payload["view"] in disease_view.COLUMNS:
+        disease_view.flatten(payload)
     if payload["view"] == "topics":
         for row in payload["rows"]:
             for name in ("top_genes", "top_novel"):

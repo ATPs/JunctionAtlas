@@ -112,10 +112,11 @@ def arms(connection, registry, table):
 SITES = {"donor": "if(strand='+',lo,hi)", "acceptor": "if(strand='+',hi,lo)"}
 
 
-def recount(raw, root, part, units, sets, output, threads, memory):
+def recount(raw, root, part, units, sets, output, threads, memory, wanted=None):
     """Write per-study usage changes for one chromosome.
 
-    ``units`` lists (uid, rid) and ``sets`` lists (grp, row, position, is_case, uid).
+    ``units`` lists (uid, rid) and ``sets`` lists (grp, row, position, is_case, uid). ``wanted`` names
+    the junctions of each group. Without it, every junction with enough support is tested.
     """
     with duckdb.connect(config={"threads": threads, "memory_limit": memory}) as c:
         c.execute("SET enable_progress_bar=false")
@@ -148,6 +149,9 @@ def recount(raw, root, part, units, sets, output, threads, memory):
         q(
             """CREATE TABLE focal AS SELECT grp, jid FROM obs JOIN sets USING (uid) WHERE x>=4
                GROUP BY grp, jid HAVING count(DISTINCT uid)>=3"""
+            if wanted is None
+            else f"""CREATE TABLE focal AS SELECT DISTINCT grp, jid FROM read_parquet('{wanted}')
+                     JOIN read_parquet('{root}/numeric/{part}/junctions.parquet') USING (chrom,lo,hi,strand)"""
         )
         q("CREATE TABLE member AS SELECT DISTINCT row, is_case, uid FROM sets")
         q("CREATE TABLE study AS SELECT DISTINCT grp, row, position FROM sets")
@@ -155,7 +159,7 @@ def recount(raw, root, part, units, sets, output, threads, memory):
         for role in SITES:
             q(
                 f"""CREATE OR REPLACE TEMP TABLE site AS SELECT DISTINCT grp, {role} AS site FROM focal
-                    JOIN place USING (jid) GROUP BY grp, {role} HAVING count(*)>1"""
+                    JOIN place USING (jid) GROUP BY grp, {role} HAVING count(*)>{int(wanted is None)}"""
             )
             q(
                 f"""CREATE OR REPLACE TEMP TABLE depth AS SELECT {role} AS site, uid, sum(x) AS depth
@@ -195,7 +199,7 @@ def recount(raw, root, part, units, sets, output, threads, memory):
                            list(n1::INTEGER ORDER BY position) AS n_case,
                            list(n0::INTEGER ORDER BY position) AS n_control,
                            max(abs(u1-u0))>={CHANGE} AS changes
-                    FROM a GROUP BY grp, jid HAVING count(*)>=2"""
+                    FROM a GROUP BY grp, jid HAVING count(*)>={2 if wanted is None else 1}"""
             )
         q(
             f"""COPY (SELECT r.*, chrom, lo, hi, strand, known FROM ({' UNION ALL '.join(parts)}) r
@@ -428,12 +432,11 @@ def _write(connection, name, columns, rows, path):
     connection.unregister(name)
 
 
-def count_all(raw, root, scratch, workers=4, threads=12, memory="60GB", parts=PARTS, table=STUDIES):
-    """Recount every chromosome. Finished chromosomes in ``scratch`` are kept."""
+def count_sets(raw, root, scratch, units, sets, workers=4, threads=12, memory="60GB", parts=PARTS, wanted=None):
+    """Recount every chromosome for the given people or samples and study arms."""
     import pyarrow as pa
 
     scratch.mkdir(parents=True, exist_ok=True)
-    _, _, groups, units, sets = prepare(root, table)
     with duckdb.connect() as c:
         _write(c, "unit_table", [("uid", pa.int32()), ("rid", pa.int32())], units, scratch / "units.parquet")
         _write(
@@ -446,12 +449,17 @@ def count_all(raw, root, scratch, workers=4, threads=12, memory="60GB", parts=PA
         jobs = [
             pool_.submit(
                 recount, raw, root, part, scratch / "units.parquet", scratch / "sets.parquet",
-                scratch / f"part_{part}.parquet", threads, memory,
+                scratch / f"part_{part}.parquet", threads, memory, wanted,
             )
             for part in parts
         ]
         for job in jobs:
             print(job.result(), "counted", flush=True)
+
+
+def count_all(raw, root, scratch, workers=4, threads=12, memory="60GB", parts=PARTS, table=STUDIES):
+    _, _, groups, units, sets = prepare(root, table)
+    count_sets(raw, root, scratch, units, sets, workers, threads, memory, parts)
     return groups
 
 

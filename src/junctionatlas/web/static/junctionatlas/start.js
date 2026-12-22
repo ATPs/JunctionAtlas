@@ -7,6 +7,7 @@ const FIRST = 4;
 
 // Short names for the further reasons that support the same junction.
 const REASON_TAGS = {
+  disease: 'Repeats in a disease',
   topic: 'Repeats across studies',
   tested: 'Tested difference',
   observed: 'Observed difference',

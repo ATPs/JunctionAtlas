@@ -167,3 +167,39 @@
   margin: 4px 0;
   overflow-wrap: anywhere;
 }
+
+.ja .ja-disease-lines li {
+  display: grid;
+  grid-template-columns: minmax(130px, 1.2fr) minmax(110px, 1fr) minmax(90px, 1fr) 40px minmax(130px, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.ja-junction-finding-topics details {
+  margin-bottom: 16px;
+}
+
+.ja-disease-bar {
+  position: relative;
+  height: 10px;
+  background: linear-gradient(var(--border-strong), var(--border-strong)) center / 1px 100% no-repeat;
+}
+
+.ja-disease-bar span {
+  position: absolute;
+  inset-block: 1px;
+}
+
+.ja-disease-up { background: #008573; }
+.ja-disease-down { background: #bc491f; }
+
+@media (max-width: 620px) {
+  .ja .ja-disease-lines li {
+    grid-template-columns: 1fr 1fr 40px;
+  }
+
+  .ja-disease-lines li > :nth-child(2),
+  .ja-disease-lines li > :last-child {
+    grid-column: 1 / -1;
+  }
+}

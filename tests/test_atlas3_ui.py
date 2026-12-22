@@ -117,6 +117,30 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                            "chance": 0.004, "copies": False, "others": 0, "changes": [0.4, None]}
                     payload = {"rows": [index, quiet]} if query["view"] == "topics" else {
                         "definition": index, "studies": [study, {**study, "study": "S2"}], "rows": [hit]}
+                elif query["view"] in ("diseases", "disease"):
+                    skin = dict(disease="psoriasis", label="Psoriasis", group="Skin", material="tissue",
+                                studies=2, n_case=9, n_control=8, genes=1, junctions=1, novel=1,
+                                top_genes=["ALPHA"])
+                    cells = {**skin, "group": "Keratinocytes", "material": "cells", "genes": 0,
+                             "novel": 0, "top_genes": []}
+                    quiet = {**cells, "disease": "autism", "label": "Autism", "group": "Brain"}
+                    study = dict(study="S1", title="Skin biopsies", cid=7, sign=1, case_label="lesion",
+                                 control_label="healthy", only=None, n_case=5, n_control=4,
+                                 counted="people", note="")
+                    second = {**study, "study": "S2", "cid": None, "only": "in", "counted": "samples"}
+                    change = dict(change=0.4, n_case=5, n_control=4)
+                    hit = {**row, "mean": 0.4, "without_one": 0.4, "agree": 1, "opposite": 0,
+                           "covered": 1, "chance": 0.004, "copies": False, "rearranged": False,
+                           "others": 0, "gtex": 0.0, "partner": None, "changes": [change, None]}
+                    if query["view"] == "diseases":
+                        payload = {"rows": [skin, cells, quiet]}
+                    else:
+                        chosen = cells if query.get("group") == "Keratinocytes" else skin
+                        payload = {
+                            "definition": {**chosen, "groups": [skin, cells]}, "studies": [study, second],
+                            "left_out": [{**study, "study": "S3", "note": "Same patients as S1"}],
+                            "rows": [hit] if chosen is skin else [],
+                        }
                 elif query["view"] == "discover":
                     # Known junctions outrank novel ones, as in the real genome-wide list.
                     known = {**row, "lo": 400, "hi": 500, "symbol": "BETA", "known": True}
@@ -316,6 +340,35 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert "view=topic&" in topics.get_by_role("link", name="TSV").get_attribute("href")
         topics.get_by_role("button", name="← All topics").click()
         topics.get_by_text("1 topic has no junction that repeats beyond chance").wait_for()
+
+        # A disease name opens its page, where tissues stay apart and gaps are explained.
+        page.goto("https://atlas3.test/?assembly=GRCh38")
+        home.get_by_label("Tissue, disease, treatment or study").fill("psoriasis")
+        home.get_by_role("button", name="Search").click()
+        page.wait_for_url("**disease=psoriasis**")
+        topics.get_by_text("1 gene has a junction that changes in the same direction across 2 studies", exact=False).wait_for()
+        assert topics.locator(".ja-topic-cell").all_inner_texts() == ["+40", "·"]
+        assert topics.get_by_text("Only samples labeled “in”").is_visible()
+        assert topics.get_by_role("button", name="All changes in this study →").count() == 1
+        topics.get_by_label("Rare in healthy tissue").check()
+        page.wait_for_url("**rare=yes**")
+        assert (seen[-1]["view"], seen[-1]["topic"], seen[-1]["rare"]) == ("disease", "psoriasis", "yes")
+        assert "view=disease&" in topics.get_by_role("link", name="TSV").get_attribute("href")
+        page.get_by_role("button", name="Diseases", exact=True).wait_for()
+        topics.get_by_role("button", name="Keratinocytes").click()
+        topics.get_by_text("no junction changes in the same direction", exact=False).wait_for()
+        assert seen[-1]["group"] == "Keratinocytes"
+        topics.get_by_role("button", name="← All diseases").click()
+        topics.get_by_text("1 disease without a change that repeats beyond chance").wait_for()
+
+        # The filter also finds genes, and always leads on to topics and comparisons.
+        topics.get_by_label("Filter diseases").fill("alpha")
+        topics.get_by_role("button", name="Search topics and comparisons for “alpha” →").wait_for()
+        assert topics.get_by_role("link", name="Psoriasis").is_visible()
+        page.goto("https://atlas3.test/?assembly=GRCh38")
+        home.get_by_label("Tissue, disease, treatment or study").fill("alpha")
+        home.get_by_role("button", name="Search").click()
+        page.wait_for_url("**topic_search=alpha**")
         page.goto("https://atlas3.test/?assembly=GRCh38")
 
         # Pasted coordinates open the junction, or the interval when no junction matches.

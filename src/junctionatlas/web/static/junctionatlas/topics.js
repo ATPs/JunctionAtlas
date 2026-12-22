@@ -4,8 +4,8 @@ import {fetchHighlights, highlightsTsvUrl, hlKey} from './highlights-api.js';
 import {starButton} from './shortlist.js';
 
 const KINDS = [
+  ['gene', 'Lost or mutated genes'],
   ['disease', 'Diseases'],
-  ['gene', 'Loss of a gene'],
   ['treatment', 'Treatments'],
   ['infection', 'Infections'],
 ];
@@ -64,7 +64,7 @@ function topicItem(row, open) {
 
 /* The home page shows a few topics of each kind, so visitors see what repeats. */
 export function topicPreview(rows, open) {
-  const lead = ['loss_TARDBP', 'loss_PTBP1', 'psoriasis', 'dm1', 'splicing_factor_mutant', 'hypoxia', 'p53_activation', 'ifng'];
+  const lead = ['loss_TARDBP', 'loss_PTBP1', 'splicing_factor_mutant', 'hypoxia', 'p53_activation', 'ifng'];
   const chosen = lead.map(name => rows.find(row => row.topic === name && row.genes)).filter(Boolean);
   if (!chosen.length) return null;
   return el('section', {className: 'ja-home-topics'},
@@ -78,13 +78,14 @@ export function topicPreview(rows, open) {
     }}, `See all ${fmt(rows.length)} topics →`)));
 }
 
-function strip(changes, studies, largest) {
-  const width = Math.max(2, Math.min(6, Math.floor(420 / changes.length)));
+/* One bar per study. Studies without a value leave a gap. */
+export function changeStrip(changes, studies, largest, {threshold = CHANGE, gap = 'little change or too few samples', room = 6} = {}) {
+  const width = Math.max(2, Math.min(room, Math.floor(420 / changes.length)));
   const svg = document.createElementNS(SVG, 'svg');
   const total = width * changes.length;
   for (const [name, value] of Object.entries({width: total, height: 30, viewBox: `0 0 ${total} 30`, role: 'img', class: 'ja-topic-strip'})) svg.setAttribute(name, value);
   const stored = changes.filter(change => change != null);
-  svg.setAttribute('aria-label', `${stored.filter(c => c >= CHANGE).length} studies up, ${stored.filter(c => c <= -CHANGE).length} down, ${changes.length - stored.filter(c => Math.abs(c) >= CHANGE).length} little change or too few samples`);
+  svg.setAttribute('aria-label', `${stored.filter(c => c >= threshold).length} studies up, ${stored.filter(c => c <= -threshold).length} down, ${stored.filter(c => Math.abs(c) < threshold).length} with little change, ${changes.length - stored.length} ${gap}`);
   const shape = (tag, attributes, title) => {
     const node = document.createElementNS(SVG, tag);
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
@@ -99,15 +100,16 @@ function strip(changes, studies, largest) {
   changes.forEach((change, i) => {
     if (change == null) return;
     const height = Math.max(1, Math.abs(change) / largest * 14);
-    const tone = change >= CHANGE ? 'up' : change <= -CHANGE ? 'down' : 'flat';
+    const tone = change >= threshold ? 'up' : change <= -threshold ? 'down' : 'flat';
     shape('rect', {x: i * width, y: change >= 0 ? 15 - height : 15, width: Math.max(1, width - 1), height, class: `ja-topic-${tone}`},
       `${studies[i].study}: ${points(change)} points`);
   });
   return svg;
 }
 
-function cell(change, study) {
-  if (change == null) return el('td', {className: 'ja-topic-cell ja-topic-none', title: `${study.study}: change below 5 points, or too few samples`}, '·');
+/* known: whether this release counted every study, so that a gap has one meaning. */
+function cell(change, study, known) {
+  if (change == null) return el('td', {className: 'ja-topic-cell ja-topic-none', title: `${study.study}: ${known ? 'too few samples with enough reads' : 'change below 5 points, or too few samples'}`}, '·');
   const strength = Math.min(60, 12 + Math.abs(change) * 60);
   const tone = change >= CHANGE ? '--topic-up' : change <= -CHANGE ? '--topic-down' : null;
   return el('td', {
@@ -137,9 +139,9 @@ function junctionTable(data, gene, actions) {
         el('small', {className: 'ja-muted ja-hl-block-sub'}, row.known ? 'Known junction' : 'Novel junction', !gene && row.others ? [' · ',
           el('button', {type: 'button', className: 'ja-link', onClick: () => actions.onGene(row.symbol)}, `${fmt(row.others)} more in ${row.symbol}`)] : null)),
       el('td', {className: 'ja-left'}, row.rising ? '▲ Used more' : '▼ Used less', el('small', {className: 'ja-muted ja-hl-block-sub'}, `${Math.round(row.size * 100)} points on average`)),
-      el('td', {className: 'ja-left'}, el('strong', null, `${row.agree} of ${studies.length}`), row.opposite ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${row.opposite} opposite`) : null),
+      el('td', {className: 'ja-left'}, el('strong', null, `${row.agree} of ${row.covered ?? studies.length}`), row.opposite ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${row.opposite} opposite`) : null),
       el('td', {className: 'ja-left'}, chanceText(row.chance)),
-      ...(wide ? [el('td', {className: 'ja-left'}, strip(row.changes, studies, largest))] : row.changes.map((change, i) => cell(change, studies[i]))),
+      ...(wide ? [el('td', {className: 'ja-left'}, changeStrip(row.changes, studies, largest, row.covered != null ? {gap: 'too few samples'} : {}))] : row.changes.map((change, i) => cell(change, studies[i], row.covered != null))),
       el('td', null, starButton(hlKey(row))))))));
 }
 
@@ -166,7 +168,7 @@ export function topicsPage(container, {api, params, open, ...actions}) {
     if (signal.aborted) return;
     if (!rows.length) return show(el('h2', null, 'Topics'), el('p', null, 'This release has no topics.'));
     const results = el('div', {className: 'ja-topic-groups'});
-    const input = el('input', {type: 'search', maxLength: 128, value: params.topic_search || '', placeholder: 'Disease, gene, treatment…', 'aria-label': 'Filter topics'});
+    const input = el('input', {type: 'search', maxLength: 128, value: params.topic_search || '', placeholder: 'Gene, treatment, infection…', 'aria-label': 'Filter topics'});
     const draw = () => {
       const text = input.value.trim();
       const found = matchTopics(rows, text);
@@ -187,7 +189,7 @@ export function topicsPage(container, {api, params, open, ...actions}) {
     input.addEventListener('input', debounce(draw, 120));
     show(
       el('h2', null, 'Topics'),
-      el('p', null, 'Each topic gathers independent studies of one disease, treatment, infection or lost gene, and lists junctions that change the same way in them. One study can be misleading. Agreement between studies is stronger evidence.'),
+      el('p', null, 'Each topic gathers independent studies of one treatment, infection or lost gene, and lists junctions that change the same way in them. One study can be misleading. Agreement between studies is stronger evidence.'),
       el('div', {className: 'ja-topic-filter'}, input), results);
     draw();
   }
@@ -221,7 +223,9 @@ export function topicsPage(container, {api, params, open, ...actions}) {
         ? junctionTable(data, gene, {...actions, onGene: symbol => here({topic_gene: symbol})})
         : el('p', null, gene ? `No junction in ${gene} repeats in this topic.` : `No ${kind} junction repeats in this topic.`) : null,
       topic.genes ? el('p', {className: 'ja-muted'},
-        'Changes are percentage points of the reads at a shared splice site, case group minus comparison group. A study counts when both groups have at least 3 covered samples and the change is at least 10 points. A dot means that the change was below 5 points or that there were too few samples. This release does not tell these apart. ',
+        'Changes are percentage points of the reads at a shared splice site, case group minus comparison group. A study counts when both groups have at least 3 covered samples and the change is at least 10 points. ', rows[0]?.covered != null
+          ? 'A dot means too few samples with enough reads. '
+          : 'A dot means that the change was below 5 points or that there were too few samples. This release does not tell these apart. ',
         'Expected by chance is the share of similar findings that luck would produce, judged from junctions where studies disagree.',
         rows.length >= LIMIT ? ` The first ${LIMIT} genes are shown.` : '') : null,
       el('h3', null, 'Studies'),

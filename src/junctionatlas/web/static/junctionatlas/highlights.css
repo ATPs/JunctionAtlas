@@ -1390,6 +1390,10 @@
   margin-top: 20px;
 }
 
+.ja-topic-filter {
+  margin: 10px 0 14px;
+}
+
 .ja-topic-filter input {
   width: min(100%, 360px);
 }
@@ -1400,6 +1404,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
+}
+
+.ja-topic-controls {
+  margin: 8px 0 12px;
 }
 
 .ja .ja-topic-table .ja-link,

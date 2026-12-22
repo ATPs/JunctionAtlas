@@ -278,6 +278,7 @@ def highlights(request):
             "with_results",
             "registry_sort",
             "topic",
+            "rare",
             "genes",
             "group",
             "min_group",

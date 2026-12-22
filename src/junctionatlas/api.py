@@ -161,6 +161,7 @@ class JunctionAtlas:
         with_results="",
         registry_sort="-results",
         topic="",
+        rare="",
         genes="",
         group="",
         min_group="",
@@ -178,6 +179,9 @@ class JunctionAtlas:
         lists diseases, treatments, infections and gene losses. Topic returns the
         junctions that change the same way in the studies of one of them, with one
         value per study. There, q names a gene to show all of its junctions.
+        Diseases lists diseases with their tissues. Disease returns one of them,
+        named by topic, in one tissue, named by group. Set rare to yes to keep
+        junctions found in at most 1% of GTEx samples.
         """
         from .analysis import serving
 
@@ -203,6 +207,7 @@ class JunctionAtlas:
             with_results=with_results,
             registry_sort=registry_sort,
             topic=topic,
+            rare=rare,
             genes=genes,
             group=group,
             min_group=min_group,

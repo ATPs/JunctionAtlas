@@ -118,13 +118,41 @@ function renderTopics(topics) {
     topics.some(topic => topic.copies) ? el('p', {className: 'ja-muted'}, 'This gene has near-identical copies, so reads can align to the wrong one.') : null);
 }
 
+const signed = mean => `${mean > 0 ? '+' : '−'}${Math.round(Math.abs(mean) * 100)}`;
+
+/* Every disease with enough reads is shown, so a change in one can be weighed against the rest. */
+function renderDiseases(rows) {
+  const listed = rows.filter(row => row.listed);
+  const largest = Math.max(0.1, ...rows.map(row => Math.abs(row.mean)));
+  const line = row => el('li', {className: row.listed ? 'ja-disease-listed' : null},
+    el('a', {className: 'ja-link', href: '?' + new URLSearchParams({assembly: 'GRCh38', tab: 'diseases', disease: row.disease, tissue: row.group})}, row.label),
+    el('span', {className: 'ja-muted'}, row.group),
+    el('span', {className: 'ja-disease-bar', 'aria-hidden': 'true'}, el('span', {
+      className: row.mean > 0 ? 'ja-disease-up' : 'ja-disease-down',
+      style: row.mean > 0 ? {left: '50%', width: `${row.mean / largest * 50}%`} : {right: '50%', width: `${-row.mean / largest * 50}%`},
+    })),
+    el('strong', null, signed(row.mean)),
+    el('span', {className: 'ja-muted'}, `${row.agree} of ${row.covered} studies agree`));
+  const first = listed.length ? listed : rows.slice(0, 5);
+  const rest = rows.filter(row => !first.includes(row));
+  return el('article', {className: 'ja-junction-finding-topics', dataset: {finding: 'diseases'}},
+    el('div', {className: 'ja-junction-finding-label'}, 'Across diseases'),
+    el('p', {className: 'ja-muted'}, listed.length
+      ? 'Average change in patients, in points. These diseases list this junction.'
+      : 'Average change in patients, in points. No disease page lists this junction, so these can be noise.'),
+    el('ul', {className: 'ja-disease-lines'}, ...first.map(line)),
+    rest.length ? el('details', null, el('summary', null, `${rest.length} more tissues and diseases with enough reads`),
+      el('ul', {className: 'ja-disease-lines'}, ...rest.map(line))) : null);
+}
+
 export function renderJunctionFindings(container, data, openSection) {
   if (!container) return;
   const [lead, ...support] = (data?.findings || [])
     .filter(finding => Object.hasOwn(FINDINGS, finding.kind) && finding.text)
     .slice(0, 3);
   const topics = data?.topics || [];
-  container.hidden = !lead && !topics.length;
+  const diseases = data?.diseases || [];
+  container.hidden = !lead && !topics.length && !diseases.length;
   if (container.hidden) {
     container.replaceChildren();
     return;
@@ -134,6 +162,7 @@ export function renderJunctionFindings(container, data, openSection) {
   const limit = lead ? evidenceLimit(data.rows?.[0], lead.kind) : '';
   // replaceChildren prints null as text, so drop the absent parts first.
   container.replaceChildren(...[
+    diseases.length ? renderDiseases(diseases) : null,
     topics.length ? renderTopics(topics) : null,
     lead ? renderLead(lead, data, openSection) : null,
     limit ? el('p', {className: 'ja-junction-finding-limit'}, limit) : null,
