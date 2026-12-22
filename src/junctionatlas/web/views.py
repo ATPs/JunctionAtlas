@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET, require_POST
 from django.views.decorators.cache import never_cache
 
 from .. import JunctionAtlas, Query, QueryError, Unavailable
-from ..query import Ambiguous, RegionTooLarge, configuration
+from ..query import Ambiguous, NoMatch, RegionTooLarge, configuration
 
 log = logging.getLogger(__name__)
 
@@ -135,6 +135,10 @@ def endpoint(fn, method=require_GET):
             return JsonResponse(
                 dict(error=str(exc), code="region_too_large"), status=400
             )
+        except NoMatch as exc:
+            return JsonResponse(
+                dict(error=str(exc), code="no_match", choices=exc.choices), status=400
+            )
         except QueryError as exc:
             return JsonResponse(dict(error=str(exc)), status=400)
         except Unavailable as exc:
@@ -199,6 +203,12 @@ isoform = endpoint(isoform, require_POST)
 def suggest(request):
     params = request.GET
     return atlas(params).suggest(params.get("q", ""))
+
+
+@endpoint
+def resolve(request):
+    params = request.GET
+    return atlas(params).resolve(params.get("q", ""))
 
 
 @endpoint

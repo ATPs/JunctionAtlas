@@ -322,7 +322,7 @@ function renderSuggestions(items) {
 
 const fetchSuggestions = debounce(async () => {
   const q = qInput.value.trim();
-  if (!q || q.includes(':')) {
+  if (!q || isCoordinates(q)) {
     closeSuggestions();
     return;
   }
@@ -338,7 +338,7 @@ const fetchSuggestions = debounce(async () => {
 
 qInput.addEventListener('input', () => {
   const val = qInput.value.trim();
-  if (val && !val.includes(':') && field('mode').value !== 'auto') {
+  if (val && !/[:\s_]\d/.test(val) && field('mode').value !== 'auto') {
     field('mode').value = 'auto';
   }
   fetchSuggestions();
@@ -401,7 +401,7 @@ let navigationId = 0;
 let highlightsProbe;
 const detailHlCache = new Map();
 const DISCOVER_FIELDS = ['order', 'kind', 'badge', 'tier', 'limit'];
-const VIEW_PARAMS = ['novel_mode', 'highlights_order', ...DISCOVER_FIELDS.map(name => `discover_${name}`)];
+const VIEW_PARAMS = ['novel_mode', 'highlights_order', 'comparison_search', ...DISCOVER_FIELDS.map(name => `discover_${name}`)];
 
 function viewParam(name) {
   return new URLSearchParams(location.search).get(name);
@@ -492,6 +492,7 @@ function openGlobalMode(targetMode, options = {}) {
     meta: atlasMeta,
     locusLabel: currentTab === 'evidence' ? active?.key : currentLocusLabel(),
     cid: options.cid || '',
+    search: options.search ?? viewParam('comparison_search') ?? '',
     discover: Object.fromEntries(DISCOVER_FIELDS.map(name => [name, viewParam(`discover_${name}`) || ''])),
     force: options.force,
   });
@@ -501,6 +502,7 @@ function openGlobalMode(targetMode, options = {}) {
     delete base.cid;
     const next = {...base, tab: targetMode};
     if (targetMode === 'comparisons' && options.cid) next.cid = options.cid;
+    if (options.search !== undefined) next.comparison_search = options.search;
     url(next, Boolean(options.replace));
   }
 }
@@ -619,10 +621,11 @@ const globalHub = createGlobalExplorer($('atlas-hub'), {
     delete base.cid;
     const next = {...base, tab: hubTab};
     if (hubTab === 'comparisons' && cid) next.cid = cid;
+    if (hubTab === 'comparisons' && 'search' in filters) next.comparison_search = filters.search;
     if (hubTab === 'discover') {
       for (const name of DISCOVER_FIELDS) if (name in filters) next[`discover_${name}`] = filters[name];
     }
-    url(next);
+    url(next, Boolean(filters.replace));
   },
 });
 
@@ -939,40 +942,14 @@ document.addEventListener('keydown', event => {
   qInput.select();
 });
 
-function promptCoordinateMode(queryText) {
-  const modes = [
-    ['exact', 'Exact junction'],
-    ['contained', 'Contained in region'],
-    ['overlap', 'Overlapping region'],
-  ];
-  $('message').replaceChildren(
-    el(
-      'div',
-      {className: 'ja-alert ja-alert-info'},
-      el('span', null, 'Coordinates detected. Choose how to match '),
-      el('code', null, queryText),
-      el('span', null, ':'),
-      el(
-        'div',
-        {className: 'ja-choice-pills'},
-        ...modes.map(([modeVal, modeLabel]) =>
-          el(
-            'button',
-            {
-              type: 'button',
-              className: 'ja-chip-btn ja-chip-accent',
-              onClick: () => {
-                field('mode').value = modeVal;
-                submit(false, modeVal === 'exact' ? 'evidence' : 'overview');
-              },
-            },
-            modeLabel,
-          ),
-        ),
-      ),
-    ),
-  );
-  field('mode').focus();
+// Loose test for pasted coordinates. The server decides what they mean.
+function isCoordinates(text) {
+  return /^\s*[\w.-]+(?:\s*:\s*|[\s_]+)[\d,]+\s*(?:\.\.|[-–—:_]|\s)\s*[\d,]+/.test(text);
+}
+
+function needsResolving(p) {
+  if (!p.q || !isCoordinates(p.q)) return false;
+  return !p.mode || p.mode === 'auto' || !/^[\w.-]+:[\d,]+[-–][\d,]+(?::?[+.-]| ?\([+.-]\))?$/.test(p.q.trim());
 }
 
 function submit(keep = false, tab = currentTab) {
@@ -983,7 +960,7 @@ function submit(keep = false, tab = currentTab) {
     p.profile = state.query.profile;
   }
   p.q = p.q.trim();
-  if (!p.q.includes(':') && p.mode !== 'auto') {
+  if (!isCoordinates(p.q) && p.mode !== 'auto') {
     p.mode = 'auto';
     field('mode').value = 'auto';
   }
@@ -991,11 +968,6 @@ function submit(keep = false, tab = currentTab) {
     p.pin = active?.key || '';
     if (state.query.transcript) p.transcript = state.query.transcript;
     if (state.query.size) p.size = state.query.size;
-  }
-  if (p.q.includes(':') && p.mode === 'auto') {
-    ++navigationId;
-    promptCoordinateMode(p.q);
-    return;
   }
   p.tab = tab;
   if (tab === 'evidence' && keep) p.section = 'cohort';
@@ -1006,7 +978,7 @@ function submit(keep = false, tab = currentTab) {
 form.onsubmit = event => {
   event.preventDefault();
   const qVal = field('q').value.trim();
-  const nextMode = !qVal.includes(':') ? 'auto' : field('mode').value;
+  const nextMode = !isCoordinates(qVal) ? 'auto' : field('mode').value;
   submit(false, currentTab === 'compare' ? 'compare' : nextMode === 'exact' ? 'evidence' : 'overview');
 };
 
@@ -1315,6 +1287,18 @@ function geneStudies(data) {
   );
 }
 
+// A word that is not a gene is often a tissue, disease, treatment or study.
+function topicLinks(term) {
+  const comparisons = isHumanAssembly() && atlasMeta.available;
+  const browse = `${rootEl.dataset.browse}?${new URLSearchParams({assembly: field('assembly').value, text: term})}`;
+  return el('div', {className: 'ja-alert ja-alert-info'},
+    `Looking for a tissue, disease, treatment or study called “${term}”? `,
+    comparisons ? el('button', {type: 'button', className: 'ja-link', onClick: () => openGlobalMode('comparisons', {search: term})}, 'Search group comparisons →') : null,
+    ' ',
+    el('a', {className: 'ja-link', href: browse}, 'Search studies and samples →'),
+  );
+}
+
 async function load(p, id = ++navigationId) {
   for (const ctrl of queries.values()) ctrl.abort();
   queries.delete('hl-region');
@@ -1343,7 +1327,21 @@ async function load(p, id = ++navigationId) {
     el('div', {className: 'ja-alert ja-alert-loading'}, el('span', {className: 'ja-loading-inline'}, 'Reading splice junctions and cohort evidence…')),
   );
   $('runs').hidden = true;
+  let interval = false;
   try {
+    if (needsResolving(p)) {
+      const target = await request('resolve', {q: p.q});
+      if (id !== navigationId) return;
+      if (target.mode !== 'auto') {
+        const automatic = !p.mode || p.mode === 'auto';
+        interval = automatic && target.mode === 'contained';
+        p = {...p, q: target.q, mode: automatic ? target.mode : p.mode};
+        if (automatic && target.mode === 'exact' && (!p.tab || p.tab === 'overview')) p.tab = 'evidence';
+        field('q').value = p.q;
+        field('mode').value = p.mode;
+        url(p, true);
+      }
+    }
     const params = {...p};
     for (const key of [...VIEW_PARAMS, 'section']) delete params[key];
     const nonSplicingRank = rank => !['prevalent', 'all', 'either'].includes(rank);
@@ -1424,6 +1422,11 @@ async function load(p, id = ++navigationId) {
       syncAtlasUi();
     }
     if (!keepHub) showTab(initialTab, false);
+    if (interval) {
+      $('message').replaceChildren(el('div', {className: 'ja-alert ja-alert-info'},
+        'No junction has exactly these ends, so this shows junctions inside the interval. ',
+        el('button', {type: 'button', className: 'ja-link', onClick: () => navigate({mode: 'overlap', page: 1, pin: ''})}, 'Include junctions that cross its edges →')));
+    }
   } catch (e) {
     if (id !== navigationId) return;
     delete $('results').dataset.loading;
@@ -1431,6 +1434,7 @@ async function load(p, id = ++navigationId) {
     rootEl.classList.remove('ja-inspecting');
     $('results').hidden = true;
     renderFailure($('message'), e);
+    if (e.code === 'no_match') $('message').append(topicLinks(p.q));
     if (p.q && !p.q.includes(':') && e.code === 'region_too_large') {
       try {
         const gene = await request('transcripts', {q: p.q});

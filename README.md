@@ -148,7 +148,8 @@ All routes below are GET requests relative to the application mount.
 
 | Path | Inputs |
 |---|---|
-| `api/v1/suggest/` | q prefix |
+| `api/v1/suggest/` | q prefix. Falls back to names with a typing slip or different punctuation |
+| `api/v1/resolve/` | q coordinates in any common form. Returns the standard form and mode exact or contained |
 | `api/v1/options/` | cohort, field and optional prefix |
 | `api/v1/browse/` | cohort, field (study, tissue, cancer_type or cell_line), text, page and size |
 | `api/v1/project-samples/` | cohort, field, value, optional rail_ids, text (all terms, double quotes for whole phrases), page, size up to 100 and sort (run, title, sample_id or junction_count, default -junction_count) |
@@ -164,7 +165,7 @@ All routes below are GET requests relative to the application mount.
 
 Search `sort` is empty or an optional leading `-` for descending and one of position, length, reference, site_class, runs, runs2, delta, group_count, reads, median, samples, studies, donors or repeated. It orders the full ranked list before paging, breaks ties by coordinate, puts missing values last and leaves counts and the drawn selection unchanged. Run tables and run exports take `sort` as reads, donor_psi, acceptor_psi, gene_share, study, tissue, cancer_type, run or title with the same `-` prefix. The default is reads descending. Names outside these lists return HTTP 400. On the command line write `--sort=-runs`. Each row on a search page carries `top_study` with `label`, `title`, `runs` and `eligible` for the primary cohort's best supported group (tissue for GTEx, cancer type for indexed CCLE, null when the row has no qualifying run): most qualifying runs, then highest fraction of its eligible runs, then label. `detail` returns `usage` with one entry per cohort (`gene`, `min_coverage`, and `median`, `pooled` and `covered` for `donor`, `acceptor` and `gene_share`; null for an unknown strand), study cards and GTEx tissues add the median `donor_psi`, `acceptor_psi` and `gene_share`, and run rows add those ratios and the `donor_total`, `acceptor_total` and `gene_total` read sums. Run rows also add `title`, `attributes`, `sex`, `age` and `cell_line_info` from the sample index. Run exports add the ratios, totals, `title` and `attributes`.
 
-URL-encode plus strand as %2B. JunctionAtlas coordinate searches require an explicit mode of exact, contained or overlap. The page size limit is 200. An empty compare disables the second track. Export streams all matching rows, including dataset, scope, release and query parameters. Access remains subject to the mounted site's authentication rules.
+URL-encode plus strand as %2B. JunctionAtlas coordinate searches require an explicit mode of exact, contained or overlap. Call `resolve/` (or `atlas.resolve(text)`) to choose one. The page size limit is 200. An empty compare disables the second track. Export streams all matching rows, including dataset, scope, release and query parameters. Access remains subject to the mounted site's authentication rules.
 
 See `help/#api` for live examples and the supported subset of [Snaptron queries](https://github.com/ChristopherWilks/snaptron/blob/7cda3398a8adf445aafaf1a3940183ec1279a731/docs/source/wsi.rst). The compilation endpoints default to TSV, overlap and native coordinates, including mm10 for srav1m. Request `assembly=mm39` for projected mouse junctions. Limit is 1–10,000 rows, default 1,000. Sample filters require positive support but preserve source-wide summary statistics. For counts restricted to a cohort, use the JunctionAtlas endpoints.
 

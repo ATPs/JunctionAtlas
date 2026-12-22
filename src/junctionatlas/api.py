@@ -17,6 +17,8 @@ from .query import (
     Unavailable,
     resolve_config,
     junction_key,
+    normalize_coordinates,
+    parse_region,
     parse_sort,
     validate_filter,
     MAX_SELECTED_RUNS,
@@ -209,6 +211,47 @@ class JunctionAtlas:
         from .analysis.serving import to_tsv
 
         return to_tsv(self.highlights(view, **filters))
+
+    def resolve(self, text):
+        """Decide how to search pasted coordinates.
+
+        Returns the coordinates in standard form with mode exact when that intron
+        is in the reference or was observed, and contained for any other interval.
+        Text that is not a pair of coordinates keeps mode auto.
+        """
+        text = str(text).strip()
+        if not 1 <= len(text) <= 160:
+            raise QueryError("Enter a gene, transcript or genomic region.")
+        key = normalize_coordinates(text)
+        if key is None:
+            return dict(q=text, mode="auto")
+        loc = parse_region(key)
+        strand = [loc["strand"]] if loc["strand"] in ("+", "-") else ["+", "-"]
+        ends = [loc["chrom"], loc["lo"], loc["hi"], strand]
+        with self._connection() as (c, _):
+            found = c.execute(
+                """SELECT 1 FROM introns WHERE chrom=? AND lo=? AND hi=?
+                   AND strand IN (SELECT unnest(?)) LIMIT 1""",
+                ends,
+            ).fetchone()
+            datasets = [
+                name
+                for (name,) in c.execute("SELECT dataset FROM sources ORDER BY dataset").fetchall()
+                if name in ("srav3h", "gtexv2", "srav1m")
+            ]
+            for dataset in datasets:
+                if found:
+                    break
+                try:
+                    path = source.files(c, self.config, dataset, loc["chrom"])["junction"]
+                except QueryError:  # A contig without projected junctions.
+                    continue
+                found = c.execute(
+                    """SELECT 1 FROM read_parquet(?) WHERE chromosome=? AND start=?
+                       AND "end"=? AND (strand IN (SELECT unnest(?)) OR ?) LIMIT 1""",
+                    [path, *ends, not loc["strand"]],
+                ).fetchone()
+        return dict(q=key, mode="exact" if found else "contained")
 
     def suggest(self, prefix):
         with self._connection() as (c, _):

@@ -40,7 +40,7 @@
           <tr><td>Overlapping region</td><td><a href="{{ root }}?q=chr8%3A79613930-79613950&amp;mode=overlap">chr8:79613930-79613950</a></td><td>Any part of the intron intersects the interval, including a junction spanning it.</td></tr>
         </tbody>
       </table>
-      <p>Coordinates without a strand or mode ask which match to use. The example chips mark each search kind: <strong>junction</strong> for an exact pair and <strong>region</strong> for an interval. If an exact pair is absent from every selected source, Junction evidence says so and offers the junctions overlapping that intron, a padded region or the whole host gene.</p>
+      <p>Paste coordinates in most common forms, with spaces, tabs, underscores or thousands separators, and in either order. The search opens the junction with exactly those ends when one exists. Otherwise it shows the junctions inside the interval. A misspelled gene name offers the closest matches. The example chips mark each search kind: <strong>junction</strong> for an exact pair and <strong>region</strong> for an interval. If an exact pair is absent from every selected source, Junction evidence says so and offers the junctions overlapping that intron, a padded region or the whole host gene.</p>
       <h3>Converting from a transcript or BED file</h3>
       <p>Coordinates are 1-based and inclusive on the intron. For consecutive exons ending at 100 and starting at 201, enter 101–200. A BED interval for that intron is [100, 200). Add one to its start and keep its end. For BED12, first derive the gaps between adjacent exon blocks. Enter genomic coordinates in ascending order on both strands. The high coordinate is the donor on the minus strand.</p>
       <h2 id="mouse">Which mouse assembly should I use?</h2>

@@ -24,6 +24,14 @@ class Ambiguous(QueryError):
         self.choices = choices
 
 
+class NoMatch(QueryError):
+    """No gene has this name. choices holds the closest names, which can be empty."""
+
+    def __init__(self, message, choices=()):
+        super().__init__(message)
+        self.choices = list(choices)
+
+
 def configuration(path):
     if not path:
         raise Unavailable("Set JUNCTIONATLAS_CONFIG or pass a TOML path.")
@@ -115,6 +123,39 @@ def parse_region(value):
     if not 1 <= lo <= hi <= 4294967295:
         raise QueryError("Expected 1 ≤ start ≤ end within unsigned 32-bit coordinates.")
     return dict(chrom=chrom, lo=lo, hi=hi, strand=strand or suffix or "")
+
+
+def normalize_coordinates(value):
+    """Rewrite pasted coordinates as chr8:100-200:+, or return None for other text.
+
+    Accepts spaces, tabs, underscores, colons or .. between the parts, and either
+    order of the two positions. A missing colon requires a chromosome name, so
+    gene names with numbers are left alone.
+    """
+    match = re.fullmatch(
+        r"([A-Za-z0-9_.-]+?)(\s*:\s*|[\s_]+)([0-9,]+)\s*(?:\.\.|[-–—:_]|\s)\s*([0-9,]+)"
+        r"(?:[\s:_]*\(?([+.\-−])\)?)?",
+        value.strip(),
+    )
+    if not match:
+        return None
+    chrom, separator, start, end, strand = match.groups()
+    if ":" not in separator and not re.fullmatch(
+        r"chr\w+|[0-9]{1,2}|X|Y|MT?", chrom, re.I
+    ):
+        return None
+    if re.fullmatch(r"(?:chr)?MT", chrom, re.I):
+        chrom = "chrM"
+    if any(
+        "," in part and not re.fullmatch(r"[0-9]{1,3}(?:,[0-9]{3})+", part)
+        for part in (start, end)
+    ):
+        return None
+    first, second = (int(part.replace(",", "")) for part in (start, end))
+    lo, hi = sorted((first, second))
+    text = f"{chrom}:{lo}-{hi}" + (f":{strand.replace('−', '-')}" if strand else "")
+    loc = parse_region(text)
+    return f"{loc['chrom']}:{lo}-{hi}" + (f":{loc['strand']}" if loc["strand"] else "")
 
 
 def bed_interval(lo, hi):

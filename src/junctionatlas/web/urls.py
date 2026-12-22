@@ -20,6 +20,7 @@ urlpatterns = [
         name="compilation",
     ),
     path("api/v1/suggest/", views.suggest, name="suggest"),
+    path("api/v1/resolve/", views.resolve, name="resolve"),
     path("api/v1/options/", views.options, name="options"),
     path("api/v1/search/", views.search, name="search"),
     path("api/v1/detail/", views.detail, name="detail"),

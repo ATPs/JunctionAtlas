@@ -6,7 +6,7 @@ import test_build
 
 from junctionatlas import JunctionAtlas, Query, QueryError
 from junctionatlas.discovery import search_options
-from junctionatlas.query import parse_region, bed_interval
+from junctionatlas.query import NoMatch, bed_interval, normalize_coordinates, parse_region
 from junctionatlas.ranking import rank
 from junctionatlas.snaptron import query as compilation
 
@@ -36,6 +36,35 @@ class QueryTests(unittest.TestCase):
                 parse_region(value)
         self.assertEqual(self.atlas.region("chr1:25-29")["total"], 0)
         self.assertEqual(self.atlas.region("chr1:25-29", mode="overlap")["total"], 1)
+
+    def test_pasted_coordinates(self):
+        for value in (
+            "chr8:100-200:+", "8:100-200 (+)", "chr8 100 200 +", "chr8\t100\t200\t+",
+            "chr8_100_200_+", "chr8:100:200:+", "chr8:100..200(+)", "chr8:200-100 (+)",
+        ):
+            self.assertEqual(normalize_coordinates(value), "chr8:100-200:+", value)
+        self.assertEqual(normalize_coordinates("MT 1,000 2,000"), "chrM:1000-2000")
+        self.assertEqual(normalize_coordinates("chr8:100-200:−"), "chr8:100-200:-")
+        for value in ("STMN2", "NM_007029", "HLA-A 1 2", "chr1:1,1-50", "TDP-43", "ENSG000001.2"):
+            self.assertIsNone(normalize_coordinates(value), value)
+
+    def test_resolve_finds_junctions_before_intervals(self):
+        self.assertEqual(self.atlas.resolve("1 21 39 -"), dict(q="chr1:21-39:-", mode="exact"))
+        self.assertEqual(self.atlas.resolve("chr1:21-39")["mode"], "exact")
+        self.assertEqual(self.atlas.resolve("chr1:1-45")["mode"], "contained")
+        self.assertEqual(self.atlas.resolve("ABC"), dict(q="ABC", mode="auto"))
+        self.assertEqual(self.atlas.region("chr1 25 29", mode="overlap")["total"], 1)
+
+    def test_names_with_slips(self):
+        self.assertEqual(self.atlas.gene("old-1")["location"]["symbol"], "ABC")
+        self.assertEqual(self.atlas.suggest("oldd1")[0]["symbol"], "ABC")
+        with self.assertRaises(NoMatch) as caught:
+            self.atlas.gene("acb")
+        self.assertEqual(caught.exception.choices[0]["symbol"], "ABC")
+        with self.assertRaisesRegex(NoMatch, "ENSG000001.*without the version"):
+            self.atlas.gene("ENSG000001.99")
+        with self.assertRaisesRegex(NoMatch, "RefSeq"):
+            self.atlas.gene("NM_007029.4")
 
     def test_alias_transcript_and_reference_strand(self):
         for term in ["old1", "ENSG000001", "ENST000001.2"]:

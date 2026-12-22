@@ -1681,7 +1681,11 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     };
     if (!paged) rows = sortLocal(rows, regSort, getters);
 
-    const searchRegistry = debounce(() => { regPage = 1; loadRegistry(); }, 220);
+    const searchRegistry = debounce(() => {
+      regPage = 1;
+      onStateChange?.({tab: 'comparisons', cid: activeCid, search: regQuery.trim(), replace: true});
+      loadRegistry();
+    }, 220);
     const searchInput = el('input', {
       type: 'search',
       className: 'ja-hl-reg-search',
@@ -2156,6 +2160,13 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       mode = nextMode === 'comparisons' ? 'comparisons' : 'discover';
       if (mode === 'discover' && options.discover) restoreDiscover(options.discover);
       container.hidden = false;
+      if (mode === 'comparisons' && options.search !== undefined && options.search !== regQuery) {
+        regQuery = options.search;
+        regPage = 1;
+        regData = null;
+        regCtrl?.abort();
+        regCtrl = null;
+      }
       if (mode === 'comparisons' && options.cid) {
         openComparison(options.cid, {remember: false, force: options.force});
         return;
