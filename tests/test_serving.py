@@ -251,6 +251,37 @@ def test_comparison_registry(example):
     assert data["definition"] is None and data["rows"] == []
 
 
+def test_registry_linked_names_deduped_and_filtered(tmp_path):
+    import duckdb
+    from junctionatlas.analysis import serving
+
+    c = duckdb.connect()
+    c.execute("CREATE TABLE genes AS SELECT 'g1' gene_id, 'TARDBP' symbol")
+    c.execute("CREATE TABLE aliases AS SELECT 'g1' gene_id, 'TDP-43' alias")
+    path = tmp_path / "comparisons.parquet"
+    c.execute(f"""COPY (SELECT 1 cid, 'SRP1' study, 'disease' field, 'independent' method,
+        'TARDBP loss' arm_a, 'control' arm_b, 'donor' unit, 'unpaired' design, 'srav3h' source,
+        5 results, 'bulk' strategy, '' eligibility_note, 3 n_a_units, 3 n_b_units, 0 n_matched,
+        1 tested, 1 large_effects) TO '{path}'""")
+    repeated = serving._registry(c, path, serving.HighlightQuery(view="registry", q="TDP-43 TDP-43"), True)
+    assert repeated["total"] == 1 and repeated["linked_names"] == ["TARDBP"]
+    excluded = serving._registry(c, path, serving.HighlightQuery(view="registry", q="TDP-43 nomatch"), True)
+    assert excluded["total"] == 0 and excluded["linked_names"] == []
+
+
+def test_to_tsv_does_not_mutate_start_payload():
+    from junctionatlas.analysis import serving
+
+    payload = dict(
+        view="start", scope="global", analysis="atlas3", reference="r", snapshot="s",
+        rare_model="m", headline_model="h",
+        rows=[{**dict.fromkeys(serving.CURRENT_COLUMNS["start"]), "reasons": [dict(kind="protein", text="Effect.")]}],
+    )
+    text = serving.to_tsv(payload)
+    assert serving.to_tsv(payload) == text
+    assert isinstance(payload["rows"][0]["reasons"], list)
+
+
 def test_region_covers_the_largest_genes(example):
     # DMD and RBFOX1 span more than 2 Mb, the limit of a live cohort query.
     atlas, _, _ = example

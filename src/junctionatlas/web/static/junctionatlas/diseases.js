@@ -38,7 +38,9 @@ export function byDisease(rows) {
 
 /* genes: also match the leading genes, which suits filtering but not a search for a disease. */
 export function matchDiseases(rows, text, genes = true) {
+  if (!String(text || '').trim()) return byDisease(rows);
   const words = simple(text).split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
   return byDisease(rows).filter(item => {
     const names = simple([item.label, item.disease, ...item.groups.flatMap(g => [g.group, ...(genes ? g.top_genes || [] : [])])].join(' '));
     return words.every(word => names.includes(word));
@@ -61,7 +63,7 @@ function diseaseItem(item, open) {
   const lead = item.groups[0];
   return el('li', {className: 'ja-topic-item'},
     el('div', null, diseaseLink(item.disease, item.label, open), ' ',
-      el('span', {className: 'ja-muted'}, lead.genes ? plural(lead.genes, 'gene') : 'nothing repeats')),
+      el('span', {className: 'ja-muted'}, lead.genes ? plural(lead.genes, 'gene') : lead.junctions ? plural(lead.junctions, 'junction') : 'nothing repeats')),
     el('div', {className: 'ja-topic-genes'}, item.groups.map(g => `${g.group} (${plural(g.studies, 'study', 'studies')})`).join(' · ')),
     lead.top_genes?.length ? el('div', {className: 'ja-topic-genes'}, lead.top_genes.join(', ')) : null);
 }
@@ -69,7 +71,7 @@ function diseaseItem(item, open) {
 export function diseasePreview(rows, open) {
   const lead = ['psoriasis', 'liver_cancer', 'tb', 'colorectal_cancer', 'cll', 'lung_cancer', 'lupus', 'prostate_cancer'];
   const items = byDisease(rows);
-  const chosen = lead.map(name => items.find(item => item.disease === name && item.groups[0].genes)).filter(Boolean);
+  const chosen = lead.map(name => items.find(item => item.disease === name && item.groups[0].junctions)).filter(Boolean);
   if (!chosen.length) return null;
   return el('section', {className: 'ja-home-topics'},
     el('h2', null, 'Splicing changes in disease'),
@@ -159,8 +161,8 @@ export function diseasesPage(container, {api, params, open, ...actions}) {
     const draw = () => {
       const text = input.value.trim();
       const found = matchDiseases(rows, text);
-      const full = found.filter(item => item.groups[0].genes);
-      const empty = found.filter(item => !item.groups[0].genes);
+      const full = found.filter(item => item.groups[0].junctions);
+      const empty = found.filter(item => !item.groups[0].junctions);
       results.replaceChildren(...[
         full.length ? el('ul', {className: 'ja-topic-list'}, ...full.map(item => diseaseItem(item, open))) : null,
         empty.length ? el('details', {className: 'ja-topic-empty', open: !full.length},
@@ -189,6 +191,7 @@ export function diseasesPage(container, {api, params, open, ...actions}) {
     const back = el('p', null, el('button', {type: 'button', className: 'ja-link', onClick: () => open({assembly: 'GRCh38', tab: 'diseases'})}, '← All diseases'));
     if (!data.definition) return show(back, el('h2', null, 'Disease not found'), el('p', null, 'This disease is not in the current release.'));
     const {definition: d, studies, rows} = data;
+    const hasFindings = d.junctions > 0;
     const filter = el('input', {type: 'search', value: gene, maxLength: 64, placeholder: 'Gene symbol', 'aria-label': 'Show one gene'});
     const rareBox = el('input', {type: 'checkbox', checked: Boolean(rare), onChange: () => here({rare: rareBox.checked ? 'yes' : ''})});
     show(
@@ -197,24 +200,26 @@ export function diseasesPage(container, {api, params, open, ...actions}) {
         el('div', null, el('h2', null, d.label),
           el('p', null, `${d.group}: `, d.genes
             ? `${plural(d.genes, 'gene has', 'genes have')} a junction that changes in the same direction across ${plural(d.studies, 'study', 'studies')}, including ${plural(d.novel, 'novel junction')}.`
-            : `no junction changes in the same direction across these ${plural(d.studies, 'study', 'studies')} more often than expected by chance.`,
+            : hasFindings
+              ? `${plural(d.junctions, 'junction changes', 'junctions change')} in the same direction across ${plural(d.studies, 'study', 'studies')}, outside annotated genes.`
+              : `no junction changes in the same direction across these ${plural(d.studies, 'study', 'studies')} more often than expected by chance.`,
           ` ${MATERIAL[d.material] ? `${MATERIAL[d.material]}. ` : ''}${fmt(d.n_case)} cases and ${fmt(d.n_control)} controls.`)),
-        d.genes ? el('a', {className: 'ja-pill-link', href: highlightsTsvUrl(api, {...request, limit: 250})}, 'TSV') : null),
+        hasFindings ? el('a', {className: 'ja-pill-link', href: highlightsTsvUrl(api, {...request, limit: 250})}, 'TSV') : null),
       d.groups.length > 1 ? el('div', {className: 'ja-topic-controls'}, el('span', {className: 'ja-muted'}, 'Tissue'),
         el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Tissue'}, ...d.groups.map(g =>
-          el('button', {type: 'button', className: 'ja-seg-btn', 'aria-pressed': String(g.group === d.group), title: `${plural(g.studies, 'study', 'studies')}, ${plural(g.genes, 'gene')}`, onClick: () => here({tissue: g.group, gene: ''})}, g.group)))) : null,
-      d.studies === 2 && d.genes ? el('p', {className: 'ja-alert ja-alert-info'}, 'Only two studies cover this tissue, so treat these as leads.') : null,
-      d.genes ? el('div', {className: 'ja-topic-controls'},
+          el('button', {type: 'button', className: 'ja-seg-btn', 'aria-pressed': String(g.group === d.group), title: `${plural(g.studies, 'study', 'studies')}, ${g.genes ? plural(g.genes, 'gene') : plural(g.junctions, 'junction')}`, onClick: () => here({tissue: g.group, gene: ''})}, g.group)))) : null,
+      d.studies === 2 && hasFindings ? el('p', {className: 'ja-alert ja-alert-info'}, 'Only two studies cover this tissue, so treat these as leads.') : null,
+      hasFindings ? el('div', {className: 'ja-topic-controls'},
         el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Known or novel junctions'},
           ...[['', 'All'], ['known', 'Known'], ['novel', 'Novel']].map(([value, label]) =>
             el('button', {type: 'button', className: 'ja-seg-btn', 'aria-pressed': String(kind === value), onClick: () => here({kind: value})}, label))),
         el('label', {className: 'ja-check', title: 'Found in at most 1% of GTEx samples'}, rareBox, ' Rare in healthy tissue'),
         el('form', {onSubmit: event => { event.preventDefault(); here({gene: filter.value.trim()}); }}, filter, el('button', {type: 'submit', className: 'ja-btn-soft'}, 'Show gene')),
         gene ? el('button', {type: 'button', className: 'ja-link', onClick: () => here({gene: ''})}, 'Show all genes') : null) : null,
-      d.genes ? rows.length
+      hasFindings ? rows.length
         ? junctionTable(data, gene, {...actions, onGene: symbol => here({gene: symbol})})
         : el('p', null, `No ${rare ? 'rare ' : ''}${kind ? `${kind} ` : ''}junction${gene ? ` in ${gene}` : ''} is listed here.`) : null,
-      d.genes ? el('p', {className: 'ja-muted'},
+      hasFindings ? el('p', {className: 'ja-muted'},
         'Changes are percentage points of the reads at a shared splice site, patients minus controls. ',
         studies.length > COLUMNS_LIMIT
           ? 'Each bar is one study, in the order of the table below, and a gap means too few reads. Point at a bar for its value. '

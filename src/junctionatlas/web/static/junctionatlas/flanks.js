@@ -30,6 +30,7 @@ export function flankTool(key, request) {
         el('ul', null, side('Before the junction', data.upstream), side('After the junction', data.downstream)),
         el('p', {className: 'ja-muted'}, 'Reference genome sequence in transcript direction, 5′ to 3′. It contains no sample variants. Check primers for other matches in the genome before ordering.'));
     } catch (error) {
+      if (error.name === 'AbortError') return;
       renderFailure(panel, error);
     }
   }

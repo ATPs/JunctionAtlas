@@ -32,8 +32,9 @@ export function loadTopics(api) {
 
 // Words match a topic name, a gene alias or a leading gene. Punctuation is ignored.
 export function matchTopics(rows, text) {
+  if (!String(text || '').trim()) return rows;
   const words = simple(text).split(/\s+/).filter(Boolean);
-  if (!words.length) return rows;
+  if (!words.length) return [];
   return rows.filter(row => {
     const names = simple([row.label, row.aliases, ...(row.top_genes || []), ...(row.top_novel || [])].join(' '));
     return words.every(word => names.includes(word));
@@ -56,23 +57,24 @@ const studyCount = n => `${fmt(n)} ${n === 1 ? 'study' : 'studies'}`;
 
 function topicItem(row, open) {
   const genes = row.top_genes || [];
+  const count = row.genes ? `${fmt(row.genes)} ${row.genes === 1 ? 'gene' : 'genes'}` : `${fmt(row.junctions)} ${row.junctions === 1 ? 'junction' : 'junctions'}`;
   return el('li', {className: 'ja-topic-item'},
     el('div', null, topicLink(row, open), ' ',
-      el('span', {className: 'ja-muted'}, `${studyCount(row.studies)} · ${fmt(row.genes)} ${row.genes === 1 ? 'gene' : 'genes'}`)),
+      el('span', {className: 'ja-muted'}, `${studyCount(row.studies)} · ${count}`)),
     genes.length ? el('div', {className: 'ja-topic-genes'}, genes.join(', ')) : null);
 }
 
 /* The home page shows a few topics of each kind, so visitors see what repeats. */
 export function topicPreview(rows, open) {
   const lead = ['loss_TARDBP', 'loss_PTBP1', 'splicing_factor_mutant', 'hypoxia', 'p53_activation', 'ifng'];
-  const chosen = lead.map(name => rows.find(row => row.topic === name && row.genes)).filter(Boolean);
+  const chosen = lead.map(name => rows.find(row => row.topic === name && row.junctions)).filter(Boolean);
   if (!chosen.length) return null;
   return el('section', {className: 'ja-home-topics'},
     el('h2', null, 'Changes that repeat across studies'),
     el('p', {className: 'ja-muted'}, 'Each topic compares independent studies of one question and lists the genes with a junction that changes the same way.'),
     el('ul', {className: 'ja-topic-list'}, ...chosen.map(row => topicItem(row, open))),
     el('p', null, el('a', {className: 'ja-link', href: '?assembly=GRCh38&tab=topics', onClick: event => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       open({assembly: 'GRCh38', tab: 'topics'});
     }}, `See all ${fmt(rows.length)} topics →`)));
@@ -136,7 +138,7 @@ function junctionTable(data, gene, actions) {
         row.copies ? el('small', {className: 'ja-muted ja-hl-block-sub', title: 'This gene has near-identical copies, so reads can align to the wrong one.'}, 'Similar copies exist') : null),
       el('td', {className: 'ja-left'},
         el('button', {type: 'button', className: 'ja-link ja-mono', title: 'Open the evidence for this junction', onClick: () => actions.onInspect(row)}, `${row.chrom}:${pos(row)}`),
-        el('small', {className: 'ja-muted ja-hl-block-sub'}, row.known ? 'Known junction' : 'Novel junction', !gene && row.others ? [' · ',
+        el('small', {className: 'ja-muted ja-hl-block-sub'}, row.known ? 'Known junction' : 'Novel junction', !gene && row.others && row.symbol ? [' · ',
           el('button', {type: 'button', className: 'ja-link', onClick: () => actions.onGene(row.symbol)}, `${fmt(row.others)} more in ${row.symbol}`)] : null)),
       el('td', {className: 'ja-left'}, row.rising ? '▲ Used more' : '▼ Used less', el('small', {className: 'ja-muted ja-hl-block-sub'}, `${Math.round(row.size * 100)} points on average`)),
       el('td', {className: 'ja-left'}, el('strong', null, `${row.agree} of ${row.covered ?? studies.length}`), row.opposite ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${row.opposite} opposite`) : null),
@@ -172,13 +174,13 @@ export function topicsPage(container, {api, params, open, ...actions}) {
     const draw = () => {
       const text = input.value.trim();
       const found = matchTopics(rows, text);
-      const full = found.filter(row => row.genes);
-      const empty = found.filter(row => !row.genes);
+      const full = found.filter(row => row.junctions);
+      const empty = found.filter(row => !row.junctions);
       results.replaceChildren(...[
         text ? el('p', null, found.length ? 'Looking for a tissue or a single study? ' : `No topic matches “${text}”. `,
           el('button', {type: 'button', className: 'ja-link', onClick: () => actions.onSearchComparisons(text)}, `Search group comparisons for “${text}” →`)) : null,
         ...KINDS.map(([kind, title]) => {
-          const members = full.filter(row => row.kind === kind).sort((a, b) => b.genes - a.genes);
+          const members = full.filter(row => row.kind === kind).sort((a, b) => (b.genes - a.genes) || (b.junctions - a.junctions));
           return members.length ? el('section', null, el('h3', null, title), el('ul', {className: 'ja-topic-list'}, ...members.map(row => topicItem(row, open)))) : null;
         }),
         empty.length ? el('details', {className: 'ja-topic-empty', open: !full.length},
@@ -204,25 +206,28 @@ export function topicsPage(container, {api, params, open, ...actions}) {
     const back = el('p', null, el('button', {type: 'button', className: 'ja-link', onClick: () => open({assembly: 'GRCh38', tab: 'topics'})}, '← All topics'));
     if (!data.definition) return show(back, el('h2', null, 'Topic not found'), el('p', null, 'This topic is not in the current release.'));
     const {definition: topic, studies, rows} = data;
+    const hasFindings = topic.junctions > 0;
     const filter = el('input', {type: 'search', value: gene, maxLength: 64, placeholder: 'Gene symbol', 'aria-label': 'Show one gene'});
     show(
       back,
       el('div', {className: 'ja-bar'},
         el('div', null, el('h2', null, topic.label),
           el('p', null, topic.genes
-            ? `${fmt(topic.genes)} ${topic.genes === 1 ? 'gene has' : 'genes have'} a junction that changes the same way across ${studyCount(topic.studies)}, including ${fmt(topic.novel)} novel junctions.`
-            : `No junction changes the same way across these ${studyCount(topic.studies)} more often than expected by chance.`)),
-        topic.genes ? el('a', {className: 'ja-pill-link', href: highlightsTsvUrl(api, {...request, limit: 250})}, 'TSV') : null),
-      topic.genes ? el('div', {className: 'ja-topic-controls'},
+            ? `${fmt(topic.genes)} ${topic.genes === 1 ? 'gene has' : 'genes have'} a junction that changes the same way across ${studyCount(topic.studies)}, including ${fmt(topic.novel)} novel ${topic.novel === 1 ? 'junction' : 'junctions'}.`
+            : hasFindings
+              ? `${fmt(topic.junctions)} ${topic.junctions === 1 ? 'junction changes' : 'junctions change'} the same way across ${studyCount(topic.studies)}, outside annotated genes.`
+              : `No junction changes the same way across these ${studyCount(topic.studies)} more often than expected by chance.`)),
+        hasFindings ? el('a', {className: 'ja-pill-link', href: highlightsTsvUrl(api, {...request, limit: 250})}, 'TSV') : null),
+      hasFindings ? el('div', {className: 'ja-topic-controls'},
         el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Known or novel junctions'},
           ...[['', 'All'], ['known', 'Known'], ['novel', 'Novel']].map(([value, label]) =>
             el('button', {type: 'button', className: 'ja-seg-btn', 'aria-pressed': String(kind === value), onClick: () => here({topic_kind: value})}, label))),
         el('form', {onSubmit: event => { event.preventDefault(); here({topic_gene: filter.value.trim()}); }}, filter, el('button', {type: 'submit', className: 'ja-btn-soft'}, 'Show gene')),
         gene ? el('button', {type: 'button', className: 'ja-link', onClick: () => here({topic_gene: ''})}, 'Show all genes') : null) : null,
-      topic.genes ? rows.length
+      hasFindings ? rows.length
         ? junctionTable(data, gene, {...actions, onGene: symbol => here({topic_gene: symbol})})
         : el('p', null, gene ? `No junction in ${gene} repeats in this topic.` : `No ${kind} junction repeats in this topic.`) : null,
-      topic.genes ? el('p', {className: 'ja-muted'},
+      hasFindings ? el('p', {className: 'ja-muted'},
         'Changes are percentage points of the reads at a shared splice site, case group minus comparison group. A study counts when both groups have at least 3 covered samples and the change is at least 10 points. ', rows[0]?.covered != null
           ? 'A dot means too few samples with enough reads. '
           : 'A dot means that the change was below 5 points or that there were too few samples. This release does not tell these apart. ',

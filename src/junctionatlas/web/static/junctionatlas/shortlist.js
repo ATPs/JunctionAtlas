@@ -78,7 +78,7 @@ export function shortlistPage(container, {api, shared, onInspect, onOpenGene}) {
   async function draw() {
     controller?.abort();
     const request = controller = new AbortController();
-    const keys = shared || shortlist();
+    const keys = shared ? [...new Set(shared.filter(Boolean))] : shortlist();
     const title = shared ? 'Shared shortlist' : 'Your shortlist';
     if (!keys.length) {
       container.replaceChildren(el('section', {className: 'ja-card-surface'},

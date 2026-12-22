@@ -150,14 +150,17 @@ def describe(hit):
 
 
 def flatten(payload):
-    """Rows for a table export, with one readable entry per study."""
+    """Return formatted rows for a table export without mutating payload."""
     if payload["view"] == "diseases":
-        for row in payload["rows"]:
-            row["top_genes"] = ",".join(row["top_genes"] or [])
-        return
+        return [{**row, "top_genes": ",".join(row["top_genes"] or [])} for row in payload["rows"]]
     names = [study["study"] for study in payload["studies"]]
-    for row in payload["rows"]:
-        row["changes"] = ";".join(
-            f"{name}={'NA' if c is None else format(c['change'], '+.3f')}"
-            for name, c in zip(names, row["changes"])
-        )
+    return [
+        {
+            **row,
+            "changes": ";".join(
+                f"{name}={'NA' if c is None else format(c['change'], '+.3f')}"
+                for name, c in zip(names, row["changes"])
+            ),
+        }
+        for row in payload["rows"]
+    ]

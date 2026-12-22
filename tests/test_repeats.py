@@ -102,9 +102,20 @@ def test_topic_tsv_names_each_study(web):
         view="topic", scope="global", analysis="atlas3", reference="r", snapshot="s",
         rare_model="m", **topic(web),
     )
-    header, first = serving.to_tsv(payload).splitlines()[:2]
+    text = serving.to_tsv(payload)
+    assert serving.to_tsv(payload) == text
+    assert isinstance(payload["rows"][0]["changes"], list)
+    header, first = text.splitlines()[:2]
     row = dict(zip(header.split("\t"), first.split("\t")))
     assert row["changes"] == "S0=+0.500;S1=NA;S2=+0.412" and row["symbol"] == "X"
+
+    index_payload = dict(
+        view="topics", scope="global", analysis="atlas3", reference="r", snapshot="s",
+        rare_model="m", **repeats.index(duckdb.connect(), web, serving._rows),
+    )
+    index_text = serving.to_tsv(index_payload)
+    assert serving.to_tsv(index_payload) == index_text
+    assert [row["top_genes"] for row in index_payload["rows"]] == [None, ["X"], ["X"]]
 
 
 @pytest.mark.skipif(

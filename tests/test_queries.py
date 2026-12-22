@@ -51,9 +51,38 @@ class QueryTests(unittest.TestCase):
     def test_resolve_finds_junctions_before_intervals(self):
         self.assertEqual(self.atlas.resolve("1 21 39 -"), dict(q="chr1:21-39:-", mode="exact"))
         self.assertEqual(self.atlas.resolve("chr1:21-39")["mode"], "exact")
+        self.assertEqual(self.atlas.resolve("chr1:21-39:."), dict(q="chr1:21-39:.", mode="contained"))
         self.assertEqual(self.atlas.resolve("chr1:1-45")["mode"], "contained")
         self.assertEqual(self.atlas.resolve("ABC"), dict(q="ABC", mode="auto"))
         self.assertEqual(self.atlas.region("chr1 25 29", mode="overlap")["total"], 1)
+
+    def test_resolve_unstranded_junction(self):
+        import duckdb
+        import test_build
+        from junctionatlas import source
+
+        fixture = test_build.CatalogBuildTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        test_build.build(fixture.config)
+        atlas = JunctionAtlas(fixture.config)
+        with atlas._connection() as (c, _):
+            jpath = source.files(c, fixture.config, "srav3h", "chr1")["junction"]
+        duckdb.execute(
+            f"""CREATE TABLE j AS SELECT * FROM read_parquet('{jpath}');
+                INSERT INTO j VALUES (999::UINTEGER, 'chr1', 11::UINTEGER, 19::UINTEGER, 9::UINTEGER, '?', 0::UTINYINT, 'NN', 'NN', '0', '0', 1::UINTEGER, 1::UINTEGER, 1::DECIMAL(18,3), 1::DECIMAL(18,1), 1::UTINYINT);
+                COPY j TO '{jpath}' (FORMAT PARQUET);"""
+        )
+        # Update expected file size in junction_files so source.files validation passes.
+        size = os.path.getsize(jpath)
+        with duckdb.connect(fixture.config["catalog"]) as c:
+            c.execute(
+                "UPDATE junction_files SET bytes=? WHERE dataset='srav3h' AND chrom='chr1' AND read_group='junction'",
+                [size],
+            )
+        self.assertEqual(atlas.resolve("chr1:11-19:."), dict(q="chr1:11-19:.", mode="exact"))
+        self.assertEqual(atlas.resolve("chr1:11-19"), dict(q="chr1:11-19", mode="exact"))
+        self.assertEqual(atlas.resolve("chr1:11-19:+"), dict(q="chr1:11-19:+", mode="contained"))
 
     def test_names_with_slips(self):
         self.assertEqual(self.atlas.gene("old-1")["location"]["symbol"], "ABC")

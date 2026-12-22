@@ -49,6 +49,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         diseases=[
             dict(disease="psoriasis", label="Psoriasis", group="Skin", mean=0.4, covered=2, agree=2, listed=True),
             dict(disease="als", label="ALS", group="Brain", mean=-0.01, covered=2, agree=0, listed=False),
+            dict(disease="ms", label="MS", group="Blood", mean=-0.002, covered=2, agree=0, listed=False),
         ],
         organs=dict(site="donor", text="Highest in brain (80–90%), lowest in liver (5%).", organs=[
             dict(organ="Brain", low=0.8, high=0.9, detected=70, eligible=80, tissues=[
@@ -56,6 +57,9 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                 dict(label="Brain - Amygdala", mean=0.8, covered=20)]),
             dict(organ="Liver", low=0.05, high=0.05, detected=10, eligible=50,
                  tissues=[dict(label="Liver", mean=0.05, covered=40)]),
+            dict(organ="Testis", low=0.0, high=0.003, detected=1, eligible=50, tissues=[
+                dict(label="Testis - A", mean=0.0, covered=20),
+                dict(label="Testis - B", mean=0.003, covered=20)]),
         ]),
         abundance=[
             dict(study="SRP-A", label="Treated", unit="sample", eligible=10, detected=4,
@@ -121,19 +125,24 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                 elif query["view"] in ("topics", "topic"):
                     index = dict(topic="loss_BETA", kind="gene", label="BETA loss", aliases="B-52",
                                  studies=2, genes=1, junctions=1, novel=1, top_genes=["ALPHA"], top_novel=[])
-                    quiet = {**index, "topic": "quiet", "label": "Quiet", "aliases": "", "genes": 0, "top_genes": []}
+                    quiet = {**index, "topic": "quiet", "label": "Quiet", "aliases": "",
+                             "genes": 0, "junctions": 0, "novel": 0, "top_genes": []}
                     study = dict(study="S1", cid="7", sign=1, case_label="siBETA", control_label="siCtrl",
                                  n_case=3, n_control=3, review="")
                     hit = {**row, "site": "donor", "rising": True, "agree": 1, "opposite": 0, "size": 0.4,
                            "chance": 0.004, "copies": False, "others": 0, "changes": [0.4, None]}
+                    unannotated = {**hit, "lo": 300, "hi": 400, "symbol": None, "others": 2}
                     payload = {"rows": [index, quiet]} if query["view"] == "topics" else {
-                        "definition": index, "studies": [study, {**study, "study": "S2"}], "rows": [hit]}
+                        "definition": index, "studies": [study, {**study, "study": "S2"}],
+                        "rows": [hit, unannotated]}
                 elif query["view"] in ("diseases", "disease"):
                     skin = dict(disease="psoriasis", label="Psoriasis", group="Skin", material="tissue",
                                 studies=2, n_case=9, n_control=8, genes=1, junctions=1, novel=1,
                                 top_genes=["ALPHA"])
                     cells = {**skin, "group": "Keratinocytes", "material": "cells", "genes": 0,
-                             "novel": 0, "top_genes": []}
+                             "junctions": 0, "novel": 0, "top_genes": []}
+                    intergenic = {**skin, "disease": "asthma", "label": "Asthma", "group": "Airway epithelium",
+                                  "material": "cells", "genes": 0, "junctions": 1, "novel": 1, "top_genes": []}
                     quiet = {**cells, "disease": "autism", "label": "Autism", "group": "Brain"}
                     study = dict(study="S1", title="Skin biopsies", cid=7, sign=1, case_label="lesion",
                                  control_label="healthy", only=None, n_case=5, n_control=4,
@@ -144,7 +153,12 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                            "covered": 1, "chance": 0.004, "copies": False, "rearranged": False,
                            "others": 0, "gtex": 0.0, "partner": None, "changes": [change, None]}
                     if query["view"] == "diseases":
-                        payload = {"rows": [skin, cells, quiet]}
+                        payload = {"rows": [skin, cells, intergenic, quiet]}
+                    elif query.get("topic") == "asthma":
+                        payload = {
+                            "definition": {**intergenic, "groups": [intergenic]}, "studies": [study, second],
+                            "left_out": [], "rows": [{**hit, "symbol": None}],
+                        }
                     else:
                         chosen = cells if query.get("group") == "Keratinocytes" else skin
                         payload = {
@@ -153,6 +167,9 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                             "rows": [hit] if chosen is skin else [],
                         }
                 elif query["view"] == "discover":
+                    if query.get("genes") == "BADGENE":
+                        route.fulfill(status=400, json={"error": "Enter up to 200 gene symbols."})
+                        return
                     # Known junctions outrank novel ones, as in the real genome-wide list.
                     known = {**row, "lo": 400, "hi": 500, "symbol": "BETA", "known": True}
                     payload = {"rows": [row] if query.get("kind") == "novel" else [known]}
@@ -224,11 +241,15 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         overview = page.locator(".ja-junction-findings")
         overview.get_by_text("Highest in brain (80–90%), lowest in liver (5%).").wait_for()
         assert overview.get_by_text("found in 88% of samples").is_visible()
-        assert overview.locator(".ja-organ-track > span").count() == 3
+        assert overview.locator(".ja-organ-track > span").count() == 5
+        assert "0–<1%" not in overview.inner_text()
+        assert overview.get_by_text("<1%", exact=True).is_visible()
         assert "disease=psoriasis" in overview.get_by_role("link", name="Psoriasis").get_attribute("href")
         assert not overview.get_by_role("link", name="ALS").is_visible()
-        overview.get_by_text("1 more with enough reads").click()
+        overview.get_by_text("2 more with enough reads").click()
         assert overview.get_by_role("link", name="ALS").is_visible()
+        assert "−0" not in overview.inner_text()
+        assert overview.get_by_role("link", name="MS").is_visible()
         # The primer panel loads on demand and follows the chosen length.
         assert not lengths
         page.get_by_role("button", name="Primer sequence").click()
@@ -289,6 +310,8 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         region.get_by_label("Order by").select_option("rare")
         region.get_by_role("cell", name="73.00").first.wait_for()
         assert "highlights_order=rare" in page.url
+        region.get_by_text("More filters", exact=True).click()
+        assert region.get_by_role("button", name="Too few samples to compare").is_visible()
 
         page.goto("https://atlas3.test/?tab=discover&discover_order=replicated")
         hub = page.locator("#ja-atlas-hub")
@@ -330,6 +353,12 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         hub.get_by_role("button", name="Clear", exact=True).click()
         page.wait_for_function("!location.search.includes('discover_group')")
         hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
+        hub.get_by_label("Genes").fill("BADGENE")
+        hub.get_by_role("button", name="Search genome").click()
+        hub.get_by_text("Enter up to 200 gene symbols.").wait_for()
+        assert hub.get_by_label("Genes").is_visible()
+        hub.get_by_role("button", name="Clear", exact=True).click()
+        hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
         hub.get_by_label("Filter loaded rows").fill("GAMMA")
         hub.get_by_role("button", name="Search GAMMA as a gene").wait_for()
 
@@ -353,12 +382,16 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         topics.get_by_role("link", name="BETA loss").click()
         page.wait_for_url("**topic=loss_BETA**")
         topics.get_by_text("1 gene has a junction that changes the same way across 2 studies", exact=False).wait_for()
-        assert topics.locator(".ja-topic-cell").all_inner_texts() == ["+40", "·"]
+        assert "more in null" not in topics.inner_text()
+        assert topics.locator(".ja-topic-cell").all_inner_texts() == ["+40", "·", "+40", "·"]
         topics.get_by_role("button", name="Novel", exact=True).click()
         page.wait_for_url("**topic_kind=novel**")
         assert "view=topic&" in topics.get_by_role("link", name="TSV").get_attribute("href")
         topics.get_by_role("button", name="← All topics").click()
         topics.get_by_text("1 topic has no junction that repeats beyond chance").wait_for()
+        topics.get_by_label("Filter topics").fill("---")
+        topics.get_by_text("No topic matches “---”.").wait_for()
+        assert not topics.get_by_role("link", name="BETA loss").is_visible()
 
         # A disease name opens its page, where tissues stay apart and gaps are explained.
         page.goto("https://atlas3.test/?assembly=GRCh38")
@@ -379,6 +412,16 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert seen[-1]["group"] == "Keratinocytes"
         topics.get_by_role("button", name="← All diseases").click()
         topics.get_by_text("1 disease without a change that repeats beyond chance").wait_for()
+        # A disease with only intergenic junctions still shows its table, filters and TSV link.
+        topics.get_by_role("link", name="Asthma").click()
+        page.wait_for_url("**disease=asthma**")
+        topics.get_by_text("1 junction changes in the same direction across 2 studies, outside annotated genes.", exact=False).wait_for()
+        assert topics.get_by_role("link", name="TSV").is_visible()
+        assert topics.locator(".ja-topic-cell").all_inner_texts() == ["+40", "·"]
+        topics.get_by_role("button", name="← All diseases").click()
+        topics.get_by_label("Filter diseases").fill("---")
+        topics.get_by_text("No disease page matches “---”.").wait_for()
+        assert not topics.get_by_role("link", name="Psoriasis").is_visible()
 
         # The filter also finds genes, and always leads on to topics and comparisons.
         topics.get_by_label("Filter diseases").fill("alpha")

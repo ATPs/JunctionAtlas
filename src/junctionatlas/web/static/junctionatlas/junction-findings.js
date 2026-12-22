@@ -118,7 +118,10 @@ function renderTopics(topics) {
     topics.some(topic => topic.copies) ? el('p', {className: 'ja-muted'}, 'This gene has near-identical copies, so reads can align to the wrong one.') : null);
 }
 
-const signed = mean => `${mean > 0 ? '+' : '−'}${Math.round(Math.abs(mean) * 100)}`;
+const signed = mean => {
+  const n = Math.round(Math.abs(mean) * 100);
+  return n ? `${mean > 0 ? '+' : '−'}${n}` : '0';
+};
 
 /* Junctions listed for one disease or more. The others are shown too, to weigh a change against them. */
 function renderDiseases(rows) {
@@ -145,7 +148,12 @@ function renderDiseases(rows) {
 /* One line per organ and one dot per tissue, because parts of an organ can differ. */
 function renderOrgans(data) {
   const percent = value => (value > 0 && value < 0.005 ? '<1%' : `${Math.round(value * 100)}%`);
-  const range = ({low, high}) => (percent(low) === percent(high) ? percent(high) : `${Math.round(low * 100)}–${percent(high)}`);
+  const range = ({low, high}) => {
+    const lo = percent(low);
+    const hi = percent(high);
+    if (lo === hi || hi === '<1%') return hi;
+    return `${Math.round(low * 100)}–${hi}`;
+  };
   const line = organ => el('li', null,
     el('strong', null, organ.organ),
     el('span', {className: 'ja-muted'}, organ.tissues.length > 1 ? `${organ.tissues.length} tissues` : ''),

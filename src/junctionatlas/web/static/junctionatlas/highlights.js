@@ -932,7 +932,7 @@ export function createLocusHighlightsPanel(container, {api, onInspectJunction, o
             rowLimit(limit, next => { limit = next; load(); }),
           ),
           renderBadgeFilterBar(badge, countsMap, next => { badge = next; load(); },
-            hasTiers(lastData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES)),
+            lastData.headline_model ? [...BADGES, ...HEADLINE_BADGES] : hasTiers(lastData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES)),
         results,
       ),
     );
@@ -1365,6 +1365,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   let discWhole = {genes: '', group: '', min_group: ''};
   let discVolcano = false;
   let discData = null;
+  let discError = null;
   let discCtrl = null;
   const discTables = {known: {}, novel: {}};
   const discAdvanced = {open: false};
@@ -1399,6 +1400,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     discTables.known = {};
     discTables.novel = {};
     discData = null;
+    discError = null;
     discCtrl?.abort();
     discCtrl = null;
   }
@@ -1484,6 +1486,24 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
 
   // ---- Discover view ----
   function renderDiscover(resultsOnly = false) {
+    if (discError) {
+      const failure = el('div');
+      renderFailure(failure, discError);
+      bodyEl.replaceChildren(
+        el('section', {className: 'ja-card-surface'},
+          el('div', {className: 'ja-bar'},
+            el('div', null,
+              el('h2', null, 'Genome-wide splicing discovery'),
+              el('p', {className: 'ja-muted'}, 'Explore top-ranked nuclear splicing events across the human genome without needing a starting gene.'),
+              el('a', {className: 'ja-pill-link', href: '?assembly=GRCh38&q=chrM%3A1-1000&mode=contained&tab=overview'}, 'Mitochondrial split reads ↗'),
+            ),
+          ),
+          meta.headline_model || Object.values(discWhole).some(Boolean) ? wholeFilters() : null,
+          failure,
+        ),
+      );
+      return;
+    }
     if (!discData) {
       bodyEl.replaceChildren(
         el('section', {className: 'ja-card-surface'},
@@ -1691,17 +1711,19 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     const request = new AbortController();
     discCtrl = request;
     discData = null;
+    discError = null;
     if (mode === 'discover') renderDiscover();
     try {
       const data = await fetchClasses(api, discParams(), discKind === 'split', request.signal);
       if (discCtrl !== request || request.signal.aborted) return;
-      meta = {available: data.available, analysis: data.analysis, reference: data.reference};
+      meta = {available: data.available, analysis: data.analysis, reference: data.reference, headline_model: data.headline_model || null};
       discData = data;
       renderHeader();
       if (mode === 'discover') renderDiscover();
     } catch (err) {
       if (err.name === 'AbortError' || discCtrl !== request) return;
-      if (mode === 'discover') renderFailure(bodyEl, err);
+      discError = err;
+      if (mode === 'discover') renderDiscover();
     } finally {
       if (discCtrl === request) discCtrl = null;
     }
@@ -2144,7 +2166,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         limit: cmpLimit,
       }, cmpKind === 'split', request.signal);
       if (cmpCtrl !== request || request.signal.aborted || cid !== activeCid) return;
-      meta = {available: data.available, analysis: data.analysis, reference: data.reference};
+      meta = {available: data.available, analysis: data.analysis, reference: data.reference, headline_model: data.headline_model ?? meta.headline_model ?? null};
       cmpData = data;
       renderHeader();
       if (mode === 'comparisons') renderComparisons({registry: false});

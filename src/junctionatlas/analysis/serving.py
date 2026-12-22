@@ -712,7 +712,7 @@ def _registry(connection, path, query, atlas2):
         fields += ", strategy, eligibility_note"
     fields += ")"
     terms = query.q.split() if atlas2 else [query.q.strip()]
-    clauses, values, linked = [], [], []
+    clauses, values, seen_linked = [], [], {}
     plain = f"regexp_replace(lower({fields}),'[-_.]','','g')"
     for term in terms:
         names = repeats.spellings(connection, term) if atlas2 else []
@@ -720,7 +720,10 @@ def _registry(connection, path, query, atlas2):
         options += [f"contains({plain}, ?)"] * len(names)
         clauses.append(f"({' OR '.join(options)})")
         values += [term, *(key for key, _ in names)]
-        linked += [(key, name) for key, name in names if name.lower() != term.lower()]
+        for key, name in names:
+            if name.lower() != term.lower():
+                seen_linked.setdefault(key, name)
+    linked = list(seen_linked.items())
     for field in REGISTRY_FACETS:
         value = getattr(query, field)
         if value and (field != "strategy" or atlas2):
@@ -746,13 +749,14 @@ def _registry(connection, path, query, atlas2):
         f"list(DISTINCT {field} ORDER BY {field}) FILTER (WHERE {field} IS NOT NULL AND {field}<>'') AS {field}"
         for field in REGISTRY_FACETS
     )
-    # Report only the names that found something.
-    used = f"[{', '.join([f'count(*) FILTER (contains({plain}, ?))'] * len(linked))}]"
+    # Report only the names that match within the filtered rows.
+    used = f"[{', '.join([f'count(*) FILTER (WHERE matched AND contains({plain}, ?))'] * len(linked))}]"
     try:
         (metadata,) = rows(
             connection,
-            f"SELECT count(*) FILTER (WHERE {where}) AS total, {used} AS used, {facets_sql} FROM read_parquet(?, hive_partitioning=false)",
-            [*values, *(key for key, _ in linked), str(path)],
+            f"WITH base AS (SELECT *, ({where}) AS matched FROM read_parquet(?, hive_partitioning=false)) "
+            f"SELECT count(*) FILTER (WHERE matched) AS total, {used} AS used, {facets_sql} FROM base",
+            [*values, str(path), *(key for key, _ in linked)],
         )
     except (DuckDBError, OSError):
         raise Unavailable(
@@ -1000,19 +1004,20 @@ def to_tsv(payload):
         schema = CURRENT_COLUMNS if payload.get("headline_model") else UPDATED_COLUMNS
     # A catalog without this release still exports the header of the newer views.
     columns = schema.get(payload["view"]) or UPDATED_COLUMNS[payload["view"]]
+    export_rows = [dict(row) for row in payload["rows"]]
     if payload["view"] in ("start", "shortlist"):
         columns = ("reasons", *columns)
-        for row in payload["rows"]:
+        for row in export_rows:
             row["reasons"] = " ".join(reason["text"] for reason in row["reasons"])
     if payload["view"] in disease_view.COLUMNS:
-        disease_view.flatten(payload)
+        export_rows = disease_view.flatten(payload)
     if payload["view"] == "topics":
-        for row in payload["rows"]:
+        for row in export_rows:
             for name in ("top_genes", "top_novel"):
                 row[name] = ",".join(row[name] or [])
     if payload["view"] == "topic":
         names = [study["study"] for study in payload["studies"]]
-        for row in payload["rows"]:
+        for row in export_rows:
             row["changes"] = ";".join(
                 f"{name}={'NA' if change is None else format(change, '+.3f')}"
                 for name, change in zip(names, row["changes"])
@@ -1023,6 +1028,6 @@ def to_tsv(payload):
     )
     writer.writerow((*columns, *fields))
     context = tuple(payload[k] for k in fields)
-    for row in payload["rows"]:
+    for row in export_rows:
         writer.writerow([*(row[name] for name in columns), *context])
     return output.getvalue()

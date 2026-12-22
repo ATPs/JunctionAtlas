@@ -245,14 +245,20 @@ class JunctionAtlas:
         if key is None:
             return dict(q=text, mode="auto")
         loc = parse_region(key)
-        strand = [loc["strand"]] if loc["strand"] in ("+", "-") else ["+", "-"]
-        ends = [loc["chrom"], loc["lo"], loc["hi"], strand]
+        strand = loc["strand"]
         with self._connection() as (c, _):
-            found = c.execute(
-                """SELECT 1 FROM introns WHERE chrom=? AND lo=? AND hi=?
-                   AND strand IN (SELECT unnest(?)) LIMIT 1""",
-                ends,
-            ).fetchone()
+            found = None
+            if strand != ".":
+                found = c.execute(
+                    """SELECT 1 FROM introns WHERE chrom=? AND lo=? AND hi=?
+                       AND strand IN (SELECT unnest(?)) LIMIT 1""",
+                    [
+                        loc["chrom"],
+                        loc["lo"],
+                        loc["hi"],
+                        [strand] if strand else ["+", "-"],
+                    ],
+                ).fetchone()
             datasets = [
                 name
                 for (name,) in c.execute("SELECT dataset FROM sources ORDER BY dataset").fetchall()
@@ -265,10 +271,16 @@ class JunctionAtlas:
                     path = source.files(c, self.config, dataset, loc["chrom"])["junction"]
                 except QueryError:  # A contig without projected junctions.
                     continue
+                if strand == ".":
+                    strand_sql, strand_args = " AND strand IN ('.', '?')", []
+                elif strand in ("+", "-"):
+                    strand_sql, strand_args = " AND strand=?", [strand]
+                else:
+                    strand_sql, strand_args = "", []
                 found = c.execute(
-                    """SELECT 1 FROM read_parquet(?) WHERE chromosome=? AND start=?
-                       AND "end"=? AND (strand IN (SELECT unnest(?)) OR ?) LIMIT 1""",
-                    [path, *ends, not loc["strand"]],
+                    f"""SELECT 1 FROM read_parquet(?) WHERE chromosome=? AND start=?
+                       AND "end"=?{strand_sql} LIMIT 1""",
+                    [path, loc["chrom"], loc["lo"], loc["hi"], *strand_args],
                 ).fetchone()
         return dict(q=key, mode="exact" if found else "contained")
 

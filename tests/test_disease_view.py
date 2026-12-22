@@ -120,6 +120,15 @@ def test_query_limits():
 def test_export_names_each_study(web):
     query = serving.HighlightQuery(view="disease", topic="pso")
     manifest = dict(analysis="atlas3", reference="R", rare_model="m", snapshot="s", headline_model="h")
-    text = serving.to_tsv(serving.response(query, page(web), manifest))
+    payload = serving.response(query, page(web), manifest)
+    text = serving.to_tsv(payload)
+    assert serving.to_tsv(payload) == text
+    assert isinstance(payload["rows"][0]["changes"], list)
     header, first = (line.split("\t") for line in text.splitlines()[:2])
     assert dict(zip(header, first))["changes"] == "S0=+0.500;S1=NA;S2=+0.012"
+
+    index_query = serving.HighlightQuery(view="diseases")
+    index_payload = serving.response(index_query, disease_view.index(duckdb.connect(), web, serving._rows), manifest)
+    index_text = serving.to_tsv(index_payload)
+    assert serving.to_tsv(index_payload) == index_text
+    assert isinstance(index_payload["rows"][1]["top_genes"], list)

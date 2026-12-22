@@ -316,10 +316,11 @@ export async function probeHighlights(api) {
       available: Boolean(data?.available),
       analysis: data?.analysis || null,
       reference: data?.reference || null,
+      headline_model: data?.headline_model || null,
       scope: data?.scope || 'global',
     }), () => {
       if (probes.get(api) === probe) probes.delete(api);
-      return {available: false, analysis: null, reference: null, scope: 'global'};
+      return {available: false, analysis: null, reference: null, headline_model: null, scope: 'global'};
     });
     probes.set(api, probe);
   }

@@ -711,7 +711,7 @@ async function loadLocusHighlights(targetState) {
       limit: 250,
     }, ctrl.signal);
     if (state !== targetState || ctrl.signal.aborted) return;
-    atlasMeta = {available: Boolean(data.available), analysis: data.analysis, reference: data.reference};
+    atlasMeta = {available: Boolean(data.available), analysis: data.analysis, reference: data.reference, headline_model: data.headline_model ?? atlasMeta.headline_model ?? null};
     locusHighlights = data.available ? data : null;
     highlightMap = new Map();
     if (data.available && !isMitochondrial(targetState)) {
@@ -774,7 +774,7 @@ async function loadEvidenceHighlights(page, row) {
       page.status.textContent = 'Global evidence is unavailable for this release.';
       return;
     }
-    atlasMeta = {available: true, analysis: data.analysis, reference: data.reference};
+    atlasMeta = {available: true, analysis: data.analysis, reference: data.reference, headline_model: data.headline_model ?? atlasMeta.headline_model ?? null};
     syncAtlasUi();
     if (detailHlCache.size >= 30) detailHlCache.delete(detailHlCache.keys().next().value);
     detailHlCache.set(key, data);
@@ -1546,7 +1546,13 @@ async function load(p, id = ++navigationId) {
     rootEl.classList.remove('ja-inspecting');
     $('results').hidden = true;
     renderFailure($('message'), e);
-    if (e.code === 'no_match') $('message').append(topicLinks(p.q));
+    if (e.code === 'no_match') {
+      if (p.assembly === 'GRCh38') {
+        await ensureHighlightsProbe(id);
+        if (id !== navigationId) return;
+      }
+      $('message').append(topicLinks(p.q));
+    }
     if (p.q && !p.q.includes(':') && e.code === 'region_too_large') {
       try {
         const gene = await request('transcripts', {q: p.q});

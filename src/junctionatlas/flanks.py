@@ -5,7 +5,19 @@ from pathlib import Path
 from .query import QueryError, Unavailable, parse_region
 
 MAX_FLANK = 500
-COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
+COMPLEMENT = str.maketrans("ACGTNRYSWKMBDHV", "TGCANYRSWMKVHDB")
+
+
+def _fai_entry(fai, chrom):
+    """Look up (size, offset, bases, width) for chrom, or None if absent."""
+    try:
+        with open(fai, encoding="ascii") as index:
+            entry = next((line.split() for line in index if line.split("\t", 1)[0] == chrom), None)
+        if entry is None:
+            return None
+        return tuple(map(int, entry[1:5]))
+    except (OSError, ValueError, UnicodeDecodeError):
+        raise Unavailable("The reference sequence could not be read.") from None
 
 
 def read_sequence(fai, chrom, lo, hi):
@@ -13,12 +25,11 @@ def read_sequence(fai, chrom, lo, hi):
 
     Return None when the index has no such chromosome.
     """
+    entry = _fai_entry(fai, chrom)
+    if entry is None:
+        return None
     try:
-        with open(fai, encoding="ascii") as index:
-            entry = next((line.split() for line in index if line.split("\t", 1)[0] == chrom), None)
-        if entry is None:
-            return None
-        size, offset, bases, width = map(int, entry[1:5])
+        size, offset, bases, width = entry
         lo, hi = max(1, lo), min(size, hi)
         if hi < lo:
             return ""
@@ -32,7 +43,7 @@ def read_sequence(fai, chrom, lo, hi):
     return b"".join(data.split()).decode("ascii", "replace").upper()
 
 
-def _side(connection, fai, loc, left, length):
+def _side(connection, fai, loc, left, length, size):
     """Bases next to one end of the intron. Stop at the end of the annotated exon."""
     edge = loc["lo"] - 1 if left else loc["hi"] + 1
     exons = connection.execute(
@@ -48,6 +59,7 @@ def _side(connection, fai, loc, left, length):
     else:
         lo, hi = edge, edge + length - 1
         hi = min(hi, chosen[1]) if chosen else hi
+    lo, hi = max(1, lo), min(size, hi)
     sequence = read_sequence(fai, loc["chrom"], lo, hi)
     if sequence is None:
         raise QueryError("The reference sequence has no such chromosome.")
@@ -55,10 +67,10 @@ def _side(connection, fai, loc, left, length):
         sequence = sequence.translate(COMPLEMENT)[::-1]
     return dict(
         sequence=sequence,
-        lo=max(1, lo),
+        lo=lo,
         hi=hi,
         exon="annotated" if exact else "inside an exon" if exons else "not annotated",
-        whole_exon=bool(chosen) and hi - lo + 1 < length,
+        whole_exon=bool(exact) and lo == chosen[0] and hi == chosen[1],
     )
 
 
@@ -73,7 +85,15 @@ def flanks(connection, config, key, length=150):
         raise QueryError("Choose + or - strand for the junction.")
     if not config.get("fai"):
         raise Unavailable("No reference sequence is configured.")
-    left, right = (_side(connection, config["fai"], loc, side, length) for side in (True, False))
+    entry = _fai_entry(config["fai"], loc["chrom"])
+    if entry is None:
+        raise QueryError("The reference sequence has no such chromosome.")
+    size = entry[0]
+    if loc["hi"] > size:
+        raise QueryError("Coordinates are outside the reference chromosome.")
+    if loc["lo"] <= 1 or loc["hi"] >= size:
+        raise QueryError("Junction reaches the end of the chromosome, leaving no exon flank.")
+    left, right = (_side(connection, config["fai"], loc, side, length, size) for side in (True, False))
     upstream, downstream = (left, right) if loc["strand"] == "+" else (right, left)
     name = f"{loc['chrom']}:{loc['lo']}-{loc['hi']}:{loc['strand']}"
     template = upstream["sequence"] + downstream["sequence"]
