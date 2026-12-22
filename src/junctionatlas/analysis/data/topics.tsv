@@ -1,0 +1,69 @@
+topic	kind	label	case_pattern	exclude_pattern	control_exclude_pattern
+tumor	disease	Tumor versus normal tissue	\b(tumou?rs?|tumou?r tissue|primary tumou?r|primary solid tumou?r|carcinoma|adenocarcinoma|cancer|hcc|escc|nsclc|crc|ccrcc|melanoma)\b	\b(non|adjacent|normal|cell line|metasta\w*|xenograft|benign|blood|pbmc|platelet\w*|cd\d+\w*|t cells?|til\w*|macrophage\w*|monocyte\w*|treg\w*|fibroblast\w*)\b	\b(triple|recurrent tumor)\b
+schizophrenia	disease	Schizophrenia	\b(schizophreni\w*|schizo|scz)\b		
+bipolar	disease	Bipolar disorder	\bbipolar\b		
+depression	disease	Major depression	\b(major depress\w*|mdd|depression)\b		
+autism	disease	Autism	\b(autis\w*|asd)\b		
+alzheimer	disease	Alzheimer disease	\b(alzheimer\w*|load)\b		
+parkinson	disease	Parkinson disease	\bparkinson\w*\b		
+huntington	disease	Huntington disease	\bhuntington\w*\b		
+als	disease	Amyotrophic lateral sclerosis	\b(als|sals|fals|c9als|amyotrophic lateral sclerosis)\b	\boverexpress\w*\b	
+ms	disease	Multiple sclerosis	\b(multiple sclerosis|rrms|ppms|spms)\b		
+dm1	disease	Myotonic dystrophy	\b(myotonic dystrophy|dm1|dm2)\b		
+fshd	disease	Facioscapulohumeral dystrophy	\b(fshd\w*|facioscapulohumeral\w*)\b		
+dmd	disease	Duchenne muscular dystrophy	\b(duchenne\w*|dmd)\b		
+friedreich	disease	Friedreich ataxia	\bfriedreich\w*\b		
+sma	disease	Spinal muscular atrophy	\b(sma|spinal muscular atrophy)\b		
+down	disease	Trisomy 21	\b(trisomy 21|trisomy21|down syndrome|t21)\b		
+lupus	disease	Lupus	\b(sle|\w* ?lupus \w*)\b		
+ra	disease	Rheumatoid arthritis	\brheumatoid\b		
+crohn	disease	Crohn disease	\bcrohn\w*\b		
+uc	disease	Ulcerative colitis	\bulcerative colitis\b		
+psoriasis	disease	Psoriasis	\bpsoria\w*	\b(non[- ]?lesional|uninvolved|arthritis|ustekinumab|treated)\b	
+atopic	disease	Atopic dermatitis	\b(atopic dermatitis|eczema)\b	\bnon[- ]?lesional\b	
+asthma	disease	Asthma	\basthma\w*\b		
+copd	disease	COPD	\b(copd|chronic obstructive\w*)\b		
+ipf	disease	Pulmonary fibrosis	\b(ipf|(idiopathic )?pulmonary fibrosis)\b		
+t2d	disease	Type 2 diabetes	\b(t2dm?|type 2 diabet\w*|type ii diabet\w*)\b		
+t1d	disease	Type 1 diabetes	\b(t1dm?|type 1 diabet\w*)\b		
+obesity	disease	Obesity	\bobes\w*\b	\bnon[- ]?obese\b	
+heart	disease	Heart failure or cardiomyopathy	\b(heart failure|cardiomyopath\w*|dcm|hcm)\b		
+nafld	disease	Fatty liver disease	\b(nafld|nash|steatohepatitis|steatosis)\b		
+tb	disease	Tuberculosis	\b(tuberculosis|active tb|atb|ptb)\b	\b(latent|ltbi|mycobacterium)\b	
+sepsis	disease	Sepsis	\b(sepsis|septic\w*)\b	\bno sepsis\b	
+endometriosis	disease	Endometriosis	\bendometrio(sis|tic)\b		
+splicing_factor_mutant	disease	SF3B1, SRSF2 or U2AF1 mutation	\b(sf3b1|srsf2|u2af1)\b.*\b(mut\w*|k700e|p95[hlr]|s34f|r625\w*|k666\w*|q157\w*)|\b(k700e|p95h|s34f)\b	\b(knock ?down|sirna|shrna|wt|wild)\b	
+bet	treatment	BET inhibitor	\b(jq[- ]?1|otx[- ]?015|i[- ]?bet\w*|dbet\d*|arv[- ]?771|abbv[- ]?075|mz1|bay ?1238097)\b	\b(resistan\w*|dht\S*|doxorubicin|et1)\b	
+cdk9_7	treatment	CDK7, CDK9 or CDK12 inhibitor	\b(thz1|thz531|flavopiridol|dinaciclib|nvp-?2|sns-?032|sy-?1365|kb-?0742|ldc0*67)\b	\bresistan\w*\b	
+splice_inhibitor	treatment	Splicing inhibitor	\b(e7107|pladienolide\w*|spliceostatin\w*|h3b-?8800|isoginkgetin|herboxidiene|madrasin|gex1a|sudemycin\w*)\b		
+clk	treatment	CLK or DYRK inhibitor	\b(t3 clk|clk-?t3|tg-?003|t-?025|cx-?4945|silmitasertib|kh-?cb-?19|sm08502)\b		
+hdac	treatment	HDAC inhibitor	\b(vorinostat|saha|panobinostat|romidepsin|trichostatin\w*|tsa|entinostat|ms-?275|valproi\w*|vpa|belinostat|givinostat)\b		
+dnmt	treatment	DNA demethylating drug	\b(5-?aza\w*|azacitidine|azacytidine|decitabine|aza|dac)\b		
+ezh2	treatment	EZH2 inhibitor	\b(gsk-?126|gsk-?343|tazemetostat|epz-?6438|epz-?005687|unc-?1999|cpi-?1205)\b		
+estrogen	treatment	Estrogen	\b(e2|estradiol|oestradiol|17-?b\w*|estrogen|17β-estradiol)\b	\b(deprived|no|without|w/o|starv\w*)\b	
+androgen	treatment	Androgen	\b(dht|r1881|dihydrotestosterone|androgen|metribolone)\b	\b(deprived|no|without|depriv\w*|anti\w*|dependent|independent|insensitiv\w*|jq\S*|sirna)\b	
+antiandrogen	treatment	Androgen receptor blocker	\b(enzalutamide|mdv-?3100|apalutamide|arn-?509|bicalutamide|darolutamide)\b	\bresistan\w*\b	
+glucocorticoid	treatment	Glucocorticoid	\b(dex|dexamethasone|prednisolone|hydrocortisone|budesonide|fluticasone|glucocorticoid)\b	\b(camp|ibmx)\b	
+retinoic	treatment	Retinoic acid	\b(retinoic acid|atra|ra treat\w*|tretinoin)\b	activin\w*|\bbmp\w*|\bchir\w*	
+vitamin_d	treatment	Vitamin D	\b(vitamin d\w*|calcitriol|1,?25-?\(?oh\)?2?-?d3?|1,25\w*|1α,25\S*)\b		\batra\b
+lps	treatment	LPS	\b(lps|lipopolysaccharide)\b	\bifn\w*	
+tnf	treatment	TNF	\b(tnf\w*|tnf[- ]?(alpha|α|a))\b	\b(tnfr\w*|il-?6\S*)	
+ifn1	treatment	Type I interferon	\b(ifn[- ]?(alpha|beta|a|b|α|β|a2a|a2b|β1a)|ifn[ab]\w*|interferon[- ]?(alpha|beta|α|β))\b		
+ifng	treatment	Interferon gamma	\b(ifn[- ]?(gamma|g|γ)|ifng\w*|interferon[- ]?(gamma|γ))\b		
+tgfb	treatment	TGF-beta	\btgf[- ]?(beta|b|β)\w*	\b(inhibitor|il-?\d+\w*)\b	
+hypoxia	treatment	Hypoxia	\b(hypoxi\w*|1 ?% ?o2|dmog|cocl2)\b		
+p53_activation	treatment	MDM2 inhibitor	\b(nutlin\S*|rg7388|idasanutlin|rg7112|mi-?773|amg-?232)\b		
+dna_damage	treatment	DNA-damaging drug	\b(doxorubicin|etoposide|cisplatin|carboplatin|camptothecin|sn-?38|irinotecan|topotecan|daunorubicin|temozolomide|tmz|gemcitabine|irradiat\w*|ionizing radiation|bleomycin)\b	\b(resistan\w*|non[- ]?irradiat\w*|unirradiat\w*|secretome|i-?bet\w*)\b	
+mek	treatment	MEK or ERK inhibitor	\b(trametinib|selumetinib|cobimetinib|pd-?0?325901|pd-?98059|u0126|sch-?772984|azd-?6244|binimetinib)\b	\bresistan\w*\b	
+braf	treatment	BRAF inhibitor	\b(vemurafenib|dabrafenib|plx-?4032|plx-?4720|encorafenib|plx-?8394)\b	\bresistan\w*\b	
+egfri	treatment	EGFR or HER2 inhibitor	\b(erlotinib|gefitinib|lapatinib|osimertinib|afatinib|neratinib|cetuximab|trastuzumab|wz-?4002|azd-?9291)\b	\bresistan\w*\b	\binfected\b
+cdk46	treatment	CDK4/6 inhibitor	\b(palbociclib|ribociclib|abemaciclib|pd-?0?332991)\b	\bresistan\w*\b	
+mtor	treatment	PI3K, AKT or mTOR inhibitor	\b(rapamycin|everolimus|torin\w*|bez-?235|azd-?8055|pp242|ink-?128|byl-?719|alpelisib|buparlisib|gdc-?0941|pictilisib|mk-?2206)\b	\bresistan\w*\b	
+egf	treatment	EGF	\begf\b	\b(no|without|inhibitor|knock\w*|doxycyclin\w*)\b	
+translation_stress	treatment	Oxidative or heat stress	\b(arsenite|heat ?shock\w*|h2o2|hydrogen peroxide|naaso2)\b	\b(non|no)\b	
+flu	infection	Influenza virus	\b(influenza\w*|h\dn\d\w*|iav|flu)\b	\b(vaccin\w*|haemophilus|exposure)\b	
+zika	infection	Zika or dengue virus	\b(zika\w*|zikv\w*|dengue|denv\w*)\b	\bbystander\b	
+hiv	infection	HIV	\bhiv\S*	\b(negative|neg|uninfected|antibod\w*|pse\w*virus|latency)\b	
+herpes	infection	Herpesvirus	\b(hsv\S*|hcmv|cmv|cytomegalovirus|herpes\w*|kshv|ebv|vzv)\b	\b(negative|seronegative|neg)\b	
+other_rna_virus	infection	Other RNA virus	\b(rsv|ebov|ebola\w*|sinv|sendai|sev|mers\S*|sars\S*|hcv|rhinovirus\w*|hrv\w*|measles|vsv|poliovirus|enterovirus\w*)\b		
+bacteria	infection	Bacterial infection	\b(salmonella|listeria|m\.? ?tb|mycobacterium|tuberculosis h37rv|h37rv|legionella|e\.? ?coli|staphylococcus|chlamydia|helicobacter|shigella|yersinia|bcg)\b	\b(lps|trna|vesicles?)\b	

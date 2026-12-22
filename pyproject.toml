@@ -22,5 +22,5 @@ junctionatlas = "junctionatlas.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"junctionatlas.analysis" = ["*.cpp"]
+"junctionatlas.analysis" = ["*.cpp", "data/*.tsv"]
 "junctionatlas.web" = ["templates/junctionatlas/*.html", "static/junctionatlas/*"]
