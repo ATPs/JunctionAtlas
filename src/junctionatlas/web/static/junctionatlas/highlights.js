@@ -22,6 +22,7 @@ import {
   TIERS,
   badgeList,
   fetchHighlights,
+  fmtArmSizes,
   fmtDelta,
   fmtDeltaShort,
   fmtPval,
@@ -169,7 +170,7 @@ function deltaBadge(delta) {
 function contrastCell(row, onOpenComparison) {
   if (!row.arm_a && !row.arm_b && !row.cid) return el('td', {className: 'ja-muted ja-left'}, '—');
   const label = row.arm_a && row.arm_b ? `${row.arm_a} vs ${row.arm_b}` : row.cid;
-  const sub = [row.study || (row.arm_a ? row.cid : null), fmtSiteShort(row.site)].filter(Boolean).join(' · ');
+  const sub = [row.study || (row.arm_a ? row.cid : null), fmtSiteShort(row.site), fmtArmSizes(row)].filter(Boolean).join(' · ');
   return el(
     'td',
     {className: 'ja-left ja-hl-contrast-cell'},
@@ -416,7 +417,7 @@ function createSummaryTable({
           el('td', null,
             deltaBadge(r.delta),
             r.delta != null && r.arm_a && r.arm_b
-              ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${r.arm_a} − ${r.arm_b} · ${fmtSiteShort(r.site)}`) : null,
+              ? el('small', {className: 'ja-muted ja-hl-block-sub'}, [`${r.arm_a} − ${r.arm_b}`, fmtSiteShort(r.site), fmtArmSizes(r)].filter(Boolean).join(' · ')) : null,
             r.adjusted != null ? el('small', {className: 'ja-muted ja-hl-block-sub ja-mono'}, `adj. P ${fmtPval(r.adjusted)}`) : null,
           ),
           el('td', {className: 'ja-muted'}, fmt(r.competitors)),
@@ -568,7 +569,7 @@ export function renderLocusHighlightsStrip(container, data, actions = {}) {
     const key = hlKey(r);
     const hasDiff = r.delta != null;
     const summaryLine = hasDiff && r.arm_a && r.arm_b
-      ? `${r.arm_a} − ${r.arm_b} · ${fmtSiteShort(r.site)}${r.adjusted != null ? ` · adj. P ${fmtPval(r.adjusted)}` : ''}`
+      ? [`${r.arm_a} − ${r.arm_b}`, fmtSiteShort(r.site), fmtArmSizes(r), r.adjusted != null ? `adj. P ${fmtPval(r.adjusted)}` : ''].filter(Boolean).join(' · ')
       : r.peak_label
         ? `Peak ${fmtUsage(r.peak_usage)} in ${r.peak_label} · ${fmt(r.studies)} studies`
         : `${fmt(r.n4)} records (≥4 reads) · ${fmt(r.studies)} studies · ${fmt(r.samples)} samples`;
@@ -1338,6 +1339,38 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   let discData = null;
   let discCtrl = null;
   const discTables = {known: {}, novel: {}};
+  const discKinds = () => (discKind === 'split' ? ['known', 'novel'] : [discKind]);
+  const discParams = kind => ({
+    view: 'discover', kind, badge: discBadge, tier: discTier, order: discOrder, limit: discLimit,
+  });
+
+  function changeDiscover() {
+    discTables.known = {};
+    discTables.novel = {};
+    onStateChange?.({
+      tab: 'discover', order: discOrder, kind: discKind === 'split' ? '' : discKind,
+      badge: discBadge, tier: discTier, limit: discLimit === 100 ? '' : discLimit,
+    });
+    loadDiscover();
+  }
+
+  // The URL holds the filters, so Back, reload and shared links show the same list.
+  function restoreDiscover({order, kind, badge, tier, limit}) {
+    const next = [
+      Object.hasOwn(rankingOrders(meta), order) ? order : 'rank',
+      ['known', 'novel'].includes(kind) ? kind : 'split',
+      [...BADGES, ...ATLAS2_BADGES].includes(badge) ? badge : '',
+      TIERS.includes(tier) ? tier : '',
+      [50, 250].includes(Number(limit)) ? Number(limit) : 100,
+    ];
+    if (next.every((value, i) => value === [discOrder, discKind, discBadge, discTier, discLimit][i])) return;
+    [discOrder, discKind, discBadge, discTier, discLimit] = next;
+    discTables.known = {};
+    discTables.novel = {};
+    discData = null;
+    discCtrl?.abort();
+    discCtrl = null;
+  }
   const renderDiscoverLocal = debounce(() => {
     if (mode === 'discover') renderDiscover(true);
   }, 120);
@@ -1444,16 +1477,9 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     const knownRows = filtered.filter(r => r.known);
     const novelRows = filtered.filter(r => !r.known);
     const splitText = `Split (${fmt(knownRows.length)} known · ${fmt(novelRows.length)} novel)`;
-    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${fmt(discLimit)})`;
+    const limitText = `${fmt(discLimit)}${discKind === 'split' ? ' per class' : ''}`;
+    const countText = `${fmt(filtered.length)} shown of ${fmt(allRows.length)} returned (limit ${limitText})`;
     const countsMap = badgeCounts(allRows);
-    const tsvHref = highlightsTsvUrl(api, {
-      view: 'discover',
-      kind: discKind === 'split' ? '' : discKind,
-      badge: discBadge,
-      tier: discTier,
-      order: discOrder,
-      limit: discLimit,
-    });
 
     const kindSeg = el(
       'div',
@@ -1471,7 +1497,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
           onClick: () => {
             if (discKind === val) return;
             discKind = val;
-            loadDiscover();
+            changeDiscover();
           },
         }, lbl),
       ),
@@ -1485,17 +1511,14 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         'aria-label': 'Order by',
         onChange: e => {
           discOrder = e.target.value;
-          discTables.known = {};
-          discTables.novel = {};
-          onStateChange?.({tab: 'discover', order: discOrder});
-          loadDiscover();
+          changeDiscover();
         },
       }, ...Object.entries(rankingOrders(discData)).map(([k, lbl]) => el('option', {value: k, selected: k === discOrder}, lbl)))),
-      tierSelect(discData, discTier, next => { discTier = next; loadDiscover(); }),
+      tierSelect(discData, discTier, next => { discTier = next; changeDiscover(); }),
       el('label', null, 'Limit', el('select', {
-        onChange: e => { discLimit = Number(e.target.value); loadDiscover(); },
+        onChange: e => { discLimit = Number(e.target.value); changeDiscover(); },
       }, ...[50, 100, 250].map(n => el('option', {value: String(n), selected: n === discLimit}, String(n))))),
-      el('label', {className: 'ja-hl-search-lbl'}, 'Filter results', el('input', {
+      el('label', {className: 'ja-hl-search-lbl'}, 'Filter loaded rows', el('input', {
         type: 'search',
         className: 'ja-inline-search',
         dataset: {focusKey: 'discover-filter'},
@@ -1510,17 +1533,17 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         el('input', {type: 'checkbox', checked: discVolcano, onChange: e => { discVolcano = e.target.checked; renderDiscover(true); }}),
         'Volcano plot',
       ),
-      el('a', {
-        className: 'ja-pill-link', href: tsvHref,
+      ...discKinds().map(kind => el('a', {
+        className: 'ja-pill-link', href: highlightsTsvUrl(api, discParams(kind)),
         title: 'Includes every returned row before the local text filter',
-      }, 'Export returned rows TSV'),
+      }, discKind === 'split' ? `Export ${kind} TSV` : 'Export returned rows TSV')),
     );
 
     const hasDiff = filtered.some(r => r.delta != null);
     const vPlot = discVolcano && hasDiff
       ? volcanoPlot(filtered, {
           title: 'Genome-wide differential splicing highlights',
-          subtitle: `From up to ${fmt(discLimit)} ranked genome-wide results · click a point to inspect evidence`,
+          subtitle: `From up to ${limitText} ranked genome-wide results · click a point to inspect evidence`,
           onSelect: onInspectJunction,
           filename: 'junctionatlas-discover-volcano.svg',
           height: 300,
@@ -1581,7 +1604,14 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       );
     }
 
-    const results = el('div', {className: 'ja-hl-local-results'}, vPlot, ...sections);
+    const typed = discFilter.trim();
+    const noMatch = typed && allRows.length && !filtered.length
+      ? el('div', {className: 'ja-alert ja-alert-info'},
+          `None of the ${fmt(allRows.length)} loaded rows match “${typed}”. This box searches the loaded rows only.`,
+          onOpenGene ? el('button', {type: 'button', className: 'ja-link', onClick: () => onOpenGene(typed)}, `Search ${typed} as a gene →`) : null,
+        )
+      : null;
+    const results = el('div', {className: 'ja-hl-local-results'}, noMatch, vPlot, ...(noMatch ? [] : sections));
     if (resultsOnly && updateLocalResults(bodyEl, results, countText, splitText)) return;
     bodyEl.replaceChildren(
       el('section', {className: 'ja-card-surface'},
@@ -1595,8 +1625,9 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
         controls,
         rankingNote(discData, discOrder),
         el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
-        renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; loadDiscover(); },
+        renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; changeDiscover(); },
           hasTiers(discData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES),
+        discBadge ? el('p', {className: 'ja-muted'}, 'Badge filters search the genome-wide shortlist and can miss lower-ranked junctions. Open a gene to filter all of its junctions.') : null,
         results,
       ),
     );
@@ -1609,14 +1640,9 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     discData = null;
     if (mode === 'discover') renderDiscover();
     try {
-      const data = await fetchHighlights(api, {
-        view: 'discover',
-        kind: discKind === 'split' ? '' : discKind,
-        badge: discBadge,
-        tier: discTier,
-        order: discOrder,
-        limit: discLimit,
-      }, request.signal);
+      // Rank each class separately. Known junctions fill a joint list and hide every novel one.
+      const parts = await Promise.all(discKinds().map(kind => fetchHighlights(api, discParams(kind), request.signal)));
+      const data = {...parts[0], rows: parts.flatMap(part => part.rows || [])};
       if (discCtrl !== request || request.signal.aborted) return;
       meta = {available: data.available, analysis: data.analysis, reference: data.reference};
       discData = data;
@@ -2128,17 +2154,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
       if (options.meta) meta = options.meta;
       if (options.locusLabel !== undefined) locusLabel = options.locusLabel;
       mode = nextMode === 'comparisons' ? 'comparisons' : 'discover';
-      if (mode === 'discover' && options.order !== undefined) {
-        const nextOrder = Object.hasOwn(rankingOrders(meta), options.order) ? options.order : 'rank';
-        if (nextOrder !== discOrder) {
-          discOrder = nextOrder;
-          discTables.known = {};
-          discTables.novel = {};
-          discData = null;
-          discCtrl?.abort();
-          discCtrl = null;
-        }
-      }
+      if (mode === 'discover' && options.discover) restoreDiscover(options.discover);
       container.hidden = false;
       if (mode === 'comparisons' && options.cid) {
         openComparison(options.cid, {remember: false, force: options.force});

@@ -122,7 +122,8 @@ export function renderJunctionFindings(container, data, openSection) {
 
   container.classList.add('ja-junction-findings');
   const limit = evidenceLimit(data.rows?.[0], lead.kind);
-  container.replaceChildren(
+  // replaceChildren prints null as text, so drop the absent parts first.
+  container.replaceChildren(...[
     renderLead(lead, data, openSection),
     limit ? el('p', {className: 'ja-junction-finding-limit'}, limit) : null,
     support.length ? el('div', {className: 'ja-junction-finding-support'}, ...support.map(finding =>
@@ -131,5 +132,5 @@ export function renderJunctionFindings(container, data, openSection) {
         el('p', null, finding.text),
         evidenceLink(finding.kind, openSection),
       ))) : null,
-  );
+  ].filter(Boolean));
 }

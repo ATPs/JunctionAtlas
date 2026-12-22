@@ -16,6 +16,7 @@ from ..query import QueryError, RegionTooLarge, Unavailable, parse_region
 
 
 MAX_SPAN = 2_000_000
+REGION_SPAN = 3_000_000  # Covers every annotated human gene, including DMD and RBFOX1.
 MAX_COORD = 2**32 - 1
 MAX_LIMIT = 250
 MAX_PAGE = 100_000
@@ -311,9 +312,9 @@ class HighlightQuery:
             if self.strand not in ("", "+", "-"):
                 raise QueryError("Choose + or - strand.")
             self._coordinates(f"{self.chrom}:{lo}-{hi}:{self.strand}".rstrip(":"))
-            if self.hi - self.lo + 1 > MAX_SPAN:
+            if self.hi - self.lo + 1 > REGION_SPAN:
                 raise RegionTooLarge(
-                    "Choose a region up to 2 Mb for precomputed evidence."
+                    "Choose a region up to 3 Mb for precomputed evidence."
                 )
         elif self.view in ("detail", "profiles", "effects"):
             if not isinstance(self.key, str) or not 1 <= len(self.key) <= 128:

@@ -69,6 +69,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         ],
     )
     seen = []
+    too_large = []
 
     with (
         override_settings(ALLOWED_HOSTS=["testserver"], JUNCTIONATLAS_CONFIG=str(toml)),
@@ -100,9 +101,15 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                     payload = {"rows": [], "definition": memberships[0]}
                 elif query["view"] == "registry":
                     payload = {"rows": [], "facets": {}, "total": 0}
+                elif query["view"] == "discover":
+                    # Known junctions outrank novel ones, as in the real genome-wide list.
+                    known = {**row, "lo": 400, "hi": 500, "symbol": "BETA", "known": True}
+                    payload = {"rows": [row] if query.get("kind") == "novel" else [known]}
                 else:
                     payload = {"rows": [row]}
                 route.fulfill(json={**meta, **payload})
+            elif url.path == "/api/v1/search/" and too_large:
+                route.fulfill(status=400, json={"error": "This selection is too large.", "code": "region_too_large"})
             elif url.path.startswith("/static/junctionatlas/"):
                 name = url.path.rsplit("/", 1)[-1]
                 route.fulfill(
@@ -205,13 +212,48 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
 
         page.goto("https://atlas3.test/?tab=discover&discover_order=replicated")
         hub = page.locator("#ja-atlas-hub")
-        hub.get_by_role("cell", name="38.00").wait_for()
+        hub.get_by_role("cell", name="38.00").first.wait_for()
         hub.get_by_label("Order by").select_option("rare")
-        hub.get_by_role("cell", name="73.00").wait_for()
+        hub.get_by_role("cell", name="73.00").first.wait_for()
         assert "discover_order=rare" in page.url
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
-        assert hub.get_by_text("RNA-seq", exact=True).is_visible()
+        assert hub.get_by_text("RNA-seq", exact=True).first.is_visible()
+
+        # The default view ranks each class separately and keeps its filters in the URL.
+        page.goto("https://atlas3.test/?tab=discover")
+        hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
+        hub.get_by_label("Evidence tier").select_option("Supported")
+        page.wait_for_url("**discover_tier=Supported**")
+        hub.get_by_role("button", name="Novel only").click()
+        page.wait_for_url("**discover_kind=novel**")
+        page.reload()
+        hub.get_by_text("1 shown of 1 returned").wait_for()
+        assert hub.get_by_role("button", name="Novel only").get_attribute("aria-pressed") == "true"
+        assert hub.get_by_label("Evidence tier").input_value() == "Supported"
+        assert seen[-1]["kind"] == "novel" and seen[-1]["tier"] == "Supported"
+        page.go_back()
+        hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
+        hub.get_by_label("Filter loaded rows").fill("GAMMA")
+        hub.get_by_role("button", name="Search GAMMA as a gene").wait_for()
+
+        # A gene too large for a live query still opens its precomputed junctions.
+        too_large.append(True)
+        page.goto("https://atlas3.test/?q=ALPHA")
+        page.get_by_text("ALPHA is too large for a live cohort query", exact=False).wait_for()
+        region.get_by_role("button", name=finding).wait_for()
+        assert page.locator('[data-tab="transcripts"]').is_enabled()
+        assert not page.locator('[data-tab="overview"]').is_enabled()
+        too_large.clear()
+
+        # Absent parts of the findings summary must not print as text.
+        page.goto("https://atlas3.test/?mode=exact&q=chr1:100-250:-")
+        page.locator('[data-finding="replicated"]').wait_for()
+        row["known"] = True
+        page.reload()
+        page.locator('[data-finding="replicated"]').wait_for()
+        assert "null" not in page.locator(".ja-junction-findings").inner_text()
+        row["known"] = False
 
         detail["effects"] = [dict(
             cid="17", study="Test study", arm_a="Muscle", arm_b="Blood",

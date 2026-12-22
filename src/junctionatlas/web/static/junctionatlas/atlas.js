@@ -42,6 +42,7 @@ import {
   MAX_HIGHLIGHT_SPAN,
   badgeList,
   fetchHighlights,
+  fmtArmSizes,
   fmtDelta,
   fmtPval,
   hlKey,
@@ -398,7 +399,8 @@ let pendingAutoHlTab = false;
 let navigationId = 0;
 let highlightsProbe;
 const detailHlCache = new Map();
-const VIEW_PARAMS = ['novel_mode', 'highlights_order', 'discover_order'];
+const DISCOVER_FIELDS = ['order', 'kind', 'badge', 'tier', 'limit'];
+const VIEW_PARAMS = ['novel_mode', 'highlights_order', ...DISCOVER_FIELDS.map(name => `discover_${name}`)];
 
 function viewParam(name) {
   return new URLSearchParams(location.search).get(name);
@@ -488,7 +490,7 @@ function openGlobalMode(targetMode, options = {}) {
     meta: atlasMeta,
     locusLabel: currentTab === 'evidence' ? active?.key : currentLocusLabel(),
     cid: options.cid || '',
-    order: viewParam('discover_order') || 'rank',
+    discover: Object.fromEntries(DISCOVER_FIELDS.map(name => [name, viewParam(`discover_${name}`) || ''])),
     force: options.force,
   });
   syncHubButtons(targetMode);
@@ -609,13 +611,15 @@ const globalHub = createGlobalExplorer($('atlas-hub'), {
   onInspectJunction: inspectJunction,
   onOpenGene: openGeneFromHighlight,
   onClose: () => closeGlobalHub(true),
-  onStateChange: ({tab: hubTab, cid, order}) => {
+  onStateChange: ({tab: hubTab, cid, ...filters}) => {
     syncHubButtons(hubTab);
     const base = state?.query ? {...state.query} : {assembly: 'GRCh38'};
     delete base.cid;
     const next = {...base, tab: hubTab};
     if (hubTab === 'comparisons' && cid) next.cid = cid;
-    if (hubTab === 'discover' && order) next.discover_order = order;
+    if (hubTab === 'discover') {
+      for (const name of DISCOVER_FIELDS) if (name in filters) next[`discover_${name}`] = filters[name];
+    }
     url(next);
   },
 });
@@ -655,7 +659,7 @@ function renderBriefHighlights(row) {
     badges.length ? badgeList(badges, {max: 4, compact: true}) : null,
     hl.delta != null
       ? el('span', {className: 'ja-badge ja-badge-subtle ja-mono'},
-          `Top Δ ${fmtDelta(hl.delta)}${hl.adjusted != null ? ` (adj. P ${fmtPval(hl.adjusted)})` : ''}`)
+          [`Top Δ ${fmtDelta(hl.delta)}`, fmtArmSizes(hl), hl.adjusted != null ? `adj. P ${fmtPval(hl.adjusted)}` : ''].filter(Boolean).join(' · '))
       : null,
   );
 }
@@ -1393,10 +1397,18 @@ async function load(p, id = ++navigationId) {
       try {
         const gene = await request('transcripts', {q: p.q});
         if (id !== navigationId) return;
-        state = {query: p, models: {genes: [gene], transcripts: []}, location: gene};
+        // The precomputed evidence has no live-query size limit, so large genes such as TTN and DMD still have results.
+        const evidence = p.assembly === 'GRCh38' ? await ensureHighlightsProbe(id) : {available: false};
+        if (id !== navigationId) return;
+        const span = gene.hi - gene.lo + 1;
+        const ranked = evidence.available && span <= MAX_HIGHLIGHT_SPAN;
+        state = {
+          query: {...Object.fromEntries(new FormData(form)), ...p},
+          models: {genes: [gene], transcripts: []}, location: gene, version: {assembly: p.assembly},
+        };
         syncMitochondrialUi();
         active = null;
-        for (const tab of tabs) tab.disabled = tab.dataset.tab !== 'transcripts';
+        for (const tab of tabs) tab.disabled = !(tab.dataset.tab === 'transcripts' || (ranked && tab.dataset.tab === 'highlights'));
         $('heading').textContent = gene.symbol;
         if (tabLocus) tabLocus.textContent = gene.symbol;
         $('meta').replaceChildren(
@@ -1404,8 +1416,13 @@ async function load(p, id = ++navigationId) {
           el('span', {className: 'ja-meta-chip'}, gene.reference),
         );
         if ($('kpis')) $('kpis').replaceChildren();
-        $('results').hidden = false;
-        showTab('transcripts', false);
+        if (!keepHub) $('results').hidden = false;
+        if (ranked) {
+          $('message').replaceChildren(el('div', {className: 'ja-alert ja-alert-info'},
+            `${gene.symbol} is too large for a live cohort query. Highlights lists its ranked junctions from the precomputed evidence. Open a junction for its cohort counts.`));
+          loadLocusHighlights(state);
+        }
+        if (!keepHub) showTab(ranked && p.tab !== 'transcripts' ? 'highlights' : 'transcripts', false);
       } catch (error) {
         if (id === navigationId && error.name !== 'AbortError') renderFailure($('message'), error);
       }

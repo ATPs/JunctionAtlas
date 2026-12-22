@@ -251,12 +251,19 @@ def test_comparison_registry(example):
     assert data["definition"] is None and data["rows"] == []
 
 
+def test_region_covers_the_largest_genes(example):
+    # DMD and RBFOX1 span more than 2 Mb, the limit of a live cohort query.
+    atlas, _, _ = example
+    rows = atlas.highlights("region", chrom="chr1", lo=1, hi=2_500_000)["rows"]
+    assert max(row["hi"] for row in rows) == 2_000_100
+
+
 @pytest.mark.parametrize(
     "params",
     [
         dict(view="comparison", cid="../manifest"),
         dict(view="comparison", cid="bad*"),
-        dict(view="region", chrom="chr1", lo=1, hi=2_000_001),
+        dict(view="region", chrom="chr1", lo=1, hi=3_000_001),
         dict(view="region", chrom="../chr1", lo=1, hi=250),
         dict(view="region", chrom="chr1", lo=9, hi=4),
         dict(view="region", chrom="chr1", lo=1, hi=4, strand="?"),

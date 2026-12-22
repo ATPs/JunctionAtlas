@@ -1,7 +1,7 @@
 // Precomputed human evidence API client, formatting helpers, and badge metadata.
 import {el, fmtFrac} from './dom.js';
 
-export const MAX_HIGHLIGHT_SPAN = 2_000_000;
+export const MAX_HIGHLIGHT_SPAN = 3_000_000;
 export const TIERS = ['Trace', 'Supported', 'Exploratory', 'Adjusted'];
 export const ATLAS2_BADGES = ['Trace', 'Exploratory', 'Long read'];
 
@@ -244,6 +244,11 @@ export function highlightsParams(params = {}) {
     sp.set(k, String(v));
   }
   return sp;
+}
+
+// Group sizes behind a contrast. A large difference between single samples is weak evidence.
+export function fmtArmSizes(row) {
+  return row?.n_a != null && row?.n_b != null ? `n = ${row.n_a} vs ${row.n_b}` : '';
 }
 
 export function highlightsTsvUrl(api, params = {}) {
