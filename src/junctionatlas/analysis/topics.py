@@ -121,12 +121,13 @@ def plain(text):
 
 def gene_names(connection):
     """Map each unambiguous gene name, without punctuation, to its symbol."""
-    symbols = {
-        plain(s): s
-        for (s,) in connection.execute(
-            "SELECT DISTINCT symbol FROM genes WHERE symbol IS NOT NULL AND symbol NOT LIKE 'ENSG%'"
-        ).fetchall()
-    }
+    symbols = {}
+    # An exact spelling wins when two symbols differ only by punctuation.
+    for (symbol,) in connection.execute(
+        """SELECT DISTINCT symbol FROM genes WHERE symbol IS NOT NULL AND symbol NOT LIKE 'ENSG%'
+           ORDER BY regexp_matches(symbol, '[^A-Z0-9]'), symbol"""
+    ).fetchall():
+        symbols.setdefault(plain(symbol), symbol)
     found = defaultdict(set)
     for alias, symbol in connection.execute(
         "SELECT alias, symbol FROM aliases JOIN genes USING (gene_id)"
@@ -153,7 +154,8 @@ def lost_gene(label, names):
         token = re.sub(r"^anti-", "", token.strip(".#'\""), flags=re.I)
         bare = REAGENT.sub("", token)
         reagent = bare != token
-        for part in {token, bare, re.sub(r"[-.]\d+$", "", bare)}:
+        # The whole word comes first, so SIRT1 is not read as an siRNA against RT1.
+        for part in (token, bare, re.sub(r"[-.]\d+$", "", bare)):
             symbol = names.get(plain(part))
             if symbol and (has_loss or (reagent and part != token)):
                 genes.add(symbol)

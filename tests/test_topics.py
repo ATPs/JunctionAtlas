@@ -36,6 +36,19 @@ def test_labels_that_do_not_state_the_loss_of_one_gene(label):
     assert topics.lost_gene(label, NAMES) is None
 
 
+def test_gene_names_do_not_depend_on_row_order():
+    rows = [("g1", "TRIM28"), ("g2", "TRIM-28"), ("g3", "SIRT1"), ("g4", "RT1")]
+    maps = []
+    for order in (rows, rows[::-1]):
+        c = duckdb.connect()
+        c.execute("CREATE TABLE genes(gene_id VARCHAR, symbol VARCHAR)")
+        c.execute("CREATE TABLE aliases(gene_id VARCHAR, alias VARCHAR)")
+        c.executemany("INSERT INTO genes VALUES (?,?)", order)
+        maps.append(topics.gene_names(c))
+    assert maps[0] == maps[1] and maps[0]["TRIM28"] == "TRIM28"
+    assert topics.lost_gene("SIRT1 knockdown", maps[0]) == "SIRT1"
+
+
 def test_orientation_follows_the_case_group():
     (up,) = matched("schizophrenia", "healthy control")
     (down,) = matched("healthy control", "schizophrenia", (5, 9))
@@ -148,11 +161,12 @@ def staged(tmp_path):
     c.execute(f"COPY (SELECT i::INT rid, 's'||i sample_id FROM range(6) t(i)) TO '{root}/registry/runs.parquet'")
     c.execute("""CREATE TABLE eff(jid UINTEGER, site UINTEGER, cid UINTEGER, n_a UINTEGER,
                  n_b UINTEGER, usage_a DOUBLE, usage_b DOUBLE)""")
-    # Junction 1 always rises with loss, 2 disagrees, 3 has too few samples in one study.
+    # Junction 1 rises with loss, 2 disagrees, 3 has too few samples in one study.
     c.execute("""INSERT INTO eff VALUES (1,1,0,3,3,.9,.1),(1,1,1,3,3,.1,.8),(1,1,2,3,3,.7,.1),
         (2,2,0,3,3,.9,.1),(2,2,1,3,3,.9,.1),(3,3,0,3,3,.9,.1),(3,3,1,3,2,.1,.9),(3,3,2,3,3,.1,.12)""")
-    # Enough consistent junctions to bring the chance rate below the listing limit.
-    c.execute("""INSERT INTO eff SELECT i,i,cid,3,3,usage_a-.01,usage_b FROM eff, range(4,20) t(i) WHERE jid=1""")
+    # Agreement is informative only when each study has both rises and falls.
+    c.execute("""INSERT INTO eff SELECT i,i,cid,3,3,if(i%2=0,usage_b,usage_a-.01),if(i%2=0,usage_a,usage_b)
+        FROM eff, range(4,20) t(i) WHERE jid=1""")
     c.execute(f"COPY eff TO '{root}/numeric/chr1/donor_effects.parquet'")
     c.execute(f"COPY (FROM eff LIMIT 0) TO '{root}/numeric/chr1/acceptor_effects.parquet'")
     c.execute(f"""COPY (SELECT i::UINTEGER jid, 'chr1' chrom, (100*i)::UINTEGER lo, (100*i+50)::UINTEGER hi,
