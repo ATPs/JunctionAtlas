@@ -71,6 +71,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
     seen = []
     too_large = []
 
+    lengths = []
     with (
         override_settings(ALLOWED_HOSTS=["testserver"], JUNCTIONATLAS_CONFIG=str(toml)),
         ThreadPoolExecutor(max_workers=1) as django_thread,
@@ -125,6 +126,15 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
             elif url.path == "/api/v1/search/" and too_large:
                 route.fulfill(status=400, json={"error": "This selection is too large.", "code": "region_too_large"})
             elif url.path.startswith("/static/junctionatlas/"):
+            elif url.path == "/api/v1/flanks/":
+                query = parse_qs(url.query)
+                assert query["key"] == ["chr1:100-250:-"]
+                lengths.append(query["length"][0])
+                flank = dict(sequence="ACGT", lo=1, hi=4, exon="annotated", whole_exon=True)
+                route.fulfill(json=dict(
+                    upstream=flank, downstream={**flank, "sequence": "TTGG", "exon": "not annotated"},
+                    join=4, fasta=">x\nACGTTTGG\n", primer3="SEQUENCE_ID=x\n=\n",
+                ))
                 name = url.path.rsplit("/", 1)[-1]
                 route.fulfill(
                     path=assets / name,
@@ -176,6 +186,18 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert "Donor 250" in page.locator(".ja-junction-sites").inner_text()
         nav = page.get_by_role("navigation", name="Junction sections")
         page.get_by_role("link", name="View study estimates").click()
+        # The primer panel loads on demand and follows the chosen length.
+        assert not lengths
+        page.get_by_role("button", name="Primer sequence").click()
+        primers = page.get_by_role("region", name="Sequence for primers")
+        primers.get_by_text("ACGT|TTGG").wait_for()
+        assert primers.get_by_text("no annotated exon here", exact=False).is_visible()
+        primers.get_by_label("Bases on each side").select_option("60")
+        primers.get_by_role("button", name="Copy Primer3 input").wait_for()
+        page.wait_for_function("document.querySelector('.ja-flanks select')?.value === '60'")
+        assert lengths == ["150", "60"]
+        page.get_by_role("button", name="Primer sequence").click()
+        assert not primers.is_visible()
         assert "section=studies" in page.url
         forest = page.locator("#ja-family-evidence")
         assert forest.get_by_role("row").count() == 5

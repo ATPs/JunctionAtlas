@@ -32,6 +32,7 @@ import {junctionFigure, junctionBounds, EVIDENCE_COLORS, runsTable, tissueTable,
 import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, regionSelection, viewportControls} from './zoom.js';
 import {transcriptStudio} from './transcripts.js';
+import {flankTool} from './flanks.js';
 import {junctionPage} from './junction.js';
 import {renderHome} from './home.js';
 import {shortlistPage, starButton, syncShortlist} from './shortlist.js';
@@ -2070,6 +2071,7 @@ async function loadEvidence() {
         )
       : null;
 
+    const primers = !mt && ['+', '-'].includes(row.strand) ? flankTool(row.key, request) : null;
     const actions = el('div', {className: 'ja-action-group'},
       el('button', {type: 'button', className: 'ja-btn-ghost',
         onClick: e => copyText(row.key, e.currentTarget, 'Copied coord')}, 'Copy coord'),
@@ -2077,6 +2079,7 @@ async function loadEvidence() {
         onClick: e => copyText(location.href, e.currentTarget, 'Link copied')}, 'Copy link'),
       isHumanAssembly() && !isMitochondrial(state) && ['+', '-'].includes(row.strand) ? starButton(row.key) : null,
       mt ? null : el('a', {className: 'ja-pill-link', href: isoHref}, 'Isoform check ↗'),
+      primers?.button,
       downloadGroup(api, exact(), 'Export'));
     const links = el('div', {className: 'ja-junction-links'},
       ...geneButtons, isoformsBtn,
@@ -2209,7 +2212,7 @@ async function loadEvidence() {
 
     controls.hidden = false;
     const page = junctionPage(panel, {
-      data: d, mt, actions, links, note: missingNote, controls, runs,
+      data: d, mt, actions, links, primers: primers?.panel, note: missingNote, controls, runs,
       cards: el('div', {className: 'ja-cohort-grid'}, ...cohortCards),
       figure: mt ? null : locusFigure(d),
     });

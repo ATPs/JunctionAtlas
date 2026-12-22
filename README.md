@@ -154,6 +154,7 @@ All routes below are GET requests relative to the application mount.
 | `api/v1/browse/` | cohort, field (study, tissue, cancer_type or cell_line), text, page and size |
 | `api/v1/project-samples/` | cohort, field, value, optional rail_ids, text (all terms, double quotes for whole phrases), page, size up to 100 and sort (run, title, sample_id or junction_count, default -junction_count) |
 | `api/v1/transcripts/` | q gene, alias or Ensembl ID |
+| `api/v1/flanks/` | key (an exact stranded junction) and length from 20 to 500. Returns the exon sequence on both sides in transcript direction, FASTA and Primer3 input. Also `atlas.flanks(key, length)` |
 | `api/v1/figure/` | q, format (pdf, svg, png), optional ordered zero-based rows, scale, direction, reference, colors, dimensions and dpi |
 | `api/v1/search/` | q, mode, cohort, compare, filters, min_reads, min_runs, rank, pin, page, size, sort, and for `rank=uncatalogued` motif, snaptron, compare_detected, min_studies, min_length, max_length |
 | `api/v1/detail/` | q, mode=exact, cohort filters, page and compare_page |

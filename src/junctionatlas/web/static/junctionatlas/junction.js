@@ -37,7 +37,7 @@ function identity(row, version, mt) {
   );
 }
 
-export function junctionPage(root, {data, mt, actions, links, note, controls, runs, cards, figure}) {
+export function junctionPage(root, {data, mt, actions, links, primers, note, controls, runs, cards, figure}) {
   const row = data.junction;
   const nav = el('nav', {className: 'ja-junction-nav', 'aria-label': 'Junction sections'});
   const panels = {}, slots = {}, buttons = {};
@@ -101,7 +101,7 @@ export function junctionPage(root, {data, mt, actions, links, note, controls, ru
   root.replaceChildren(
     el('header', {className: 'ja-junction-head'},
       identity(row, data.version, mt), actions, links),
-    nav, ...Object.values(panels));
+    primers || '', nav, ...Object.values(panels));
   const heading = root.querySelector('h1');
   document.title = row.key + ' · JunctionAtlas';
   heading.focus({preventScroll: true});

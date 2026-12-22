@@ -267,6 +267,13 @@ class JunctionAtlas:
         """Load every exon of one annotated gene, independently of observation limits."""
         with self._connection() as (db, info):
             gene = locus.region(db, Query(identifier))
+    def flanks(self, key, length=150):
+        """Exon sequence on both sides of a junction, for primer or probe design."""
+        from .flanks import flanks
+
+        with self._connection() as (c, _):
+            return flanks(c, self.config, key, length)
+
             if "gene_id" not in gene:
                 raise QueryError("Select a gene or a transcript to draw its isoforms.")
             data = locus.rows(

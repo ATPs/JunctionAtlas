@@ -243,6 +243,12 @@ def runs(request):
 
 
 @endpoint
+def flanks(request):
+    params = request.GET
+    return atlas(params).flanks(params.get("key", ""), params.get("length", 150))
+
+
+@endpoint
 def highlights(request):
     params = request.GET
     fmt = params.get("format", "json")
