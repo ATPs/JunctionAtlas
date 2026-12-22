@@ -21,6 +21,9 @@ REGION_SPAN = 3_000_000  # Covers every annotated human gene, including DMD and 
 MAX_COORD = 2**32 - 1
 MAX_LIMIT = 250
 MAX_PAGE = 100_000
+MIN_GROUP = 3  # Units per group before a difference can be a headline.
+MAX_GENES = 200
+FEW_SAMPLES = "Few samples"
 DETAIL_EFFECTS_RETAINED = 120  # Atlas 2/3 offline per-junction index cap.
 PARTITIONS = frozenset(f"chr{i}" for i in range(1, 23)) | {"chrX", "chrY"}
 BADGES = (
@@ -35,6 +38,7 @@ BADGES = (
     "Trace",
     "Exploratory",
     "Long read",
+    FEW_SAMPLES,
 )
 TIERS = ("Trace", "Supported", "Exploratory", "Adjusted")
 COORDS = ("chrom", "lo", "hi", "strand")
@@ -171,6 +175,14 @@ UPDATED_COLUMNS = {
     ),
     **repeats.COLUMNS,
 }
+# Releases with a headline model also store how many samples cover the peak.
+CURRENT_COLUMNS = {
+    **UPDATED_COLUMNS,
+    **dict.fromkeys(
+        ("region", "discover", "detail", "keys", "start", "shortlist"),
+        ATLAS3_SUMMARY + RARE_FIELDS + ("peak_units",),
+    ),
+}
 ADVANCED_COLUMNS = {
     "longitudinal": (
         "site",
@@ -216,10 +228,19 @@ ORDERS = {
     "support": f"{SUPPORT}, {POSITION}",
     "effect": f"{EFFECT}, {POSITION}",
     "position": POSITION,
-    "usage": f"peak_usage DESC NULLS LAST, rank_score DESC NULLS LAST, {POSITION}",
+    "usage": f"peak_usage DESC NULLS LAST, peak_units DESC NULLS LAST, rank_score DESC NULLS LAST, {POSITION}",
     "adjusted": f"adjusted ASC NULLS LAST, {EFFECT}, {POSITION}",
     "replication": f"replicated_studies DESC NULLS LAST, studies DESC NULLS LAST, {POSITION}",
 }
+
+
+def orders(columns):
+    """The available orders. Releases without peak coverage break usage ties by importance."""
+    if "peak_units" in columns:
+        return ORDERS
+    return {**ORDERS, "usage": ORDERS["usage"].replace("peak_units DESC NULLS LAST, ", "")}
+
+
 REGISTRY_FACETS = ("source", "method", "strategy")
 REGISTRY_ORDERS = {
     "contrast": "lower(concat_ws(' ', arm_a, arm_b))",
@@ -274,6 +295,9 @@ class HighlightQuery:
     with_results: str = ""
     registry_sort: str = "-results"
     topic: str = ""
+    genes: str = ""
+    group: str = ""
+    min_group: int | str = ""
 
     def __post_init__(self):
         if not isinstance(self.view, str) or self.view not in UPDATED_COLUMNS:
@@ -331,6 +355,21 @@ class HighlightQuery:
             self._coordinates(self.key)
             if self.strand not in ("+", "-"):
                 raise QueryError("Choose + or - strand for the junction.")
+        elif self.view == "discover":
+            if not isinstance(self.group, str) or len(self.group) > 96:
+                raise QueryError("Use no more than 96 characters for a tissue or disease.")
+            if not isinstance(self.genes, str) or len(self.genes) > 4000:
+                raise QueryError(f"Enter up to {MAX_GENES} gene symbols.")
+            names = [g for g in re.split(r"[\s,;|]+", self.genes.upper()) if g]
+            if len(names) > MAX_GENES or any(
+                not re.fullmatch(r"[A-Z0-9][A-Z0-9_.@-]{0,39}", g) for g in names
+            ):
+                raise QueryError(f"Enter up to {MAX_GENES} gene symbols.")
+            object.__setattr__(self, "genes", ",".join(dict.fromkeys(names)))
+            if self.min_group != "":
+                object.__setattr__(
+                    self, "min_group", _integer(self.min_group, 10_000, "Smallest group")
+                )
         elif self.view == "topic":
             if not isinstance(self.topic, str) or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", self.topic
@@ -447,6 +486,7 @@ def _rows(connection, sql, values):
 def _ranked(connection, path, query, columns, where="true", values=(), *, sparse=False):
     clauses = [where]
     values = list(values)
+    order = orders(columns)[query.order]
     if query.kind:
         clauses.append("known=?")
         values.append(query.kind == "known")
@@ -464,9 +504,41 @@ def _ranked(connection, path, query, columns, where="true", values=(), *, sparse
         columns,
         " AND ".join(clauses),
         values,
-        ORDERS[query.order],
+        order,
         query.limit,
         sparse=sparse,
+    )
+
+
+def _discover(connection, web, query, columns):
+    """Search the whole genome when a filter is set, and the stored top lists otherwise."""
+    index = web / "search.parquet"
+    clauses, values = ["true"], []
+    if query.genes:
+        names = query.genes.split(",")
+        clauses.append(f"upper(symbol) IN ({','.join('?' * len(names))})")
+        values += names
+    if query.group.strip():
+        for word in query.group.split():
+            fields = "concat_ws(' ', arm_a, arm_b, peak_label, rare_group)"
+            clauses.append(f"contains(lower({fields}), lower(?))")
+            values.append(word)
+    if query.min_group:
+        clauses.append("least(n_a, n_b)>=?")
+        values.append(query.min_group)
+    filtered = len(clauses) > 1
+    if filtered and not index.is_file():
+        raise QueryError("This release cannot filter genome-wide lists.")
+    # Trace, Recurrent and Unannotated describe junctions that the index leaves out.
+    whole = index.is_file() and (
+        filtered or query.badge not in ("", "Trace", "Recurrent", "Unannotated")
+    )
+    return dict(
+        rows=_ranked(
+            connection, index if whole else web / "discover.parquet", query, columns,
+            " AND ".join(clauses), values,
+        ),
+        complete=whole or (query.badge == "" and index.is_file()),
     )
 
 
@@ -509,6 +581,7 @@ def _exact(connection, web, partition, query, columns):
     atlas3_detail = query.view == "detail" and columns in (
         ATLAS3_COLUMNS,
         UPDATED_COLUMNS,
+        CURRENT_COLUMNS,
     )
     profiles, effects = [], []
     if query.view in ("detail", "profiles"):
@@ -542,7 +615,7 @@ def _exact(connection, web, partition, query, columns):
         connection,
         region,
         columns["detail"]
-        + (("jid",) if columns in (ATLAS3_COLUMNS, UPDATED_COLUMNS) else ()),
+        + (("jid",) if columns in (ATLAS3_COLUMNS, UPDATED_COLUMNS, CURRENT_COLUMNS) else ()),
         EXACT,
         coords,
         ORDERS["rank"],
@@ -702,7 +775,8 @@ def load(connection, root, query, manifest=None):
     atlas2 = atlas3 or bool(manifest and manifest["analysis"] == "atlas2")
     columns = ATLAS3_COLUMNS if atlas3 else ATLAS2_COLUMNS if atlas2 else COLUMNS
     if atlas3 and manifest.get("rare_model"):
-        columns = UPDATED_COLUMNS
+        columns = CURRENT_COLUMNS if manifest.get("headline_model") else UPDATED_COLUMNS
+    updated = "topic" in columns
     if query.order in ("rare", "replicated") and (
         not atlas3 or query.view not in ("region", "discover")
     ):
@@ -715,7 +789,7 @@ def load(connection, root, query, manifest=None):
             return _registry(connection, registry, query, atlas2)
         alias = None
         audit = root / "registry/audit/comparisons.parquet"
-        if columns is UPDATED_COLUMNS and audit.is_file() and query.cid.isdecimal():
+        if updated and audit.is_file() and query.cid.isdecimal():
             old = _read(
                 connection,
                 audit,
@@ -765,13 +839,9 @@ def load(connection, root, query, manifest=None):
             else [],
         )
     if query.view == "discover":
-        return dict(
-            rows=_ranked(
-                connection, web / "discover.parquet", query, columns[query.view]
-            )
-        )
+        return _discover(connection, web, query, columns[query.view])
     if query.view in repeats.COLUMNS:
-        if columns is not UPDATED_COLUMNS:
+        if not updated:
             return dict(rows=[])
         if query.view == "topics":
             return repeats.index(connection, web, _rows)
@@ -779,7 +849,7 @@ def load(connection, root, query, manifest=None):
             connection, web, query.topic, query.kind, query.q.strip(), query.limit, _rows
         )
     if query.view == "shortlist":
-        if columns is not UPDATED_COLUMNS:
+        if not updated:
             return dict(rows=[])
         from . import start
 
@@ -794,7 +864,7 @@ def load(connection, root, query, manifest=None):
             )
         )
     partition = _partition(query.chrom)
-    if columns is UPDATED_COLUMNS and query.chrom == "chrM":
+    if updated and query.chrom == "chrM":
         if query.kind or query.view in ("effects", "profiles"):
             return dict(rows=[])
         if query.view == "detail":
@@ -845,7 +915,7 @@ def load(connection, root, query, manifest=None):
     if query.view == "start":
         path = web / "region" / partition
         # The reasons need the group fields that this release model introduced.
-        if columns is not UPDATED_COLUMNS or query.chrom == "chrM" or not path.is_file():
+        if not updated or query.chrom == "chrM" or not path.is_file():
             return dict(rows=[])
         from . import start
 
@@ -889,6 +959,8 @@ def response(query, data=None, manifest=None):
             payload.update(
                 rare_model=manifest["rare_model"], snapshot=manifest["snapshot"]
             )
+        if manifest.get("headline_model"):
+            payload["headline_model"] = manifest["headline_model"]
         payload.update(data)
     return payload
 
@@ -904,7 +976,7 @@ def to_tsv(payload):
         else COLUMNS
     )
     if payload.get("rare_model"):
-        schema = UPDATED_COLUMNS
+        schema = CURRENT_COLUMNS if payload.get("headline_model") else UPDATED_COLUMNS
     # A catalog without this release still exports the header of the newer views.
     columns = schema.get(payload["view"]) or UPDATED_COLUMNS[payload["view"]]
     if payload["view"] in ("start", "shortlist"):

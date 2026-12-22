@@ -1,0 +1,38 @@
+event	gene	junction	kind	pmid	paper
+TDP-43 cryptic exon, upstream side	UNC13A	chr19:17641557-17642413:-	novel	35197626	Ma 2022 Nature
+TDP-43 cryptic exon, downstream side	UNC13A	chr19:17642542-17642844:-	novel	35197628	Brown 2022 Nature
+TDP-43 cryptic exon 2a	STMN2	chr8:79611215-79616821:+	known	30643298	Melamed 2019 Nat Neurosci
+TDP-43 exon 3 skipping	POLDIP3	chr22:42599794-42602769:-	known	22900096	Shiga 2012 PLoS One
+TDP-43 exon 9 skipping	CFTR	chr7:117542109-117559463:+	known	11285240	Buratti 2001 EMBO J
+Exon 9 inclusion (PKM1)	PKM	chr15:72202621-72206727:-	known	20010808	David 2010 Nature
+Exon 10 inclusion (PKM2)	PKM	chr15:72203189-72206727:-	known	20010808	David 2010 Nature
+Exon 14 skipping in cancer	MET	chr7:116771655-116774880:+	known	25971938	Frampton 2015 Cancer Discov
+Exon 2 to 7 deletion (vIII)	EGFR	chr7:55019366-55155829:+	novel	23777544	Gan 2013 FEBS J
+Exon 10 skipping	PTBP2	chr1:96804940-96806865:+	known	17606642	Boutz 2007 Genes Dev
+Myotonic dystrophy, exon 11 skipping	INSR	chr19:7143091-7152725:-	known	11528389	Savkur 2001 Nat Genet
+Exon 10 skipping (3-repeat tau)	MAPT	chr17:45996665-46014242:+	known	9641683	Hutton 1998 Nature
+Exon 6 skipping (soluble receptor)	FAS	chr10:89010601-89013342:+	known	16109372	Izquierdo 2005 Mol Cell
+Epithelial exon IIIb	FGFR2	chr10:121518830-121519978:-	known	19285943	Warzecha 2009 Mol Cell
+Mesenchymal exon IIIc	FGFR2	chr10:121517464-121519978:-	known	19285943	Warzecha 2009 Mol Cell
+Myotonic dystrophy, exon 5 skipping	TNNT2	chr1:201368228-201372026:-	known	9563950	Philips 1998 Science
+Myotonic dystrophy, exon 22 skipping	ATP2A1	chr16:28903441-28904179:+	known	15972723	Kimura 2005 Hum Mol Genet
+Myotonic dystrophy, exon 7a inclusion	CLCN1	chr7:143323387-143323818:+	known	12150905	Mankodi 2002 Mol Cell
+Exon 2 skipping (short isoform)	MCL1	chr1:150577492-150578842:-	known	10837489	Bae 2000 J Biol Chem
+Poison exon 4 inclusion	SRSF3	chr6:36598984-36599820:+	known	9305649	Jumaa 1997 EMBO J
+Poison exon 2 inclusion	TRA2B	chr3:185931853-185937824:-	known	14709600	Stoilov 2004 Hum Mol Genet
+Exon 7 skipping	SMN2	chr5:70070752-70077018:+	known	10339583	Lorson 1999 PNAS
+SRSF2 mutation, poison exon	EZH2	chr7:148832751-148846469:-	known	25965569	Kim 2015 Cancer Cell
+Exon 9 inclusion (short isoform)	CASP2	chr7:143300295-143300379:+	known	8087842	Wang 1994 Cell
+Exon 6 skipping (short isoform)	MDM4	chr1:204532247-204538208:+	known	26595814	Dewaele 2016 J Clin Invest
+Epithelial exon 11a inclusion	ENAH	chr1:225505054-225507950:-	known	17363586	Di Modugno 2007 Cancer Res
+Exon 5 inclusion in adult muscle	MBNL1	chr3:152445540-152446703:+	known	22901804	Wang 2012 Cell
+Housekeeping gene, most shared intron	GAPDH	chr12:6534570-6534809:+	control		
+Housekeeping gene, most shared intron	ACTB	chr7:5529401-5529534:-	control		
+Housekeeping gene, most shared intron	TBP	chr6:170557084-170561790:+	control		
+Housekeeping gene, most shared intron	HPRT1	chrX:134473466-134475180:+	control		
+Housekeeping gene, most shared intron	B2M	chr15:44711614-44715422:+	control		
+Housekeeping gene, most shared intron	PGK1	chrX:78109918-78113743:+	control		
+Housekeeping gene, most shared intron	RPLP0	chr12:120199206-120199309:-	control		
+Housekeeping gene, most shared intron	UBC	chr12:124913775-124914586:-	control		
+Housekeeping gene, most shared intron	YWHAZ	chr8:100924299-100924915:-	control		
+Housekeeping gene, most shared intron	SDHA	chr5:223569-224359:+	control		

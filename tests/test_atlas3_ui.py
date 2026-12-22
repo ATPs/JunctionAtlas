@@ -21,7 +21,8 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
     toml = tmp_path / "junctionatlas.toml"
     toml.write_text("\n".join(f"{key} = {json.dumps(value)}" for key, value in config.items()))
     assets = Path(__file__).resolve().parents[1] / "src/junctionatlas/web/static/junctionatlas"
-    meta = dict(analysis="atlas3", reference="GENCODE v50", available=True, scope="global")
+    meta = dict(headline_model="three-per-group-v1",
+                analysis="atlas3", reference="GENCODE v50", available=True, scope="global")
     finding = "Three studies detected this junction"
     row = dict(
         chrom="chr1", lo=100, hi=250, strand="-", symbol="ALPHA", known=False,
@@ -70,8 +71,8 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
     )
     seen = []
     too_large = []
-
     lengths = []
+
     with (
         override_settings(ALLOWED_HOSTS=["testserver"], JUNCTIONATLAS_CONFIG=str(toml)),
         ThreadPoolExecutor(max_workers=1) as django_thread,
@@ -112,7 +113,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                     quiet = {**index, "topic": "quiet", "label": "Quiet", "aliases": "", "genes": 0, "top_genes": []}
                     study = dict(study="S1", cid="7", sign=1, case_label="siBETA", control_label="siCtrl",
                                  n_case=3, n_control=3, review="")
-                    hit = {**row, "site": "donor", "rising": True, "agree": 1, "opposite": 0, "tested": 1, "size": 0.4,
+                    hit = {**row, "site": "donor", "rising": True, "agree": 1, "opposite": 0, "size": 0.4,
                            "chance": 0.004, "copies": False, "others": 0, "changes": [0.4, None]}
                     payload = {"rows": [index, quiet]} if query["view"] == "topics" else {
                         "definition": index, "studies": [study, {**study, "study": "S2"}], "rows": [hit]}
@@ -125,7 +126,6 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                 route.fulfill(json={**meta, **payload})
             elif url.path == "/api/v1/search/" and too_large:
                 route.fulfill(status=400, json={"error": "This selection is too large.", "code": "region_too_large"})
-            elif url.path.startswith("/static/junctionatlas/"):
             elif url.path == "/api/v1/flanks/":
                 query = parse_qs(url.query)
                 assert query["key"] == ["chr1:100-250:-"]
@@ -135,6 +135,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
                     upstream=flank, downstream={**flank, "sequence": "TTGG", "exon": "not annotated"},
                     join=4, fasta=">x\nACGTTTGG\n", primer3="SEQUENCE_ID=x\n=\n",
                 ))
+            elif url.path.startswith("/static/junctionatlas/"):
                 name = url.path.rsplit("/", 1)[-1]
                 route.fulfill(
                     path=assets / name,
@@ -185,7 +186,6 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert not page.locator("#ja-observation-controls").is_visible()
         assert "Donor 250" in page.locator(".ja-junction-sites").inner_text()
         nav = page.get_by_role("navigation", name="Junction sections")
-        page.get_by_role("link", name="View study estimates").click()
         # The primer panel loads on demand and follows the chosen length.
         assert not lengths
         page.get_by_role("button", name="Primer sequence").click()
@@ -198,6 +198,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert lengths == ["150", "60"]
         page.get_by_role("button", name="Primer sequence").click()
         assert not primers.is_visible()
+        page.get_by_role("link", name="View study estimates").click()
         assert "section=studies" in page.url
         forest = page.locator("#ja-family-evidence")
         assert forest.get_by_role("row").count() == 5
@@ -273,6 +274,18 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert hub.get_by_label("Evidence tier").input_value() == "Supported"
         assert seen[-1]["kind"] == "novel" and seen[-1]["tier"] == "Supported"
         page.go_back()
+        hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
+        # Genome-wide filters are sent to the server and kept in the link.
+        hub.get_by_label("Tissue or disease").fill("retina")
+        hub.get_by_label("Samples per group").fill("10")
+        hub.get_by_role("button", name="Search genome").click()
+        page.wait_for_url("**discover_group=retina&discover_min_group=10**")
+        page.reload()
+        hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
+        assert hub.get_by_label("Tissue or disease").input_value() == "retina"
+        assert (seen[-1]["group"], seen[-1]["min_group"]) == ("retina", "10")
+        hub.get_by_role("button", name="Clear", exact=True).click()
+        page.wait_for_function("!location.search.includes('discover_group')")
         hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
         hub.get_by_label("Filter loaded rows").fill("GAMMA")
         hub.get_by_role("button", name="Search GAMMA as a gene").wait_for()

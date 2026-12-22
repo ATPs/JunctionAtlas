@@ -382,7 +382,7 @@ let pendingAutoHlTab = false;
 let navigationId = 0;
 let highlightsProbe;
 const detailHlCache = new Map();
-const DISCOVER_FIELDS = ['order', 'kind', 'badge', 'tier', 'limit'];
+const DISCOVER_FIELDS = ['order', 'kind', 'badge', 'tier', 'limit', 'genes', 'group', 'min_group'];
 const VIEW_PARAMS = ['novel_mode', 'highlights_order', 'comparison_search', ...DISCOVER_FIELDS.map(name => `discover_${name}`)];
 
 function viewParam(name) {

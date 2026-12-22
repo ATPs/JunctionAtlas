@@ -15,6 +15,8 @@ import {
   BADGES,
   BADGE_META,
   ATLAS2_BADGES,
+  HEADLINE_BADGES,
+  MIN_GROUP,
   ATLAS2_ORDERS,
   ATLAS3_ORDERS,
   ATLAS3_RANKINGS,
@@ -1181,6 +1183,7 @@ function comparisonEffectsTable(effects, onOpenComparison) {
         el('td', null, el('strong', null, fmtUsage(e.usage_b)), el('small', {className: 'ja-muted ja-hl-block-sub'}, `n=${fmt(e.n_b)}`)),
         el('td', null,
           deltaBadge(e.delta),
+          Math.min(e.n_a, e.n_b) < MIN_GROUP ? el('small', {className: 'ja-muted ja-hl-block-sub'}, 'Too few samples to compare') : null,
           e.method !== 'descriptive' && e.ci_low != null && e.ci_high != null
             ? el('small', {className: 'ja-muted ja-hl-block-sub ja-mono'}, `${fmtDeltaShort(e.ci_low)} to ${fmtDeltaShort(e.ci_high)}`)
             : null,
@@ -1358,13 +1361,15 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
   let discOrder = 'rank';
   let discLimit = 100;
   let discFilter = '';
+  // These three search every junction with evidence, not only the rows on screen.
+  let discWhole = {genes: '', group: '', min_group: ''};
   let discVolcano = false;
   let discData = null;
   let discCtrl = null;
   const discTables = {known: {}, novel: {}};
   const discAdvanced = {open: false};
   const discParams = () => ({
-    view: 'discover', kind: discKind === 'split' ? '' : discKind, badge: discBadge, tier: discTier, order: discOrder, limit: discLimit,
+    view: 'discover', kind: discKind === 'split' ? '' : discKind, badge: discBadge, tier: discTier, order: discOrder, limit: discLimit, ...discWhole,
   });
 
   function changeDiscover() {
@@ -1372,21 +1377,24 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
     discTables.novel = {};
     onStateChange?.({
       tab: 'discover', order: discOrder, kind: discKind === 'split' ? '' : discKind,
-      badge: discBadge, tier: discTier, limit: discLimit === 100 ? '' : discLimit,
+      badge: discBadge, tier: discTier, limit: discLimit === 100 ? '' : discLimit, ...discWhole,
     });
     loadDiscover();
   }
 
   // The URL holds the filters, so Back, reload and shared links show the same list.
-  function restoreDiscover({order, kind, badge, tier, limit}) {
+  function restoreDiscover({order, kind, badge, tier, limit, genes = '', group = '', min_group = ''}) {
     const next = [
       Object.hasOwn(rankingOrders(meta), order) ? order : 'rank',
       ['known', 'novel'].includes(kind) ? kind : 'split',
-      [...BADGES, ...ATLAS2_BADGES].includes(badge) ? badge : '',
+      [...BADGES, ...HEADLINE_BADGES].includes(badge) ? badge : '',
       TIERS.includes(tier) ? tier : '',
       [50, 250].includes(Number(limit)) ? Number(limit) : 100,
     ];
-    if (next.every((value, i) => value === [discOrder, discKind, discBadge, discTier, discLimit][i])) return;
+    const whole = {genes, group, min_group};
+    if (next.every((value, i) => value === [discOrder, discKind, discBadge, discTier, discLimit][i])
+      && Object.keys(whole).every(name => whole[name] === discWhole[name])) return;
+    discWhole = whole;
     [discOrder, discKind, discBadge, discTier, discLimit] = next;
     discTables.known = {};
     discTables.novel = {};
@@ -1639,6 +1647,7 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
             el('a', {className: 'ja-pill-link', href: '?assembly=GRCh38&q=chrM%3A1-1000&mode=contained&tab=overview'}, 'Mitochondrial split reads ↗'),
           ),
         ),
+        discData.headline_model ? wholeFilters() : null,
         controls,
         rankingNote(discData, discOrder),
         el('p', {className: 'ja-muted', dataset: {resultCount: '1'}}, countText),
@@ -1648,11 +1657,33 @@ export function createGlobalExplorer(container, {api, onInspectJunction, onOpenG
             rowLimit(discLimit, next => { discLimit = next; changeDiscover(); }),
           ),
           renderBadgeFilterBar(discBadge, countsMap, next => { discBadge = next; changeDiscover(); },
-            hasTiers(discData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES)),
-        discBadge ? el('p', {className: 'ja-muted'}, 'Badge filters search the genome-wide shortlist and can miss lower-ranked junctions. Open a gene to filter all of its junctions.') : null,
+            discData.headline_model ? [...BADGES, ...HEADLINE_BADGES] : hasTiers(discData) ? [...BADGES, ...ATLAS2_BADGES] : BADGES)),
+        discBadge && !discData.complete ? el('p', {className: 'ja-muted'}, 'Badge filters search the genome-wide shortlist and can miss lower-ranked junctions. Open a gene to filter all of its junctions.') : null,
         results,
       ),
     );
+  }
+
+  function wholeFilters() {
+    const field = (name, label, props) => el('label', null, label, el('input', {name, value: discWhole[name], ...props}));
+    const active = Object.values(discWhole).some(Boolean);
+    return el('form', {
+      className: 'ja-hl-controls ja-whole-filters', 'aria-label': 'Search the whole genome',
+      onSubmit: event => {
+        event.preventDefault();
+        const values = new FormData(event.target);
+        discWhole = Object.fromEntries(Object.keys(discWhole).map(name => [name, String(values.get(name) || '').trim()]));
+        changeDiscover();
+      },
+    },
+      field('genes', 'Genes', {type: 'search', maxLength: 4000, placeholder: 'Paste up to 200 symbols'}),
+      field('group', 'Tissue or disease', {type: 'search', maxLength: 96, placeholder: 'glioma, retina…'}),
+      field('min_group', 'Samples per group ≥', {type: 'number', min: 1, max: 10000, step: 1}),
+      el('button', {type: 'submit', className: 'ja-btn-soft'}, 'Search genome'),
+      active ? el('button', {type: 'button', className: 'ja-link', onClick: () => {
+        discWhole = {genes: '', group: '', min_group: ''};
+        changeDiscover();
+      }}, 'Clear') : null);
   }
 
   async function loadDiscover() {

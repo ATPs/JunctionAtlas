@@ -260,7 +260,7 @@ def test_discovery_index_is_exact_for_every_order(tmp_path):
     assert not c.execute(
         f"select count(*) from {index} where {serving.CONTROL_FILTER}"
     ).fetchone()[0]
-    for order in serving.ORDERS.values():
+    for order in serving.orders(()).values():
         for known in (True, False):
             for tier in ("", *serving.TIERS):
                 where = f"known={known} and ('{tier}'='' or tier='{tier}')"

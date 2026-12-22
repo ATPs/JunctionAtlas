@@ -161,12 +161,17 @@ class JunctionAtlas:
         with_results="",
         registry_sort="-results",
         topic="",
+        genes="",
+        group="",
+        min_group="",
     ):
         """Query global precomputed evidence by region, junction or comparison.
 
         Region coordinates are 1-based and inclusive. Pass a stranded junction key
         for detail, profiles or effects, a comparison ID for comparison, or text
-        in q to search the registry. Discover is the genome-wide top list. Start
+        in q to search the registry. Discover is the genome-wide top list. Its
+        genes, group (tissue or disease words) and min_group filters search every
+        junction with evidence. Start
         picks up to eight known and eight novel junctions in a region, each with
         the reasons it was chosen. Shortlist takes up to 100 pipe-delimited keys
         from any chromosomes and returns them in order with their reasons. Topics
@@ -198,6 +203,9 @@ class JunctionAtlas:
             with_results=with_results,
             registry_sort=registry_sort,
             topic=topic,
+            genes=genes,
+            group=group,
+            min_group=min_group,
         )
         if self.species != "human":
             return serving.response(query)
@@ -259,6 +267,13 @@ class JunctionAtlas:
                 ).fetchone()
         return dict(q=key, mode="exact" if found else "contained")
 
+    def flanks(self, key, length=150):
+        """Exon sequence on both sides of a junction, for primer or probe design."""
+        from .flanks import flanks
+
+        with self._connection() as (c, _):
+            return flanks(c, self.config, key, length)
+
     def suggest(self, prefix):
         with self._connection() as (c, _):
             return locus.suggestions(c, prefix)
@@ -267,13 +282,6 @@ class JunctionAtlas:
         """Load every exon of one annotated gene, independently of observation limits."""
         with self._connection() as (db, info):
             gene = locus.region(db, Query(identifier))
-    def flanks(self, key, length=150):
-        """Exon sequence on both sides of a junction, for primer or probe design."""
-        from .flanks import flanks
-
-        with self._connection() as (c, _):
-            return flanks(c, self.config, key, length)
-
             if "gene_id" not in gene:
                 raise QueryError("Select a gene or a transcript to draw its isoforms.")
             data = locus.rows(

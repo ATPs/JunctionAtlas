@@ -1447,3 +1447,16 @@
 .ja .ja-home-topics {
   margin-top: 28px;
 }
+
+.ja-whole-filters {
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.ja .ja-whole-filters input[name="genes"] {
+  width: min(100%, 280px);
+}
+
+.ja .ja-whole-filters input[name="min_group"] {
+  width: 110px;
+}

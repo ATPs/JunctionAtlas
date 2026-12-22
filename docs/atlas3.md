@@ -43,6 +43,20 @@ The rate assumes that studies are independent. It does not cover a bias that stu
 
 **Rebuild.** `python -m junctionatlas.analysis.topics STAGED_RELEASE CATALOG` writes the three topic tables and `topics.json`.
 
+## Headline differences
+
+Each junction carries one headline comparison. Highlights, Start here and genome-wide discovery show it. Releases with `headline_model: three-per-group-v1` choose it as follows.
+
+- An adjusted comparison stays as it was.
+- Otherwise both groups need at least three covered units. The strongest stored difference that meets this becomes the headline.
+- When no stored comparison qualifies, the junction shows no difference. It loses the points for the difference, moves to the Supported or Trace tier and gets the badge **Few samples**. The thin comparisons stay in the effects table of the junction page.
+
+The rule replaced headlines for most junctions. In the release before it, 83% of 6.15 million headline differences had fewer than three covered units in a group. Three units are a minimum for a lead and not strong evidence. The importance score still grows with group size.
+
+`peak_units` gives the covered units behind the highest usage. Sorting by highest usage puts larger groups first among equal values.
+
+**Check against published junctions.** `python benchmarks/published.py RELEASE.toml [OLDER.toml]` looks up 27 junctions from papers and one common intron from each of 10 housekeeping genes. The headline rule and the topics left the count in Start here at 24 of 27. CLCN1 exon 7a entered and an EZH2 poison exon left, because topics now take some of the turns. Untested differences now give a reason for five of the 10 housekeeping introns, up from three. The two additions compare three or four samples per group. Treat an untested difference between small groups as a prompt to look, even when it is large.
+
 ## Rare ranking model
 
 The `concentration-v2` model is a discovery heuristic. It keeps single-study leads, avoids rewarding unbounded read counts and makes no claim of statistical calibration.
@@ -100,11 +114,13 @@ atlas.highlights(view="region", chrom="chr15", lo=72199024, hi=72231819,
 atlas.highlights(view="discover", order="replicated", limit=100)
 atlas.highlights(view="start", chrom="chr19", lo=17601327, hi=17688382, strand="-")
 atlas.highlights(view="shortlist", keys="chr19:17641557-17642413:-|chr8:79611215-79616821:+")
+atlas.highlights(view="discover", kind="novel", group="retina", min_group=10)
+atlas.highlights(view="discover", genes="STMN2 UNC13A KCNQ2")
 atlas.highlights(view="detail", key="chr4:73413583-73418265:+")
 atlas.highlights(view="detail", key="chr1:44214899-44218587:+")
 ```
 
-The keys view accepts up to 100 pipe-delimited stranded keys spanning at most 2 Mb on one chromosome. The shortlist view accepts up to 100 from any chromosomes and returns every Start here reason that holds for each. Updated TSV exports include the physical snapshot and rare model identifier. Global discovery stores the exact top 250 for every available order, known status and evidence tier, using the same sort and tie-breaking as the API. Release validation checks every combination against the full index. Badge filters search this index, so they are not exhaustive. ERCC and SIRV spike-in control sequences are excluded from genome-wide discovery but remain available in region queries. For exhaustive queries use DuckDB directly.
+The keys view accepts up to 100 pipe-delimited stranded keys spanning at most 2 Mb on one chromosome. The shortlist view accepts up to 100 from any chromosomes and returns every Start here reason that holds for each. Updated TSV exports include the physical snapshot and rare model identifier. Global discovery stores the exact top 250 for every available order, known status and evidence tier, using the same sort and tie-breaking as the API. Release validation checks every combination against the full index. Three more filters cover the genome: `genes` takes up to 200 symbols, `group` takes words that must all occur in the names of the compared groups, the group with the highest usage or the most specific group, and `min_group` sets the smallest group of the headline comparison. These filters and the badge filter read `web/search.parquet`, which holds every known junction and every novel junction above the Trace tier or with an evidence badge. The response then has `complete: true`. In releases without that file a badge filter searches only the stored lists and can miss lower-ranked junctions. ERCC and SIRV spike-in control sequences are excluded from genome-wide discovery but remain available in region queries. For exhaustive queries use DuckDB directly.
 
 | Table or view | Key and contents |
 | --- | --- |
@@ -117,6 +133,7 @@ The keys view accepts up to 100 pipe-delimited stranded keys spanning at most 2 
 | families | cid, family, oriented labels, review status, context and evidence |
 | family_effects | part, jid, site and cid, covered counts, reads, depths, zeros, means and differences |
 | protein | chrom, lo, hi, strand, prediction count and transcript previews |
+| search | ranked junctions that the genome-wide filters cover |
 | discovery | bounded cross-genome ranking index |
 
-Join partition-local jids on both part and jid. Stable external identifiers combine assembly with chromosome, endpoints and strand. For a new build use a separate staging directory and matching [Atlas 2 inputs](discovery.md). Reuse unchanged numeric, registry, events, adjustment, comparison, replication, functional and advanced files. Run normalize on the expanded registry before the numerical build. For unchanged count inputs, reduce --discovery --refresh-from can reuse unaffected profile and comparison rows from a validated baseline. Rerun aggregate, priority, rank_discovery and release on the matching intermediate. Build libraries, abundance, families, concordance, protein and assays, then ranking3 and release3 for publication. The assays module accepts a reviewed run-level TSV. The families command requires reviewed decisions and an archive identity crosswalk. Use each module's --help for parameters. Changes to family membership require recomputing whole affected families from counts. Ranking changes can reuse the numerical layers. Keep the previous release available and use release --publish only on a validated physical directory. The same operation on the prior directory rolls back the pointer.
+Join partition-local jids on both part and jid. Stable external identifiers combine assembly with chromosome, endpoints and strand. For a new build use a separate staging directory and matching [Atlas 2 inputs](discovery.md). Reuse unchanged numeric, registry, events, adjustment, comparison, replication, functional and advanced files. Run normalize on the expanded registry before the numerical build. For unchanged count inputs, reduce --discovery --refresh-from can reuse unaffected profile and comparison rows from a validated baseline. Rerun aggregate, priority, rank_discovery and release on the matching intermediate. Build libraries, abundance, families, concordance, protein and assays, then ranking3 and release3 for publication. The assays module accepts a reviewed run-level TSV. The families command requires reviewed decisions and an archive identity crosswalk. Use each module's --help for parameters. `python -m junctionatlas.analysis.refine STAGED_RELEASE PARENT_RELEASE` applies the headline rule to a staged copy of a validated release, writes the search file, repeats the checks and seals the copy. Changes to family membership require recomputing whole affected families from counts. Ranking changes can reuse the numerical layers. Keep the previous release available and use release --publish only on a validated physical directory. The same operation on the prior directory rolls back the pointer.

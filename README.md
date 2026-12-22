@@ -176,8 +176,9 @@ See `help/#api` for live examples and the supported subset of [Snaptron queries]
 python -m pytest -q tests
 JA_SNAPSHOT_TEST_CONFIG="$JUNCTIONATLAS_CONFIG" python -m pytest -q tests
 python benchmarks/measure.py "$JUNCTIONATLAS_CONFIG"
+python benchmarks/published.py "$JUNCTIONATLAS_CONFIG"
 ```
 
-Fixture tests build miniature catalogs. Snapshot tests target the local 20261215 data. At four reads per run, the STMN2 example has 475 of 221,989 eligible SRA bulk runs, 451 sample IDs, 149 study IDs and 74 studies with at least two supporting sample IDs. ERP016243 contributes 34 of 650 runs. Benchmark timings from the initial run are in [the measurement log](benchmarks/local-20261216.log). It includes 20 warm repetitions per query. The first call is not a controlled cold-cache measurement.
+Fixture tests build miniature catalogs. The last command reports where published junctions appear in an evidence release. Snapshot tests target the local 20261215 data. At four reads per run, the STMN2 example has 475 of 221,989 eligible SRA bulk runs, 451 sample IDs, 149 study IDs and 74 studies with at least two supporting sample IDs. ERP016243 contributes 34 of 650 runs. Benchmark timings from the initial run are in [the measurement log](benchmarks/local-20261216.log). It includes 20 warm repetitions per query. The first call is not a controlled cold-cache measurement.
 
 Sources and design references include [Snaptron](https://github.com/ChristopherWilks/snaptron), [SnapMine](https://github.com/ssec-jhu/snaptron-query), [GENCODE](https://www.gencodegenes.org/) and [HGNC](https://www.genenames.org/). This package does not bundle the underlying datasets.

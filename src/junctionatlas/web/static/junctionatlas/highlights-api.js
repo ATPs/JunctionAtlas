@@ -15,6 +15,7 @@ const BADGE_LABELS = {
   Unannotated: 'Not in reference',
   Trace: 'Very few reads',
   Exploratory: 'Untested difference',
+  'Few samples': 'Too few samples to compare',
 };
 
 export function badgeLabel(name) {
@@ -22,6 +23,8 @@ export function badgeLabel(name) {
 }
 
 export const ATLAS2_BADGES = ['Trace', 'Exploratory', 'Long read'];
+export const HEADLINE_BADGES = [...ATLAS2_BADGES, 'Few samples'];
+export const MIN_GROUP = 3;
 
 export const BADGES = [
   'Differential',
@@ -69,6 +72,7 @@ export const BADGE_META = {
   },
   Trace: {tone: 'neutral', desc: 'Fewer than three records with at least four reads. Check read counts and the available corroborating evidence.'},
   Exploratory: {tone: 'tissue', desc: 'A displayed usage difference of at least five percentage points without an adjusted hit.'},
+  'Few samples': {tone: 'neutral', desc: 'Every stored difference has fewer than three covered samples in a group. The evidence page lists them.'},
   'Long read': {tone: 'usage', desc: 'Exact stranded junction observed in a collapsed long-read transcript model.'},
 };
 
@@ -266,7 +270,8 @@ export function highlightsParams(params = {}) {
 
 // Group sizes behind a contrast. A large difference between single samples is weak evidence.
 export function fmtArmSizes(row) {
-  return row?.n_a != null && row?.n_b != null ? `n = ${row.n_a} vs ${row.n_b}` : '';
+  if (row?.n_a == null || row?.n_b == null) return '';
+  return `n = ${row.n_a} vs ${row.n_b}${Math.min(row.n_a, row.n_b) < MIN_GROUP ? ' · too few samples to compare' : ''}`;
 }
 
 export function highlightsTsvUrl(api, params = {}) {

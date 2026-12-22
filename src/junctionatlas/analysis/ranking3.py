@@ -11,7 +11,7 @@ import duckdb
 from . import require_staging, rare
 from .ingest import PARTS, save_json, sha
 from .index import copy
-from .serving import CONTROL_FILTER, ORDERS
+from .serving import CONTROL_FILTER, orders
 
 
 def family_scores(c, root, part):
@@ -129,9 +129,9 @@ def rank(c, root, parent, part):
     )
 
 
-def discover_orders():
+def discover_orders(c, files):
     """Every genome-wide order offered by the API, keyed by its exact SQL order."""
-    return dict(ORDERS)
+    return orders([name for name, *_ in c.execute(f"describe from '{files}'").fetchall()])
 
 
 def picks(c, root, parent, part):
@@ -143,7 +143,7 @@ def picks(c, root, parent, part):
     candidates = [
         f"""select jid from '{file}' where not {CONTROL_FILTER}
         qualify row_number() over(partition by known,tier order by {order})<=250"""
-        for order in discover_orders().values()
+        for order in discover_orders(c, file).values()
     ]
     candidates.append(f"""select j.jid from '{file}' j semi join '{parent}/web/discover.parquet' d
         using(chrom,lo,hi,strand) where not {CONTROL_FILTER}""")
@@ -158,7 +158,7 @@ def discovery(c, root, parent):
     """Global discovery index: the exact top 250 per order, class and tier."""
     ranks = " or ".join(
         f"row_number() over(partition by known,tier order by {order})<=250"
-        for order in discover_orders().values()
+        for order in discover_orders(c, f"{root}/web/picks/*.parquet").values()
     )
     return copy(
         c,

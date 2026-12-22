@@ -10,7 +10,7 @@ import duckdb
 from . import require_staging, rare
 from .ingest import PARTS, sha, save_json
 from .release import require, catalog
-from .serving import CONTROL_FILTER, ORDERS, TIERS, HighlightQuery, load, compatible
+from .serving import CONTROL_FILTER, TIERS, HighlightQuery, orders, load, compatible
 
 
 def validate(root, parent):
@@ -215,7 +215,7 @@ def validate(root, parent):
             totals[key] = c.execute(sql).fetchone()[0]
         # Every genome-wide order must return the exact top 250 of the full
         # index (identity, ties and zero-score tails), without spike-in controls.
-        for order, sort in ORDERS.items():
+        for order, sort in orders(()).items():
             for novel in (True, False):
                 for tier in ("", *TIERS):
                     q = HighlightQuery(

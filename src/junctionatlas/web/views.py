@@ -278,6 +278,9 @@ def highlights(request):
             "with_results",
             "registry_sort",
             "topic",
+            "genes",
+            "group",
+            "min_group",
         )
         if field in params
     }
