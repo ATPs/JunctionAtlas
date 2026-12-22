@@ -108,8 +108,8 @@ def search_index(c, root):
     )
 
 
-def rebind_catalog(root, parent):
-    """Point the analysis views at this release and add the topic tables."""
+def rebind_catalog(root, parent, tables=("topics", "topic_members", "topic_junctions")):
+    """Point the analysis views at this release and add its topic or disease tables."""
     with duckdb.connect(str(root / "catalog.duckdb")) as c:
         views = c.execute(
             "select view_name,sql from duckdb_views() where not internal order by view_oid"
@@ -118,7 +118,7 @@ def rebind_catalog(root, parent):
             if str(parent) in sql:
                 sql = sql.replace(f"{parent}/", f"{root}/")
                 c.execute(sql.replace("CREATE VIEW", "CREATE OR REPLACE VIEW", 1))
-        for name in ("topics", "topic_members", "topic_junctions"):
+        for name in tables:
             c.execute(f"create or replace table {name} as from '{root}/web/{name}.parquet'")
         c.execute(f"create or replace view search as from '{root}/web/search.parquet'")
         left = c.execute(

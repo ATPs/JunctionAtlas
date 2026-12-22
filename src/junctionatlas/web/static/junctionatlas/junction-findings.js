@@ -120,7 +120,7 @@ function renderTopics(topics) {
 
 const signed = mean => `${mean > 0 ? '+' : '−'}${Math.round(Math.abs(mean) * 100)}`;
 
-/* Every disease with enough reads is shown, so a change in one can be weighed against the rest. */
+/* Junctions listed for one disease or more. The others are shown too, to weigh a change against them. */
 function renderDiseases(rows) {
   const listed = rows.filter(row => row.listed);
   const largest = Math.max(0.1, ...rows.map(row => Math.abs(row.mean)));
@@ -133,14 +133,11 @@ function renderDiseases(rows) {
     })),
     el('strong', null, signed(row.mean)),
     el('span', {className: 'ja-muted'}, `${row.agree} of ${row.covered} studies agree`));
-  const first = listed.length ? listed : rows.slice(0, 5);
-  const rest = rows.filter(row => !first.includes(row));
+  const rest = rows.filter(row => !row.listed);
   return el('article', {className: 'ja-junction-finding-topics', dataset: {finding: 'diseases'}},
     el('div', {className: 'ja-junction-finding-label'}, 'Across diseases'),
-    el('p', {className: 'ja-muted'}, listed.length
-      ? 'Average change in patients, in points. These diseases list this junction.'
-      : 'Average change in patients, in points. No disease page lists this junction, so these can be noise.'),
-    el('ul', {className: 'ja-disease-lines'}, ...first.map(line)),
+    el('p', {className: 'ja-muted'}, 'Average change in patients, in points. These diseases list this junction.'),
+    el('ul', {className: 'ja-disease-lines'}, ...listed.map(line)),
     rest.length ? el('details', null, el('summary', null, `${rest.length} more with enough reads`),
       el('ul', {className: 'ja-disease-lines'}, ...rest.map(line))) : null);
 }

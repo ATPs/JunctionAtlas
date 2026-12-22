@@ -16,6 +16,7 @@ No single score surfaces every kind of interesting junction. Start here gives up
 
 | Reason | Condition | Order |
 | --- | --- | --- |
+| disease | listed on a disease page (see below), in a gene without near-identical copies or rearranged segments | average change × share of covered studies that agree × covered studies, up to six |
 | topic | listed in a topic (see below) with a chance rate of at most 5%, in a gene without near-identical copies | chance rate, then size of the change |
 | tested | adjusted P of at most 0.05, a difference of at least 10 percentage points and five units in the smaller group | difference, reduced below 20 units |
 | observed | no formal test, a difference of at least 20 points and three units in the smaller group | difference, reduced below eight units |
@@ -27,11 +28,38 @@ No single score surfaces every kind of interesting junction. Start here gives up
 
 The difference is the strongest contrast stored for the junction, chosen from many comparisons. It is a lead and needs checking in the evidence view. Conditions and wording are in `junctionatlas/analysis/start.py`.
 
+## Diseases
+
+A disease page compares patients with controls in independent studies and lists the junctions that change in the same direction. Release atlas3.6 has 43 diseases, and 36 of them list at least one junction. The other seven say that nothing repeats: autism, Duchenne muscular dystrophy, endometriosis, fatty liver disease, multiple sclerosis, Parkinson disease and ulcerative colitis.
+
+**Studies.** `analysis/data/diseases.tsv` names every study, the two groups, any restriction and the reason for each study left out. We read group labels, titles and sample details to choose them. Studies are pooled only within one tissue group. Blood is never averaged with brain, and cells grown in the lab are never averaged with patient tissue. After the first results, we removed a few studies because marker genes contradicted their labels. Their reasons are in the same file.
+
+**Counts.** Every study is recounted from the junction reads, so little change can be told from too few reads. A sample counts with at least 10 reads at the splice site, and a study counts with at least three units per group. The unit is a person when the donor is recorded for everyone and each group has three people. Otherwise it is a sample. TCGA uses people with both tumor and normal tissue when there are at least three.
+
+**Average and list.** The average is a random-effects mean with a Hartung-Knapp error. A junction is listed when all of these hold:
+
+- the average change is at least 5 percentage points
+- at least 75% of the covered studies change in that direction
+- at least half of the studies in the group, and never fewer than two, have enough reads
+- chance explains at most 10% of the junctions with evidence at least as strong
+
+A study is shown as agreeing when it moves at least 5 points in the average direction, so this count can be lower than 75%.
+
+**Expected by chance.** Evidence is the average change divided by its error. We flip the direction of whole studies and count how many junctions still pass with evidence at least as strong. The list itself is ordered by size of change, agreement and number of studies, so this rate does not rise steadily down the page. Flips that change nothing for a junction are left out. Known and novel junctions are judged apart, and so are junctions covered in two studies. As a check, scrambled directions gave 42 listings where the real ones gave 65,964, in groups of up to six studies. The rate does not cover a difference that studies share, such as RNA quality or a changed mix of cells. We chose the coverage rule after comparing three rules on real and scrambled directions, so it was not fixed in advance.
+
+**Reading a page.** Two studies give a lead and no more. Cancers list thousands of genes because tumors and normal tissue contain different cells. **Rare in healthy tissue** keeps junctions found in at most 1% of GTEx samples. Junction pages show the same junction in every disease with enough reads. Python: `atlas.highlights("diseases")` and `atlas.highlights("disease", topic="psoriasis", group="Skin", kind="novel", rare="yes")`.
+
+**Rebuild.** `python -m junctionatlas.analysis.diseases CONFIG STAGED_RELEASE SCRATCH` writes four disease tables and `diseases.json`.
+
+## Healthy organs
+
+A junction page shows the average share of reads at one splice site that use the junction, for each GTEx tissue with at least 10 covered samples. Tissues are grouped by organ, and cultured cells are left out. The splice site is the one whose usage differs more between tissues. SRA organ labels are not used, because a word list places only 66% of bulk runs and has not been checked.
+
 ## Topics
 
-A topic gathers independent studies of one disease, treatment, infection or lost gene and lists the junctions that change the same way in them.
+A topic gathers independent studies of one treatment, infection or lost gene and lists the junctions that change the same way in them.
 
-**Membership.** Submitted group labels decide which comparisons belong. The rules were fixed before reading any splicing result. Each topic uses bulk comparisons with at least three units in both groups and a control-like comparison group. Combination treatments are left out. Each study contributes one comparison, chosen by group size. For lost genes, the comparison whose two labels differ least comes first. Studies whose accessions lie within 25 of each other often share samples and count once. Studies whose titles name another assay, such as CLIP, GRO-seq, ribosome profiling or circular RNA, are left out. The build stops if two studies of a topic share a sample. Disease, treatment and infection patterns are in `analysis/data/topics.tsv`. Lost genes are read from labels such as `siTDP-43`, `EZH2 KO` or an ENCODE target. A few comparisons need a reader and are listed with a written reason in `analysis/data/topic_additions.tsv`. The interface marks them.
+**Membership.** Submitted group labels decide which comparisons belong. The rules were fixed before reading any splicing result. Each topic uses bulk comparisons with at least three units in both groups and a control-like comparison group. Combination treatments are left out. Each study contributes one comparison, chosen by group size. For lost genes, the comparison whose two labels differ least comes first. Studies whose accessions lie within 25 of each other often share samples and count once. Studies whose titles name another assay, such as CLIP, GRO-seq, ribosome profiling or circular RNA, are left out. The build stops if two studies of a topic share a sample. Treatment and infection patterns are in `analysis/data/topics.tsv`. Lost genes are read from labels such as `siTDP-43`, `EZH2 KO` or an ENCODE target. A few comparisons need a reader and are listed with a written reason in `analysis/data/topic_additions.tsv`. The interface marks them.
 
 **Agreement.** A study counts when both groups have at least three covered units and donor or acceptor usage changes by at least 10 percentage points. A junction is listed when at least two studies change and at most one study disagrees for every five that agree.
 
@@ -39,9 +67,9 @@ A topic gathers independent studies of one disease, treatment, infection or lost
 
 The rate assumes that studies are independent. It does not cover a bias that studies share, such as RNA quality that differs between patients and controls, or a change in cell composition. It describes a list and not a single junction. Topics with two studies rest on less evidence than their rate suggests.
 
-**Reading a topic.** Each study keeps its own column, including opposite changes. A gap means that the change was below 5 points or that a group had fewer than three covered samples. The release keeps only SRA differences of at least 5 points, so it cannot tell these apart, and the number of agreeing studies is given out of all studies in the topic. Genes with near-identical copies are placed last because their reads can align to the wrong copy. Python: `atlas.highlights("topics")` and `atlas.highlights("topic", topic="loss_TARDBP", q="STMN2")`.
+**Reading a topic.** Each study keeps its own column, including opposite changes. From atlas3.6, listed junctions are recounted from the reads. A small number means little change, a gap means that a group had fewer than three covered samples, and agreement is given out of the studies with enough reads. Earlier releases kept only differences of at least 5 points, so a gap can also mean little change there. The recount does not alter which junctions are listed or their chance rate. Genes with near-identical copies are placed last because their reads can align to the wrong copy. Python: `atlas.highlights("topics")` and `atlas.highlights("topic", topic="loss_TARDBP", q="STMN2")`.
 
-**Rebuild.** `python -m junctionatlas.analysis.topics STAGED_RELEASE CATALOG` writes the three topic tables and `topics.json`.
+**Rebuild.** `python -m junctionatlas.analysis.topics STAGED_RELEASE CATALOG` writes the three topic tables and `topics.json`. Add `--reads RAW` to recount the listed junctions. `python -m junctionatlas.analysis.seal STAGED_RELEASE PARENT` then checks the new tables and writes the manifest.
 
 ## Headline differences
 
@@ -55,7 +83,7 @@ The rule replaced headlines for most junctions. In the release before it, 83% of
 
 `peak_units` gives the covered units behind the highest usage. Sorting by highest usage puts larger groups first among equal values.
 
-**Check against published junctions.** `python benchmarks/published.py RELEASE.toml [OLDER.toml]` looks up 27 junctions from papers and one common intron from each of 10 housekeeping genes. The headline rule and the topics left the count in Start here at 24 of 27. CLCN1 exon 7a entered and an EZH2 poison exon left, because topics now take some of the turns. Untested differences now give a reason for five of the 10 housekeeping introns, up from three. The two additions compare three or four samples per group. Treat an untested difference between small groups as a prompt to look, even when it is large.
+**Check against published junctions.** `python benchmarks/published.py RELEASE.toml [OLDER.toml]` looks up 27 junctions from papers and one common intron from each of 10 housekeeping genes. The headline rule and the topics left the count in Start here at 24 of 27. CLCN1 exon 7a entered and an EZH2 poison exon left, because topics now take some of the turns. Release atlas3.6 has 23 of 27. One MBNL1 exon 5 junction left the list, while the other two junctions of that exon are in it. None of the 10 housekeeping introns is on a disease page. Untested differences now give a reason for five of the 10 housekeeping introns, up from three. The two additions compare three or four samples per group. Treat an untested difference between small groups as a prompt to look, even when it is large.
 
 ## Rare ranking model
 

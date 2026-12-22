@@ -4,7 +4,7 @@ JunctionAtlas resolves a human or mouse gene, interval or exact splice junction,
 
 ## Global splicing evidence
 
-The optional human evidence release adds topics (junctions that change the same way in independent studies of a disease, treatment or lost gene), a Start here list for each gene, known and novel highlights, paired comparisons, tissue profiles, event paths and genome-wide discovery. See the [Atlas 3 ranking and evidence guide](docs/atlas3.md), [Atlas 2 discovery guide](docs/discovery.md) and [original evidence guide](docs/analysis.md) for interpretation, limitations, Python and web queries, and reproducible builds.
+The optional human evidence release adds disease pages (junctions that change in the same direction in independent studies of patients and controls), topics (the same for treatments, infections and lost genes), usage across healthy organs, a Start here list for each gene, known and novel highlights, paired comparisons, tissue profiles, event paths and genome-wide discovery. See the [Atlas 3 ranking and evidence guide](docs/atlas3.md), [Atlas 2 discovery guide](docs/discovery.md) and [original evidence guide](docs/analysis.md) for interpretation, limitations, Python and web queries, and reproducible builds.
 
 ## Local quick start
 

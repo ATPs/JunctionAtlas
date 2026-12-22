@@ -13,7 +13,7 @@ import sys
 from junctionatlas import JunctionAtlas
 
 EVENTS = Path(__file__).with_name("published.tsv")
-CLAIMS = {"topic", "tested", "observed", "repeated"}
+CLAIMS = {"topic", "disease", "tested", "observed", "repeated"}
 
 
 def measure(atlas, event):

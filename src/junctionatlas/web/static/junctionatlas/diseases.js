@@ -220,7 +220,7 @@ export function diseasesPage(container, {api, params, open, ...actions}) {
           ? 'Each bar is one study, in the order of the table below, and a gap means too few reads. Point at a bar for its value. '
           : 'A dot means too few reads in that study, and a small number means little change. ',
         'A study agrees when it moves at least 5 points in the average direction. ',
-        'Expected by chance is the share of the list, down to this row, that random directions would also produce. ',
+        'Expected by chance is the share of junctions with evidence at least this strong that random directions would also produce. ',
         'A different mix of cells in patients and controls can also cause these changes.',
         rows.length >= LIMIT ? ` The first ${LIMIT} genes are shown.` : '') : null,
       el('h3', null, 'Studies'),

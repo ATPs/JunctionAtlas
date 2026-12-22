@@ -1,7 +1,7 @@
 """Find junctions whose usage changes in the same direction across studies of one disease.
 
-The study list in data/diseases.tsv was fixed by reading labels, titles and sample details before
-any splicing result. Studies are pooled only within one tissue group, so blood is never averaged
+The studies in data/diseases.tsv were chosen by reading labels, titles and sample details. A few were
+removed later, when marker genes contradicted their labels. Studies are pooled only within one tissue group, so blood is never averaged
 with brain, or cultured cells with patient tissue. Every covered study is recounted from the reads,
 including those without a change.
 """
