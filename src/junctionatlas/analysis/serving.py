@@ -13,7 +13,7 @@ from duckdb import Error as DuckDBError
 
 from ..locus import rows
 from ..query import QueryError, RegionTooLarge, Unavailable, parse_region
-from . import disease_view, repeats
+from . import disease_view, organs, repeats
 
 
 MAX_SPAN = 2_000_000
@@ -658,13 +658,15 @@ def _exact(connection, web, partition, query, columns):
         12,
         sparse=True,
     )
-    topics, diseases = [], []
+    topics, diseases, healthy = [], [], None
     if atlas3_detail:
         topics = repeats.junction(connection, web, coords, _rows)
         diseases = disease_view.junction(connection, web, coords, _rows)
+        healthy = organs.junction(connection, web, partition, coords, _rows)
     output = dict(
         topics=topics,
         diseases=diseases,
+        organs=healthy,
         context=context.load(connection, web, partition, coords),
         replication=replication,
         rows=summary,

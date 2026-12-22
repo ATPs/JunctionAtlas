@@ -46,6 +46,17 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
             dict(kind="abundance", text="Treated samples averaged 5.6 JPM."),
             dict(kind="protein", text="A conditional alignment predicts an amino acid change."),
         ],
+        diseases=[
+            dict(disease="psoriasis", label="Psoriasis", group="Skin", mean=0.4, covered=2, agree=2, listed=True),
+            dict(disease="als", label="ALS", group="Brain", mean=-0.01, covered=2, agree=0, listed=False),
+        ],
+        organs=dict(site="donor", text="Highest in brain (80–90%), lowest in liver (5%).", organs=[
+            dict(organ="Brain", low=0.8, high=0.9, detected=70, eligible=80, tissues=[
+                dict(label="Brain - Cortex", mean=0.9, covered=40),
+                dict(label="Brain - Amygdala", mean=0.8, covered=20)]),
+            dict(organ="Liver", low=0.05, high=0.05, detected=10, eligible=50,
+                 tissues=[dict(label="Liver", mean=0.05, covered=40)]),
+        ]),
         abundance=[
             dict(study="SRP-A", label="Treated", unit="sample", eligible=10, detected=4,
                  mean_jpm=5.6, median_jpm=0, reads=48),
@@ -210,6 +221,14 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert not page.locator("#ja-observation-controls").is_visible()
         assert "Donor 250" in page.locator(".ja-junction-sites").inner_text()
         nav = page.get_by_role("navigation", name="Junction sections")
+        overview = page.locator(".ja-junction-findings")
+        overview.get_by_text("Highest in brain (80–90%), lowest in liver (5%).").wait_for()
+        assert overview.get_by_text("found in 88% of samples").is_visible()
+        assert overview.locator(".ja-organ-track > span").count() == 3
+        assert "disease=psoriasis" in overview.get_by_role("link", name="Psoriasis").get_attribute("href")
+        assert not overview.get_by_role("link", name="ALS").is_visible()
+        overview.get_by_text("1 more with enough reads").click()
+        assert overview.get_by_role("link", name="ALS").is_visible()
         # The primer panel loads on demand and follows the chosen length.
         assert not lengths
         page.get_by_role("button", name="Primer sequence").click()

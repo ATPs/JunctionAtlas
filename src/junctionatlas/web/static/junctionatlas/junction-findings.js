@@ -141,8 +141,30 @@ function renderDiseases(rows) {
       ? 'Average change in patients, in points. These diseases list this junction.'
       : 'Average change in patients, in points. No disease page lists this junction, so these can be noise.'),
     el('ul', {className: 'ja-disease-lines'}, ...first.map(line)),
-    rest.length ? el('details', null, el('summary', null, `${rest.length} more tissues and diseases with enough reads`),
+    rest.length ? el('details', null, el('summary', null, `${rest.length} more with enough reads`),
       el('ul', {className: 'ja-disease-lines'}, ...rest.map(line))) : null);
+}
+
+/* One line per organ and one dot per tissue, because parts of an organ can differ. */
+function renderOrgans(data) {
+  const percent = value => (value > 0 && value < 0.005 ? '<1%' : `${Math.round(value * 100)}%`);
+  const range = ({low, high}) => (percent(low) === percent(high) ? percent(high) : `${Math.round(low * 100)}–${percent(high)}`);
+  const line = organ => el('li', null,
+    el('strong', null, organ.organ),
+    el('span', {className: 'ja-muted'}, organ.tissues.length > 1 ? `${organ.tissues.length} tissues` : ''),
+    el('span', {className: 'ja-organ-track', 'aria-hidden': 'true'}, ...organ.tissues.map(tissue =>
+      el('span', {style: {left: `${tissue.mean * 100}%`}, title: `${tissue.label}: ${percent(tissue.mean)}, ${tissue.covered} samples with enough reads`}))),
+    el('strong', null, range(organ)),
+    el('span', {className: 'ja-muted'}, `found in ${percent(organ.detected / organ.eligible)} of samples`));
+  const first = data.organs.slice(0, 5);
+  const rest = data.organs.slice(5);
+  return el('article', {className: 'ja-junction-finding-topics', dataset: {finding: 'organs'}},
+    el('div', {className: 'ja-junction-finding-label'}, 'Across healthy organs'),
+    el('p', null, data.text),
+    el('p', {className: 'ja-muted'}, `Average share of the reads at the ${data.site} site that use this junction, in GTEx. Each dot is one tissue.`),
+    el('ul', {className: 'ja-disease-lines ja-organ-lines'}, ...first.map(line)),
+    rest.length ? el('details', null, el('summary', null, `${rest.length} more ${rest.length === 1 ? 'organ' : 'organs'}`),
+      el('ul', {className: 'ja-disease-lines ja-organ-lines'}, ...rest.map(line))) : null);
 }
 
 export function renderJunctionFindings(container, data, openSection) {
@@ -152,7 +174,8 @@ export function renderJunctionFindings(container, data, openSection) {
     .slice(0, 3);
   const topics = data?.topics || [];
   const diseases = data?.diseases || [];
-  container.hidden = !lead && !topics.length && !diseases.length;
+  const organs = data?.organs?.organs?.length ? data.organs : null;
+  container.hidden = !lead && !topics.length && !diseases.length && !organs;
   if (container.hidden) {
     container.replaceChildren();
     return;
@@ -163,6 +186,7 @@ export function renderJunctionFindings(container, data, openSection) {
   // replaceChildren prints null as text, so drop the absent parts first.
   container.replaceChildren(...[
     diseases.length ? renderDiseases(diseases) : null,
+    organs ? renderOrgans(organs) : null,
     topics.length ? renderTopics(topics) : null,
     lead ? renderLead(lead, data, openSection) : null,
     limit ? el('p', {className: 'ja-junction-finding-limit'}, limit) : null,
