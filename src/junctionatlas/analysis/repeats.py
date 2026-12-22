@@ -11,7 +11,7 @@ STUDIES = (
 )
 JUNCTIONS = (
     "chrom", "lo", "hi", "strand", "symbol", "known", "site", "rising", "agree", "opposite",
-    "tested", "size", "chance", "copies", "place",
+    "size", "chance", "copies", "place",
 )
 COLUMNS = {"topics": INDEX, "topic": JUNCTIONS + ("others", "changes")}
 STRICT = 0.05  # Chance rate at which a topic counts as a reason to look at a junction.
@@ -70,7 +70,8 @@ def topic(connection, web, name, kind, gene, limit, read):
         [*values, bool(gene), limit],
     )
     for row in rows:
-        # One value per study, in the order of the studies. None means too few samples.
+        # One value per study, in the order of the studies. None means no stored change:
+        # below 5 points, or too few samples.
         changes = dict(zip(row.pop("positions"), row.pop("deltas")))
         row["changes"] = [
             None if changes.get(i) is None else round(changes[i], 3) for i in range(len(studies))
@@ -85,7 +86,7 @@ def junction(connection, web, coords, read, limit=12):
         return []
     rows = read(
         connection,
-        """SELECT j.topic, t.kind, t.label, site, rising, agree, opposite, tested, size, chance, copies
+        """SELECT j.topic, t.kind, t.label, t.studies, site, rising, agree, opposite, size, chance, copies
            FROM read_parquet(?) j JOIN read_parquet(?) t USING (topic)
            WHERE chrom=? AND lo=? AND hi=? AND strand=? ORDER BY t.junctions, size DESC LIMIT ?""",
         [str(files[2]), str(files[0]), *coords, limit],
@@ -101,9 +102,9 @@ def best_topic(web, where):
     if files is None:
         return None
     return (
-        f"""SELECT chrom, lo, hi, strand, min_by(struct_pack(topic, label, rising, agree,
-                opposite, tested, size, chance), junctions-size) AS topic_hit
-            FROM (SELECT j.*, t.label, t.junctions FROM read_parquet(?) j
+        f"""SELECT chrom, lo, hi, strand, min_by(struct_pack(topic, label, studies, rising, agree,
+                opposite, size, chance), junctions-size) AS topic_hit
+            FROM (SELECT j.*, t.label, t.studies, t.junctions FROM read_parquet(?) j
                   JOIN read_parquet(?) t USING (topic)
                   WHERE chance<={STRICT} AND NOT copies)
             WHERE {where} GROUP BY ALL""",
@@ -115,8 +116,10 @@ def describe(hit):
     verb = "used more" if hit["rising"] else "used less"
     chance = hit["chance"] * 100
     shown = "less than 1%" if chance < 1 else f"about {chance:.0f}%"
+    # Studies without a stored change are left open. They may have little change or little data.
+    against = f" and the opposite in {hit['opposite']}" if hit["opposite"] else ""
     return (
-        f"{hit['label']}: {verb} in {hit['agree']} of {hit['tested']} studies, by "
+        f"{hit['label']}: {verb} in {hit['agree']} of the topic's {hit['studies']} studies{against}, by "
         f"{hit['size'] * 100:.0f} points on average. Chance alone explains {shown} of such findings."
     )
 

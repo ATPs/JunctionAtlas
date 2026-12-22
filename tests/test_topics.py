@@ -78,6 +78,25 @@ def test_small_groups_are_left_out():
     assert matched("schizophrenia", "control", (2, 20)) == []
 
 
+@pytest.mark.parametrize(
+    ("title", "other"),
+    [
+        ("nELAVL HITS-CLIP in Alzheimer's Disease patients", True),
+        ("Binding sites [GRO-seq]", True),
+        ("Ribosome profiling analysis of Dengue Virus", True),
+        ("circNFIB suppresses metastasis", True),
+        ("RNA-seq of micro RNAs (miRNAs) in cortex", True),
+        ("RNA sequencing data from tissue degradation in DLPFC", True),
+        ("miCLIP, RNA-Seq, and Ribo-Seq in MOLM13 cells", False),
+        ("Circuitry of the circadian clock", False),
+        ("Circulating cells in patients", False),
+        (None, False),
+    ],
+)
+def test_titles_that_name_another_assay(title, other):
+    assert topics.other_assay(title) is other
+
+
 def member(study, n, cid=1, topic="x", mismatch=0):
     return topics.Member(topic, "disease", "X", study, cid, 1, "x", "control", n, n, mismatch)
 
@@ -149,16 +168,17 @@ def staged(tmp_path):
     with duckdb.connect(str(catalog)) as c:
         c.execute("CREATE TABLE genes AS SELECT 'g1' gene_id, 'TARDBP' symbol")
         c.execute("CREATE TABLE aliases AS SELECT 'g1' gene_id, 'TDP-43' alias")
+        c.execute("CREATE TABLE studies AS SELECT 'SRP020000' study, 'iCLIP of TDP-43' title")
     studies = [("SRP000100", "sitdp43", "sicontrol"), ("SRP005000", "sicontrol", "sitdp43"),
-               ("SRP009000", "sitdp43", "sicontrol")]
+               ("SRP009000", "sitdp43", "sicontrol"), ("SRP020000", "sitdp43", "sicontrol")]
     c = duckdb.connect()
     c.execute("CREATE TABLE cmp(cid INT, ga INT, gb INT, study VARCHAR, strategy VARCHAR, arm_a VARCHAR, arm_b VARCHAR, n_a_units INT, n_b_units INT)")
     c.executemany("INSERT INTO cmp VALUES (?,?,?,?,'bulk',?,?,3,3)",
                   [(i, 2 * i, 2 * i + 1, *s) for i, s in enumerate(studies)])
     c.execute(f"COPY cmp TO '{root}/comparisons.parquet'")
     c.execute(f"COPY cmp TO '{root}/registry/comparisons.parquet'")
-    c.execute(f"COPY (SELECT i::INT rid, i::INT gid FROM range(6) t(i)) TO '{root}/registry/members.parquet'")
-    c.execute(f"COPY (SELECT i::INT rid, 's'||i sample_id FROM range(6) t(i)) TO '{root}/registry/runs.parquet'")
+    c.execute(f"COPY (SELECT i::INT rid, i::INT gid FROM range(8) t(i)) TO '{root}/registry/members.parquet'")
+    c.execute(f"COPY (SELECT i::INT rid, 's'||i sample_id FROM range(8) t(i)) TO '{root}/registry/runs.parquet'")
     c.execute("""CREATE TABLE eff(jid UINTEGER, site UINTEGER, cid UINTEGER, n_a UINTEGER,
                  n_b UINTEGER, usage_a DOUBLE, usage_b DOUBLE)""")
     # Junction 1 rises with loss, 2 disagrees, 3 has too few samples in one study.
@@ -184,10 +204,10 @@ def test_build_orients_studies_and_writes_three_tables(staged):
     signs = c.execute(f"SELECT sign FROM '{root}/web/topic_members.parquet' ORDER BY position").fetchall()
     assert signs == [(1,), (-1,), (1,)]
     found = c.execute(
-        f"SELECT lo, rising, agree, opposite, tested, deltas, copies FROM '{root}/web/topic_junctions.parquet' ORDER BY place"
+        f"SELECT lo, rising, agree, opposite, deltas, copies FROM '{root}/web/topic_junctions.parquet' ORDER BY place"
     ).fetchall()
-    lo, rising, agree, opposite, tested, deltas, copies = found[0]
-    assert (lo, rising, agree, opposite, tested, copies) == (100, True, 3, 0, 3, True)
+    lo, rising, agree, opposite, deltas, copies = found[0]
+    assert (lo, rising, agree, opposite, copies) == (100, True, 3, 0, True)
     # The second study lists its control first, so its change is turned around.
     assert deltas == pytest.approx([0.8, 0.7, 0.6])
     assert {200, 300}.isdisjoint(f[0] for f in found) and len(found) == 17

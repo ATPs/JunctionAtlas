@@ -62,6 +62,15 @@ LOSS = re.compile(
 NOT_LOSS = re.compile(
     r"over[- ]?expres\w*|rescue\w*|\+/-|\bhet\w*|\bmut\w*|re-?express\w*|\boe\b|resistan\w*", re.I
 )
+# Titles of libraries that do not measure ordinary mRNA splicing.
+OTHER_ASSAY = re.compile(
+    r"\b(?:hits-|par-|mi|i|e)?clip\b|\b(?:cage|gro|pro|rip|chip)-?seq|nascent rna|"
+    r"ribosome (?:profiling|footprint)|\bcirc(?:ular )?rnas?\b|(?-i:\bcirc[A-Z0-9]\w+)",
+    re.I,
+)
+# A mixed study can still contribute its RNA-seq libraries.
+WITH_RNASEQ = re.compile(r"rna-?seq\b|\bmrna\b", re.I)
+NEVER = re.compile(r"rna-?seq of micro ?rnas?|tissue degradation|impact of rna degradation|rip-seq", re.I)
 REAGENT = re.compile(r"^(?:si|sh|sg)[-_ ]?(?=[a-z0-9]{3})(?!gma\b)", re.I)
 # ENCODE names the target of a knockdown or knockout this way.
 ENCODE_TARGET = re.compile(r"([A-Z0-9]+)-human", re.I)
@@ -163,6 +172,15 @@ def lost_gene(label, names):
                 genes.add(symbol)
                 break
     return genes.pop() if len(genes) == 1 else None
+
+
+def other_assay(title):
+    """Whether a study title names an assay that cannot support a splicing topic."""
+    title = title or ""
+    return bool(
+        NEVER.search(title)
+        or (OTHER_ASSAY.search(title) and not WITH_RNASEQ.search(title))
+    )
 
 
 def loss_label(gene):
@@ -349,7 +367,8 @@ def _binomial_agreement(n, p):
 def score(deltas):
     """Rank junction views by agreement and estimate how many agree by chance.
 
-    ``deltas`` holds one signed change per study, with NaN where a study has too few samples.
+    ``deltas`` holds one signed change per study. NaN means that no change was stored: the study
+    has too few samples, or its change is below the 5 points that the release keeps.
     A junction in which studies disagree cannot be a shared effect, so those junctions show how
     often a pattern of the same size and study count agrees by luck.
     """
@@ -401,7 +420,6 @@ def _rank(records, studies):
     for i, record in enumerate(records):
         deltas[i, record[7]] = record[8]
     s = score(deltas)
-    tested = (~np.isnan(deltas)).sum(1)
     kept, seen = [], set()
     for i in np.lexsort((-s["size"], -s["net"])):
         junction = records[i][2:6]
@@ -411,7 +429,7 @@ def _rank(records, studies):
             kept.append(
                 (*junction, records[i][6], records[i][0], len(kept) + 1, rising,
                  int(max(s["up"][i], s["down"][i])), int(min(s["up"][i], s["down"][i])),
-                 int(tested[i]), round(float(s["size"][i]), 4), round(float(s["chance"][i]), 4),
+                 round(float(s["size"][i]), 4), round(float(s["chance"][i]), 4),
                  *(list(x) for x in records[i][7:11]))
             )
     return kept
@@ -428,6 +446,11 @@ def build(root, catalog, workers=6, threads=6, memory="24GB"):
             "SELECT symbol, alias FROM genes JOIN aliases USING (gene_id) ORDER BY 1, 2"
         ).fetchall():
             aliases[symbol].append(alias)
+        excluded = {
+            study: title
+            for study, title in source.execute("SELECT study, title FROM studies").fetchall()
+            if other_assay(title)
+        }
     c = duckdb.connect(config={"threads": threads * 2, "memory_limit": memory})
     c.execute("SET enable_progress_bar=false")
     comparisons = c.execute(
@@ -435,6 +458,7 @@ def build(root, catalog, workers=6, threads=6, memory="24GB"):
            WHERE strategy='bulk' ORDER BY cid""",
         [str(root / "comparisons.parquet")],
     ).fetchall()
+    comparisons = [row for row in comparisons if row[1] not in excluded]
     chosen = choose(add_reviewed(match(comparisons, vocabulary(), names), comparisons))
     shared = shared_samples(c, chosen, root / "registry")
     if shared:
@@ -468,7 +492,7 @@ def build(root, catalog, workers=6, threads=6, memory="24GB"):
         c.execute(
             """CREATE TEMP TABLE found(topic VARCHAR, chrom VARCHAR, lo UINTEGER, hi UINTEGER,
                strand VARCHAR, known BOOLEAN, site VARCHAR, place INTEGER, rising BOOLEAN,
-               agree INTEGER, opposite INTEGER, tested INTEGER, size DOUBLE, chance DOUBLE,
+               agree INTEGER, opposite INTEGER, size DOUBLE, chance DOUBLE,
                positions INTEGER[], deltas FLOAT[], usage_case FLOAT[], usage_control FLOAT[])"""
         )
         audit = {}

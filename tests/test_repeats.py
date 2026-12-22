@@ -21,7 +21,7 @@ def web(tmp_path):
     c.execute(f"""COPY (SELECT 'loss_A' topic, i::INT AS position, 'S'||i study, (i+7)::INT cid, 1 sign,
         'case' case_label, 'control' control_label, 3 n_case, 4 n_control, '' review
         FROM range(3) r(i)) TO '{tmp_path}/topic_members.parquet'""")
-    row = "('{}','chr1',{},900,'+',{},'donor',{},true,2,0,2,{},{},[0,2],[0.5,0.41234]::FLOAT[],'{}',{})"
+    row = "('{}','chr1',{},900,'+',{},'donor',{},true,2,0,{},{},[0,2],[0.5,0.41234]::FLOAT[],'{}',{})"
     records = [
         row.format("loss_A", 100, "true", 1, 0.46, 0.01, "NPIPA1", "true"),
         row.format("loss_A", 200, "true", 2, 0.46, 0.01, "X", "false"),
@@ -30,7 +30,7 @@ def web(tmp_path):
         row.format("broad", 200, "true", 1, 0.90, 0.001, "X", "false"),
     ]
     c.execute(f"""COPY (SELECT * FROM (VALUES {",".join(records)}) t(topic,chrom,lo,hi,strand,known,
-        site,place,rising,agree,opposite,tested,size,chance,positions,deltas,symbol,copies))
+        site,place,rising,agree,opposite,size,chance,positions,deltas,symbol,copies))
         TO '{tmp_path}/topic_junctions.parquet'""")
     return tmp_path
 
@@ -44,7 +44,7 @@ def test_one_row_per_gene_with_similar_copies_last(web):
     assert [(r["symbol"], r["lo"], r["others"]) for r in data["rows"]] == [
         ("X", 200, 1), ("Y", 400, 0), ("NPIPA1", 100, 0)
     ]
-    # The second study had too few samples. It stays in the row as a gap.
+    # The second study has no stored change. It stays in the row as a gap.
     assert data["rows"][0]["changes"] == [0.5, None, 0.412]
     assert [s["cid"] for s in data["studies"]] == ["7", "8", "9"]
 
@@ -70,7 +70,7 @@ def test_junction_lists_the_most_specific_topic_first(web):
     rows = repeats.junction(duckdb.connect(), web, ("chr1", 200, 900, "+"), serving._rows)
     assert [r["topic"] for r in rows] == ["loss_A", "broad"]
     assert rows[0]["text"] == (
-        "A loss: used more in 2 of 2 studies, by 46 points on average. "
+        "A loss: used more in 2 of the topic's 3 studies, by 46 points on average. "
         "Chance alone explains about 1% of such findings."
     )
 

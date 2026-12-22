@@ -83,8 +83,8 @@ function strip(changes, studies, largest) {
   const svg = document.createElementNS(SVG, 'svg');
   const total = width * changes.length;
   for (const [name, value] of Object.entries({width: total, height: 30, viewBox: `0 0 ${total} 30`, role: 'img', class: 'ja-topic-strip'})) svg.setAttribute(name, value);
-  const tested = changes.filter(change => change != null);
-  svg.setAttribute('aria-label', `${tested.filter(c => c >= CHANGE).length} studies up, ${tested.filter(c => c <= -CHANGE).length} down, ${tested.filter(c => Math.abs(c) < CHANGE).length} little change, ${changes.length - tested.length} too few samples`);
+  const stored = changes.filter(change => change != null);
+  svg.setAttribute('aria-label', `${stored.filter(c => c >= CHANGE).length} studies up, ${stored.filter(c => c <= -CHANGE).length} down, ${changes.length - stored.filter(c => Math.abs(c) >= CHANGE).length} little change or too few samples`);
   const shape = (tag, attributes, title) => {
     const node = document.createElementNS(SVG, tag);
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
@@ -107,7 +107,7 @@ function strip(changes, studies, largest) {
 }
 
 function cell(change, study) {
-  if (change == null) return el('td', {className: 'ja-topic-cell ja-topic-none', title: `${study.study}: fewer than 3 covered samples in a group`}, '·');
+  if (change == null) return el('td', {className: 'ja-topic-cell ja-topic-none', title: `${study.study}: change below 5 points, or too few samples`}, '·');
   const strength = Math.min(60, 12 + Math.abs(change) * 60);
   const tone = change >= CHANGE ? '--topic-up' : change <= -CHANGE ? '--topic-down' : null;
   return el('td', {
@@ -137,7 +137,7 @@ function junctionTable(data, gene, actions) {
         el('small', {className: 'ja-muted ja-hl-block-sub'}, row.known ? 'Known junction' : 'Novel junction', !gene && row.others ? [' · ',
           el('button', {type: 'button', className: 'ja-link', onClick: () => actions.onGene(row.symbol)}, `${fmt(row.others)} more in ${row.symbol}`)] : null)),
       el('td', {className: 'ja-left'}, row.rising ? '▲ Used more' : '▼ Used less', el('small', {className: 'ja-muted ja-hl-block-sub'}, `${Math.round(row.size * 100)} points on average`)),
-      el('td', {className: 'ja-left'}, el('strong', null, `${row.agree} of ${row.tested}`), row.opposite ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${row.opposite} opposite`) : null),
+      el('td', {className: 'ja-left'}, el('strong', null, `${row.agree} of ${studies.length}`), row.opposite ? el('small', {className: 'ja-muted ja-hl-block-sub'}, `${row.opposite} opposite`) : null),
       el('td', {className: 'ja-left'}, chanceText(row.chance)),
       ...(wide ? [el('td', {className: 'ja-left'}, strip(row.changes, studies, largest))] : row.changes.map((change, i) => cell(change, studies[i]))),
       el('td', null, starButton(hlKey(row))))))));
@@ -221,7 +221,7 @@ export function topicsPage(container, {api, params, open, ...actions}) {
         ? junctionTable(data, gene, {...actions, onGene: symbol => here({topic_gene: symbol})})
         : el('p', null, gene ? `No junction in ${gene} repeats in this topic.` : `No ${kind} junction repeats in this topic.`) : null,
       topic.genes ? el('p', {className: 'ja-muted'},
-        'Changes are percentage points of the reads at a shared splice site, case group minus comparison group. A study counts when both groups have at least 3 covered samples and the change is at least 10 points. A dot means too few samples. ',
+        'Changes are percentage points of the reads at a shared splice site, case group minus comparison group. A study counts when both groups have at least 3 covered samples and the change is at least 10 points. A dot means that the change was below 5 points or that there were too few samples. This release does not tell these apart. ',
         'Expected by chance is the share of similar findings that luck would produce, judged from junctions where studies disagree.',
         rows.length >= LIMIT ? ` The first ${LIMIT} genes are shown.` : '') : null,
       el('h3', null, 'Studies'),
