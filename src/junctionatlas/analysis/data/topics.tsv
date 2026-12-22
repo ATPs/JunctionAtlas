@@ -1,38 +1,5 @@
 topic	kind	label	case_pattern	exclude_pattern	control_exclude_pattern
-tumor	disease	Tumor versus normal tissue	\b(tumou?rs?|tumou?r tissue|primary tumou?r|primary solid tumou?r|carcinoma|adenocarcinoma|cancer|hcc|escc|nsclc|crc|ccrcc|melanoma)\b	\b(non|adjacent|normal|cell line|metasta\w*|xenograft|benign|blood|pbmc|platelet\w*|cd\d+\w*|t cells?|til\w*|macrophage\w*|monocyte\w*|treg\w*|fibroblast\w*)\b	\b(triple|recurrent tumor)\b
-schizophrenia	disease	Schizophrenia	\b(schizophreni\w*|schizo|scz)\b		
-bipolar	disease	Bipolar disorder	\bbipolar\b		
-depression	disease	Major depression	\b(major depress\w*|mdd|depression)\b		
-autism	disease	Autism	\b(autis\w*|asd)\b		
-alzheimer	disease	Alzheimer disease	\b(alzheimer\w*|load)\b		
-parkinson	disease	Parkinson disease	\bparkinson\w*\b		
-huntington	disease	Huntington disease	\bhuntington\w*\b		
-als	disease	Amyotrophic lateral sclerosis	\b(als|sals|fals|c9als|amyotrophic lateral sclerosis)\b	\boverexpress\w*\b	
-ms	disease	Multiple sclerosis	\b(multiple sclerosis|rrms|ppms|spms)\b		
-dm1	disease	Myotonic dystrophy	\b(myotonic dystrophy|dm1|dm2)\b		
-fshd	disease	Facioscapulohumeral dystrophy	\b(fshd\w*|facioscapulohumeral\w*)\b		
-dmd	disease	Duchenne muscular dystrophy	\b(duchenne\w*|dmd)\b		
-friedreich	disease	Friedreich ataxia	\bfriedreich\w*\b		
-sma	disease	Spinal muscular atrophy	\b(sma|spinal muscular atrophy)\b		
-down	disease	Trisomy 21	\b(trisomy 21|trisomy21|down syndrome|t21)\b		
-lupus	disease	Lupus	\b(sle|\w* ?lupus \w*)\b		
-ra	disease	Rheumatoid arthritis	\brheumatoid\b		
-crohn	disease	Crohn disease	\bcrohn\w*\b		
-uc	disease	Ulcerative colitis	\bulcerative colitis\b		
-psoriasis	disease	Psoriasis	\bpsoria\w*	\b(non[- ]?lesional|uninvolved|arthritis|ustekinumab|treated)\b	
-atopic	disease	Atopic dermatitis	\b(atopic dermatitis|eczema)\b	\bnon[- ]?lesional\b	
-asthma	disease	Asthma	\basthma\w*\b		
-copd	disease	COPD	\b(copd|chronic obstructive\w*)\b		
-ipf	disease	Pulmonary fibrosis	\b(ipf|(idiopathic )?pulmonary fibrosis)\b		
-t2d	disease	Type 2 diabetes	\b(t2dm?|type 2 diabet\w*|type ii diabet\w*)\b		
-t1d	disease	Type 1 diabetes	\b(t1dm?|type 1 diabet\w*)\b		
-obesity	disease	Obesity	\bobes\w*\b	\bnon[- ]?obese\b	
-heart	disease	Heart failure or cardiomyopathy	\b(heart failure|cardiomyopath\w*|dcm|hcm)\b		
-nafld	disease	Fatty liver disease	\b(nafld|nash|steatohepatitis|steatosis)\b		
-tb	disease	Tuberculosis	\b(tuberculosis|active tb|atb|ptb)\b	\b(latent|ltbi|mycobacterium)\b	
-sepsis	disease	Sepsis	\b(sepsis|septic\w*)\b	\bno sepsis\b	
-endometriosis	disease	Endometriosis	\bendometrio(sis|tic)\b		
-splicing_factor_mutant	disease	SF3B1, SRSF2 or U2AF1 mutation	\b(sf3b1|srsf2|u2af1)\b.*\b(mut\w*|k700e|p95[hlr]|s34f|r625\w*|k666\w*|q157\w*)|\b(k700e|p95h|s34f)\b	\b(knock ?down|sirna|shrna|wt|wild)\b	
+splicing_factor_mutant	gene	SF3B1, SRSF2 or U2AF1 mutation	\b(sf3b1|srsf2|u2af1)\b.*\b(mut\w*|k700e|p95[hlr]|s34f|r625\w*|k666\w*|q157\w*)|\b(k700e|p95h|s34f)\b	\b(knock ?down|sirna|shrna|wt|wild)\b	
 bet	treatment	BET inhibitor	\b(jq[- ]?1|otx[- ]?015|i[- ]?bet\w*|dbet\d*|arv[- ]?771|abbv[- ]?075|mz1|bay ?1238097)\b	\b(resistan\w*|dht\S*|doxorubicin|et1)\b	
 cdk9_7	treatment	CDK7, CDK9 or CDK12 inhibitor	\b(thz1|thz531|flavopiridol|dinaciclib|nvp-?2|sns-?032|sy-?1365|kb-?0742|ldc0*67)\b	\bresistan\w*\b	
 splice_inhibitor	treatment	Splicing inhibitor	\b(e7107|pladienolide\w*|spliceostatin\w*|h3b-?8800|isoginkgetin|herboxidiene|madrasin|gex1a|sudemycin\w*)\b		

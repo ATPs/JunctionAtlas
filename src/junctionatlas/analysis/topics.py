@@ -548,13 +548,95 @@ def build(root, catalog, workers=6, threads=6, memory="24GB"):
     return audit
 
 
+def cover(root, raw, scratch, workers=4, threads=12, memory="60GB"):
+    """Add the studies with little or no change to every listed junction.
+
+    The release stores only larger changes, so the build cannot tell a small change from too few
+    reads. This recounts the listed junctions and adds ``covered``, the studies with enough reads.
+    """
+    from .diseases import count_sets
+
+    require_staging(root)
+    web = root / "web"
+    c = duckdb.connect(config={"threads": threads, "memory_limit": memory})
+    c.execute("SET enable_progress_bar=false")
+    rows = c.execute(
+        """SELECT topic, position, sign, if(side='a', ga, gb), side='a',
+             list(DISTINCT struct_pack(k := CASE unit WHEN 'sample' THEN coalesce(sample_id, run)
+               WHEN 'donor' THEN analysis_donor WHEN 'cell_line' THEN cell_line ELSE rid::VARCHAR END, rid))
+           FROM read_parquet(?) JOIN read_parquet(?) c USING (cid) CROSS JOIN (VALUES ('a'),('b')) s(side)
+           JOIN read_parquet(?) m ON m.gid=if(side='a', ga, gb) JOIN read_parquet(?) r USING (rid)
+           WHERE junction_count>0 GROUP BY ALL ORDER BY 1, 2, 5""",
+        [str(web / "topic_members.parquet"),
+         *(str(root / "registry" / f"{n}.parquet") for n in ("comparisons", "members", "runs"))],
+    ).fetchall()
+    groups = {t: i for i, t in enumerate(sorted({r[0] for r in rows}))}
+    uids, units, sets = {}, [], []
+    for topic, position, sign, _, first, members in rows:
+        people = defaultdict(list)
+        for m in members:
+            if m["k"] is not None:
+                people[m["k"]].append(m["rid"])
+        for key in sorted(people):
+            runs = tuple(sorted(people[key]))
+            if runs not in uids:
+                uids[runs] = len(uids)
+                units.extend((uids[runs], rid) for rid in runs)
+            sets.append((groups[topic], groups[topic] * 1000 + position, position, first == (sign > 0), uids[runs]))
+    scratch.mkdir(parents=True, exist_ok=True)
+    c.execute("CREATE TABLE names(topic VARCHAR, grp INTEGER)")
+    c.executemany("INSERT INTO names VALUES (?,?)", list(groups.items()))
+    c.execute(f"CREATE TABLE listed AS SELECT * FROM read_parquet('{web}/topic_junctions.parquet')")
+    wanted = scratch / "wanted.parquet"
+    c.execute(
+        f"COPY (SELECT DISTINCT grp, chrom, lo, hi, strand FROM listed JOIN names USING (topic)) TO '{wanted}' (FORMAT PARQUET)"
+    )
+    count_sets(raw, root, scratch, units, sets, workers, threads, memory, wanted=wanted)
+    c.execute(
+        f"""CREATE TABLE full_list AS SELECT l.* REPLACE (
+              coalesce(p.positions, l.positions) AS positions,
+              coalesce(list_transform(p.deltas, lambda x: round(x,4)::FLOAT), l.deltas) AS deltas,
+              coalesce(list_transform(p.usage_case, lambda x: round(x,4)::FLOAT), l.usage_case) AS usage_case,
+              coalesce(list_transform(p.usage_control, lambda x: round(x,4)::FLOAT), l.usage_control) AS usage_control),
+              len(coalesce(p.positions, l.positions))::INTEGER AS covered, l.positions AS old_p, l.deltas AS old_d
+            FROM listed l JOIN names USING (topic)
+            LEFT JOIN read_parquet('{scratch}/part_*.parquet') p USING (grp, chrom, lo, hi, strand, site)"""
+    )
+    # Every stored change must come back from the reads, or the recount is not the same comparison.
+    # Paired donors are averaged differently in the release, so they are left out of the check.
+    wrong = c.execute(
+        """WITH old AS (SELECT topic, chrom, lo, hi, strand, site, unnest(old_p) AS position, unnest(old_d) AS d FROM full_list),
+             new AS (SELECT topic, chrom, lo, hi, strand, site, unnest(positions) AS position, unnest(deltas) AS d FROM full_list)
+           SELECT count(*), count(*) FILTER (new.d IS NULL OR abs(new.d-old.d)>0.0002)
+           FROM old LEFT JOIN new USING (topic, chrom, lo, hi, strand, site, position)
+           WHERE (topic, position) NOT IN (SELECT (topic, position) FROM read_parquet(?)
+             JOIN read_parquet(?) USING (cid) WHERE method='paired')""",
+        [str(web / "topic_members.parquet"), str(root / "registry/comparisons.parquet")],
+    ).fetchone()
+    added = c.execute("SELECT count(*), count(*) FILTER (covered>len(old_p)) FROM full_list").fetchone()
+    if wrong[1]:
+        raise ValueError(f"{wrong[1]} of {wrong[0]} stored changes differ from the recount")
+    partial = scratch / "topic_junctions.parquet"
+    c.execute(
+        f"""COPY (SELECT * EXCLUDE (old_p, old_d) FROM full_list ORDER BY topic, place)
+            TO '{partial}' (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 8192)"""
+    )
+    c.close()
+    partial.replace(web / "topic_junctions.parquet")
+    return dict(checked=wrong[0], listed=added[0], with_more_studies=added[1])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="staged release directory")
     parser.add_argument("catalog", type=Path, help="reference catalog with gene names")
+    parser.add_argument("--reads", type=Path, help="raw count folder, to add studies with little change")
     arguments = parser.parse_args()
     audit = build(arguments.root, arguments.catalog)
     print(f"{len(audit)} topics, {sum(t['listed'] for t in audit.values()):,} junctions")
+    if arguments.reads:
+        with TemporaryDirectory(dir=arguments.root) as scratch:
+            print(cover(arguments.root, arguments.reads, Path(scratch)))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,9 @@
 """Serve the topics whose studies change the same junctions."""
 
+from functools import lru_cache
 import re
+
+import duckdb
 
 INDEX = (
     "topic", "kind", "label", "aliases", "studies", "genes", "junctions", "novel",
@@ -11,7 +14,7 @@ STUDIES = (
 )
 JUNCTIONS = (
     "chrom", "lo", "hi", "strand", "symbol", "known", "site", "rising", "agree", "opposite",
-    "size", "chance", "copies", "place",
+    "size", "chance", "copies", "place", "covered",
 )
 COLUMNS = {"topics": INDEX, "topic": JUNCTIONS + ("others", "changes")}
 STRICT = 0.05  # Chance rate at which a topic counts as a reason to look at a junction.
@@ -20,6 +23,18 @@ STRICT = 0.05  # Chance rate at which a topic counts as a reason to look at a ju
 def _files(web):
     paths = [web / f"{name}.parquet" for name in ("topics", "topic_members", "topic_junctions")]
     return paths if all(p.is_file() for p in paths) else None
+
+
+@lru_cache(maxsize=8)
+def _has_covered(path, modified):
+    with duckdb.connect() as c:
+        return "covered" in [r[0] for r in c.execute("DESCRIBE FROM read_parquet(?)", [path]).fetchall()]
+
+
+def _covered(files):
+    """SQL for the studies with enough reads. Older releases cannot tell, so they give NULL."""
+    path = files[2]
+    return "covered" if _has_covered(str(path), path.stat().st_mtime_ns) else "NULL::INTEGER AS covered"
 
 
 def index(connection, web, read):
@@ -65,13 +80,13 @@ def topic(connection, web, name, kind, gene, limit, read):
               FROM (SELECT *, coalesce(symbol, chrom||':'||lo||strand) AS gene FROM read_parquet(?)
                     WHERE {" AND ".join(where)})
               WINDOW same_gene AS (PARTITION BY gene ORDER BY place))
-            SELECT {",".join(JUNCTIONS)}, others, positions, deltas FROM picked
+            SELECT {",".join(JUNCTIONS[:-1])}, {_covered(files)}, others, positions, deltas FROM picked
             WHERE turn=1 OR ? ORDER BY copies, place LIMIT ?""",
         [*values, bool(gene), limit],
     )
     for row in rows:
-        # One value per study, in the order of the studies. None means no stored change:
-        # below 5 points, or too few samples.
+        # One value per study, in the order of the studies. None means too few samples with
+        # enough reads. In releases without covered it can also mean a change below 5 points.
         changes = dict(zip(row.pop("positions"), row.pop("deltas")))
         row["changes"] = [
             None if changes.get(i) is None else round(changes[i], 3) for i in range(len(studies))
@@ -86,7 +101,8 @@ def junction(connection, web, coords, read, limit=12):
         return []
     rows = read(
         connection,
-        """SELECT j.topic, t.kind, t.label, t.studies, site, rising, agree, opposite, size, chance, copies
+        f"""SELECT j.topic, t.kind, t.label, t.studies, site, rising, agree, opposite, size, chance, copies,
+             {_covered(files)}
            FROM read_parquet(?) j JOIN read_parquet(?) t USING (topic)
            WHERE chrom=? AND lo=? AND hi=? AND strand=? ORDER BY t.junctions, size DESC LIMIT ?""",
         [str(files[2]), str(files[0]), *coords, limit],
@@ -101,10 +117,11 @@ def best_topic(web, where):
     files = _files(web)
     if files is None:
         return None
+    drop = "EXCLUDE (covered)" if _covered(files) == "covered" else ""
     return (
         f"""SELECT chrom, lo, hi, strand, min_by(struct_pack(topic, label, studies, rising, agree,
-                opposite, size, chance), junctions-size) AS topic_hit
-            FROM (SELECT j.*, t.label, t.studies, t.junctions FROM read_parquet(?) j
+                opposite, size, chance, covered), junctions-size) AS topic_hit
+            FROM (SELECT j.* {drop}, {_covered(files)}, t.label, t.studies, t.junctions FROM read_parquet(?) j
                   JOIN read_parquet(?) t USING (topic)
                   WHERE chance<={STRICT} AND NOT copies)
             WHERE {where} GROUP BY ALL""",
@@ -116,10 +133,12 @@ def describe(hit):
     verb = "used more" if hit["rising"] else "used less"
     chance = hit["chance"] * 100
     shown = "less than 1%" if chance < 1 else f"about {chance:.0f}%"
-    # Studies without a stored change are left open. They may have little change or little data.
+    # Older releases leave open whether the other studies have little change or little data.
+    covered = hit.get("covered")
+    share = f"{covered} studies with enough reads" if covered else f"the topic's {hit['studies']} studies"
     against = f" and the opposite in {hit['opposite']}" if hit["opposite"] else ""
     return (
-        f"{hit['label']}: {verb} in {hit['agree']} of the topic's {hit['studies']} studies{against}, by "
+        f"{hit['label']}: {verb} in {hit['agree']} of {share}{against}, by "
         f"{hit['size'] * 100:.0f} points on average. Chance alone explains {shown} of such findings."
     )
 

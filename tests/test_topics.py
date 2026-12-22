@@ -50,9 +50,9 @@ def test_gene_names_do_not_depend_on_row_order():
 
 
 def test_orientation_follows_the_case_group():
-    (up,) = matched("schizophrenia", "healthy control")
-    (down,) = matched("healthy control", "schizophrenia", (5, 9))
-    assert (up.topic, up.sign) == ("schizophrenia", 1)
+    (up,) = matched("hypoxia", "normoxia")
+    (down,) = matched("normoxia", "hypoxia", (5, 9))
+    assert (up.topic, up.sign) == ("hypoxia", 1)
     assert (down.sign, down.n_case, down.n_control) == (-1, 9, 5)
     assert matched("siTDP43", "sicontrol")[0].topic == "loss_TARDBP"
 
@@ -63,10 +63,10 @@ def test_orientation_follows_the_case_group():
         ("no sepsis t0", "control t0"),
         ("tgf-alpha", "unstimulated"),
         ("haemophilus influenzae", "control"),
-        ("er+ breast tumor", "triple negative breast tumor"),
+        ("lps", "lps"),
         ("jq1 + vorinostat", "dmso"),
         ("isoginkgetin", "control sirna"),
-        ("schizophrenia", "bipolar disorder"),
+        ("hypoxia", "tgf-beta"),
         ("erlotinib", "pbs-1086"),
     ],
 )
@@ -75,7 +75,7 @@ def test_misleading_labels_are_left_out(case, control):
 
 
 def test_small_groups_are_left_out():
-    assert matched("schizophrenia", "control", (2, 20)) == []
+    assert matched("hypoxia", "normoxia", (2, 20)) == []
 
 
 @pytest.mark.parametrize(
@@ -219,3 +219,8 @@ def test_build_refuses_a_published_release(staged):
     (root / "manifest.json").write_text("{}")
     with pytest.raises(ValueError, match="unpublished"):
         topics.build(root, catalog)
+
+
+def test_diseases_are_left_to_their_own_pages():
+    kinds = {entry.kind for entry in topics.vocabulary()}
+    assert kinds == {"gene", "treatment", "infection"}
