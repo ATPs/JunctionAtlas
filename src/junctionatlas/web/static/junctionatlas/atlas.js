@@ -22,12 +22,13 @@ import {
   refBadge,
   renderFailure,
   renderPager,
+  scrollableTable,
   sortableHead,
   topStudyCell,
 } from './dom.js';
 import {sampleFinder} from './finder.js';
 import {comparisonView} from './compare.js';
-import {novelBrowser} from './novel.js';
+import {candidatePreview, novelBrowser} from './novel.js';
 import {junctionFigure, junctionBounds, EVIDENCE_COLORS, runsTable, tissueTable, usageStrip} from './evidence.js';
 import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, regionSelection, viewportControls} from './zoom.js';
@@ -41,7 +42,6 @@ import {diseasesPage, loadDiseases, matchDiseases} from './diseases.js';
 import {renderStart} from './start.js';
 import {renderJunctionFindings} from './junction-findings.js';
 import {
-  ATLAS3_RANKINGS,
   ATLAS3_ORDERS,
   ATLAS2_ORDERS,
   ORDERS,
@@ -563,41 +563,44 @@ const rankedNovel = createLocusHighlightsPanel($('novel-ranked'), {
   onInspectJunction: inspectJunction,
   onOpenComparison: cid => openGlobalMode('comparisons', {cid}),
   onlyNovel: true,
+  preview: (rows, key, select) => candidatePreview(rows, key, state.models, select, inspectJunction),
+  onOrderChange: order => {
+    novelOrder = order;
+    url({...state.query, tab: 'novel', pin: active?.key, novel_mode: order});
+  },
 });
 
+let novelOrder = 'rank';
 function renderNovelTab() {
   const controls = $('novel-rankings');
   const canRank = hasNovelRankings();
   controls.hidden = !canRank;
-  const requestedMode = viewParam('novel_mode');
-  const mode = canRank
-    ? (requestedMode === 'live' || Object.hasOwn(ATLAS3_RANKINGS, requestedMode) ? requestedMode : 'rank')
-    : 'live';
-  const live = mode === 'live';
-  if (canRank && controls.dataset.mode !== mode) {
+  const requested = viewParam('novel_mode');
+  const live = !canRank || requested === 'live';
+  if (!live) novelOrder = Object.hasOwn(ATLAS3_ORDERS, requested) ? requested : 'rank';
+  if (canRank) {
     controls.replaceChildren(
-      el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Novel candidate ranking'},
-        ...Object.entries({...ATLAS3_RANKINGS, live: 'Live cohort'}).map(([key, label]) =>
-          el('button', {
-            type: 'button', className: 'ja-seg-btn', dataset: {mode: key},
-            'aria-pressed': String(key === mode),
-            onClick: () => {
-              if (key === mode) return;
-              url({...state.query, tab: 'novel', pin: active?.key, novel_mode: key});
-              renderNovelTab();
-              controls.querySelector(`[data-mode="${key}"]`)?.focus({preventScroll: true});
-            },
-          }, label),
-        ),
-      ),
+      el('div', {className: 'ja-seg', role: 'group', 'aria-label': 'Candidate source'},
+        ...['All human samples', 'Live cohort'].map((label, i) => el('button', {
+          type: 'button', className: 'ja-seg-btn', 'aria-pressed': String(live === Boolean(i)),
+          onClick: () => {
+            if (live === Boolean(i)) return;
+            url({...state.query, tab: 'novel', pin: active?.key, novel_mode: i ? 'live' : novelOrder});
+            renderNovelTab();
+            controls.querySelector('[aria-pressed="true"]').focus({preventScroll: true});
+          },
+        }, label))),
+      live ? 'Counts and arcs use the selected samples and thresholds.'
+        : 'Ranked across all human collections, independent of sample filters.',
     );
-    controls.dataset.mode = mode;
   }
+  // Cohort controls must appear below the source switch, so it stays in place.
+  controls.after($('observation-controls'));
   $('observation-controls').hidden = !live;
   $('novel-live').hidden = !live;
   $('novel-ranked').hidden = live;
   if (live) novel(state, active, canRank);
-  else rankedNovel.open(state.location, {order: mode}, null, active?.key);
+  else rankedNovel.open(state.location, {order: novelOrder}, null, active?.key);
 }
 
 const globalHub = createGlobalExplorer($('atlas-hub'), {
@@ -1657,7 +1660,7 @@ function table() {
     filterTerm
       ? el('p', {className: 'ja-table-note ja-filter-status'}, `Showing ${fmt(visibleRows.length)} of ${fmt(state.rows.length)} rows on this page matching “${filterTerm}”.`)
       : null,
-    el('table', {className: 'ja-table'}, thead, tbody),
+    scrollableTable(el('table', {className: 'ja-table'}, thead, tbody), 'Junction list'),
     el('p', {className: 'ja-table-note'}, mt ? 'Read totals, medians and distinct IDs summarize qualifying primary records. Select any interval to open its evidence.' : 'Read totals, medians and distinct IDs summarize qualifying primary records. Select any intron to open its evidence.'),
   );
 }

@@ -10,10 +10,12 @@ import {
   pos,
   renderFailure,
   renderPager,
+  scrollableTable,
   sortableHead,
   topStudyCell,
 } from './dom.js';
-import {fetchHighlights, hlKey} from './highlights-api.js';
+import {fetchHighlights, fmtArmSizes, fmtDelta, fmtPval, fmtSiteClass, fmtSite, hlKey} from './highlights-api.js';
+import {structurePreview} from './evidence.js';
 import {drawTracks, trackBounds, TRACK_COLORS} from './tracks.js';
 import {fitWindow, viewportControls} from './zoom.js';
 
@@ -31,6 +33,50 @@ const COLORS = {
   acceptor: '#6e4ca3',
   both: '#0b7a6f',
 };
+
+// Preview only rows on this table page, in the order currently shown.
+export function candidatePreview(rows, selectedKey, models, select, inspect) {
+  const structure = structurePreview(models, 'ja-candidate');
+  const effect = el('div', {className: 'ja-preview-effect', 'aria-live': 'polite'});
+  const choice = el('select', {
+    'aria-label': 'Preview candidate', onChange: () => show(choice.selectedIndex),
+  }, ...rows.map((r, i) => el('option', {value: hlKey(r)}, (i + 1) + ' · ' + pos(r))));
+  const step = (by, label) => el('button', {
+    type: 'button', className: 'ja-btn-soft', 'aria-label': label,
+    onClick: () => show(choice.selectedIndex + by),
+  }, by < 0 ? '←' : '→');
+  const previous = step(-1, 'Previous candidate');
+  const next = step(1, 'Next candidate');
+  const toolbar = el('div', {className: 'ja-preview-toolbar'},
+    el('strong', null, 'Splice structure'), previous, choice, next,
+    el('button', {type: 'button', className: 'ja-link',
+      onClick: () => inspect(rows[choice.selectedIndex])}, 'Open junction evidence →'));
+  const panel = el('div', null, toolbar, structure.panel, effect);
+
+  function show(i) {
+    const row = rows[i];
+    previous.disabled = i === 0;
+    next.disabled = i === rows.length - 1;
+    choice.selectedIndex = i;
+    select(hlKey(row));
+    const sites = {pairing: [true, true], donor: [false, true], acceptor: [true, false], both: [false, false]};
+    const [donor_known, acceptor_known] = sites[row.site_class] || [];
+    structure.show({...row, key: hlKey(row), donor_known, acceptor_known}, 'Candidate ' + (i + 1));
+    const difference = row.delta != null && row.arm_a && row.arm_b
+      ? [fmtSite(row.site) + ' Δ ' + fmtDelta(row.delta), row.arm_a + ' − ' + row.arm_b,
+        row.study, fmtArmSizes(row), row.adjusted == null ? 'Descriptive only' : 'Adjusted P ' + fmtPval(row.adjusted)]
+      : ['No group difference available'];
+    effect.replaceChildren(
+      el('strong', null, fmtSiteClass(row)), ' · ', difference.filter(Boolean).join(' · '),
+      el('span', {className: 'ja-muted'}, ' · Protein effects need additional evidence.'));
+  }
+  show(Math.max(0, rows.findIndex(row => hlKey(row) === selectedKey)));
+  return {panel, preview(row) {
+    show(rows.indexOf(row));
+    toolbar.scrollIntoView({block: 'nearest'});
+    choice.focus({preventScroll: true});
+  }};
+}
 
 export function novelBrowser({$, api, request, inspect}) {
   const chart = $('novel-arcs');
@@ -218,7 +264,7 @@ export function novelBrowser({$, api, request, inspect}) {
       );
       tbody.append(tr);
     });
-    container.replaceChildren(el('table', {className: 'ja-table'}, thead, tbody));
+    container.replaceChildren(scrollableTable(el('table', {className: 'ja-table'}, thead, tbody), 'Live candidates'));
   }
 
   async function annotatePage(result) {

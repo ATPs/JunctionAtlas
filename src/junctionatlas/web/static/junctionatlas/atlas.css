@@ -2562,21 +2562,42 @@
   line-clamp: none;
 }
 
-/* Wide screens: tables fit, so let headers stick below the tab bar while scrolling. */
-@media (min-width: 1400px) {
-  #ja-rows.ja-scroll,
-  #ja-novel-table.ja-scroll {
-    overflow-x: clip;
+.ja-table-scroll {
+  max-height: min(65vh, 760px);
+  overflow: auto;
+  scrollbar-color: var(--border-strong) var(--surface-tint);
+}
+
+.ja .ja-table-scroll table {
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 0;
+}
+
+.ja-table-pan {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ja-table-pan input {
+  flex: 1;
+  cursor: ew-resize;
+}
+
+@media (min-width: 760px) {
+  .ja .ja-table-scroll table.ja-table tr > :first-child {
+    position: sticky;
+    left: 0;
+    box-shadow: 1px 0 var(--border);
+    z-index: 1;
   }
-  #ja-rows table.ja-table,
-  #ja-novel-table table.ja-table {
-    border-collapse: separate;
-    border-spacing: 0;
-  }
-  #ja-rows table.ja-table th,
-  #ja-novel-table table.ja-table th {
-    top: var(--ja-tabs-h, 0px);
-  }
+  .ja .ja-table-scroll table.ja-table th:first-child { z-index: 2; }
+  .ja .ja-table-scroll tr { background: white; }
+  .ja .ja-table-scroll td:first-child { background: inherit; }
 }
 
 /* ---- Sortable tables ---- */
@@ -3816,4 +3837,34 @@
 .ja .ja-start-col > .ja-link {
   padding-left: 0;
   padding-right: 0;
+}
+
+.ja-structure {
+  padding: 8px 0 0;
+  border-block: 1px solid var(--border);
+  margin-block: 8px;
+}
+
+.ja-structure-head, .ja-structure-key, .ja-preview-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.ja-structure-head { color: var(--sub); font-size: 13px; }
+.ja-structure-key { margin: 0 0 0 auto; }
+.ja-structure-head .ja-link { padding: 0; font-size: 13px; }
+.ja-structure .ja-figure-frame { min-height: 0; }
+.ja-structure .ja-junction-figure { min-width: 0; }
+.ja-preview-toolbar { scroll-margin-top: calc(var(--ja-tabs-h, 44px) + 10px); }
+.ja-preview-toolbar select { height: 34px; }
+.ja-preview-effect { font-size: 13px; overflow-wrap: anywhere; }
+
+.ja-gene-map svg { display: block; background: var(--surface-tint); margin: 5px 0; }
+@media (max-width: 650px) {
+  .ja-preview-toolbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+  .ja-preview-toolbar strong, .ja-preview-toolbar .ja-link { grid-column: 1 / -1; justify-self: start; }
+  .ja-preview-toolbar select { width: 100%; }
+  .ja-structure-key { margin-left: 0; }
 }

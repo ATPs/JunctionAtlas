@@ -1,17 +1,22 @@
 /* Precomputed human splicing highlights, global discovery & comparison browser */
 
 .ja-atlas3-rankings {
-  margin-bottom: 12px;
-}
-
-.ja-atlas3-rankings .ja-seg {
-  display: inline-flex;
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 13px;
+  color: var(--sub);
 }
 
-.ja-atlas3-rankings .ja-seg-btn {
-  min-height: 37px;
-}
+#ja-novel-ranked .ja-hl-controls { margin-top: 6px; }
+.ja .ja-hl-controls select { max-width: min(220px, 100%); }
+.ja .ja-table-scroll .ja-hl-table td { min-width: 105px; white-space: normal; overflow-wrap: anywhere; }
+.ja .ja-table-scroll .ja-mono, .ja .ja-table-scroll .ja-badge { white-space: nowrap; }
+.ja .ja-hl-table td:has(.ja-hl-badges) { min-width: 180px; }
+.ja .ja-hl-table td.ja-hl-peak-cell, .ja .ja-hl-table td.ja-hl-contrast-cell,
+.ja .ja-hl-table td:has(.ja-hl-delta) { min-width: 160px; }
+.ja .ja-hl-table td.ja-atlas3-row-finding { min-width: 200px; }
 
 .ja .ja-atlas3-row-finding {
   min-width: 190px;
@@ -669,7 +674,6 @@
   font-size: 12px;
 }
 
-.ja-hl-chip-row,
 .ja-hl-gene-strip {
   display: flex;
   align-items: center;
@@ -1294,22 +1298,6 @@
   }
 }
 
-.ja-more-filters {
-  margin: 0 0 12px;
-}
-
-.ja .ja-more-filters > summary {
-  width: fit-content;
-  padding: 4px 0;
-  color: var(--green);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.ja-more-filters[open] > summary {
-  margin-bottom: 6px;
-}
-
 /* Shortlist */
 .ja .ja-star {
   padding: 0;
@@ -1468,3 +1456,5 @@
 .ja .ja-whole-filters input[name="min_group"] {
   width: 110px;
 }
+.ja .ja-hl-table .ja-preview-btn { font-size: 12px; padding: 0 10px 0 0; }
+.ja .ja-hl-table .ja-preview-btn + .ja-star { display: inline; }

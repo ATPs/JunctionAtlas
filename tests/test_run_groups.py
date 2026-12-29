@@ -133,6 +133,8 @@ class RunGroupTests(unittest.TestCase):
         self.assertNotIn("profiles", self.atlas.search(query))
         study, tissue = self.atlas.search(query, profile="auto")["profiles"]
         self.assertEqual((study["field"], study["total"]), ("study", 4))
+        self.assertEqual(study["rows"][0]["title"], "Study A")
+        self.assertNotIn("sample_titles", tissue["rows"][0])
         self.assertEqual(
             [(r["label"], r["eligible"], r["hits"], r["reads"]) for r in study["rows"]],
             [
@@ -156,6 +158,16 @@ class RunGroupTests(unittest.TestCase):
         self.assertEqual(unsupported["rows"], [])
         with self.assertRaises(QueryError):
             self.atlas.search(query, profile="study,run")
+
+    def test_study_examples_come_from_eligible_selected_runs(self):
+        index = build_samples(self.config)
+        self.addCleanup(index.unlink, missing_ok=True)
+        query = self.exact(rail_ids="1,3,4")
+        (profile,) = self.atlas.search(query, profile="study")["profiles"]
+        examples = {r["label"]: r["sample_titles"] for r in profile["rows"]}
+        self.assertEqual(examples["SRPA"], ["Liver biopsy 1"])
+        self.assertIn("K562 cells", examples["SRPB"])
+        self.assertNotIn("Ineligible", examples["SRPB"])
 
     def test_profiles_rank_by_unique_runs_and_report_total_after_truncating(self):
         # SRPA has two junction observations in one run. SRPB has them in two runs.

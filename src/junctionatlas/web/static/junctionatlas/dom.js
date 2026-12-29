@@ -229,6 +229,27 @@ export function downloadGroup(api, params, label) {
   );
 }
 
+// Keep horizontal navigation reachable even when the native scrollbar is auto-hidden.
+export function scrollableTable(table, label) {
+  const frame = el('div', {className: 'ja-scroll ja-table-scroll', role: 'region', 'aria-label': label, tabIndex: 0}, table);
+  const slider = el('input', {
+    type: 'range', min: 0, value: 0, 'aria-label': 'Scroll columns of ' + label,
+    onInput: () => { frame.scrollLeft = slider.valueAsNumber; },
+  });
+  const bar = el('div', {className: 'ja-table-pan', hidden: true}, 'Scroll columns', slider);
+  const sync = () => { slider.value = frame.scrollLeft; };
+  const resize = new ResizeObserver(() => {
+    const overflow = frame.scrollWidth - frame.clientWidth;
+    bar.hidden = overflow <= 0;
+    slider.max = overflow;
+    sync();
+  });
+  resize.observe(frame);
+  resize.observe(table);
+  frame.addEventListener('scroll', sync);
+  return el('div', null, bar, frame);
+}
+
 export function renderPager(container, total, page, size, go) {
   container.replaceChildren();
   if (total <= size) return;

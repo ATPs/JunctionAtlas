@@ -65,14 +65,15 @@ export function junctionFigure(container, row, model, options = {}) {
   inView.sort((p, q) => Number(q.match) - Number(p.match) || (q.bases || 0) - (p.bases || 0));
   const rows = showAll ? inView : inView.slice(0, MAX_ROWS);
 
-  const W = Math.max(760, container.clientWidth || 760);
-  const labelW = 190;
-  const right = 24;
+  const compact = options.label && container.clientWidth < 1040;
+  const W = compact ? container.clientWidth : Math.max(760, container.clientWidth || 760);
+  const labelW = compact ? 10 : 190;
+  const right = compact ? 10 : 24;
   const plotW = W - labelW - right;
   const axisY = 22;
   const arcBase = 104;
   const rowH = 22;
-  const top = arcBase + 22;
+  const top = arcBase + (compact ? W < 480 ? 47 : 32 : 22);
   const H = top + Math.max(1, rows.length) * rowH + 14;
   const x = n => labelW + (plotW * (n - lo)) / (hi - lo);
   const clamp = n => Math.max(labelW, Math.min(labelW + plotW, n));
@@ -84,17 +85,17 @@ export function junctionFigure(container, row, model, options = {}) {
     role: 'img',
     'aria-label': `Junction ${row.key} relative to reference transcripts`,
   });
-  const clipId = 'ja-evidence-coordinate-clip';
+  const clipId = options.clipId || 'ja-evidence-coordinate-clip';
   const clip = svgNode('clipPath', {id: clipId}, svgNode('defs', {}, svg));
   svgNode('rect', {x: labelW, y: 0, width: plotW, height: H}, clip);
   const plot = svgNode('g', {'clip-path': `url(#${clipId})`}, svg);
 
   // Axis
-  svgNode('text', {x: 8, y: axisY - 6, class: 'ja-svg-kicker'}, svg, `${row.chrom} · bp`);
+  if (!compact) svgNode('text', {x: 8, y: axisY - 6, class: 'ja-svg-kicker'}, svg, `${row.chrom} · bp`);
   svgNode('path', {d: `M${labelW} ${axisY}h${plotW}`, stroke: '#c4d3d5', fill: 'none'}, svg);
   for (const t of niceTicks(lo, hi, Math.floor(plotW / 150))) {
     const z = x(t);
-    if (z < labelW + 20 || z > labelW + plotW - 20) continue;
+    if (z < labelW + 42 || z > labelW + plotW - 42) continue;
     svgNode('path', {d: `M${z} ${axisY - 4}v4`, stroke: '#9eb0b7'}, svg);
     svgNode('text', {x: z, y: axisY - 7, 'text-anchor': 'middle', class: 'ja-svg-tick'}, svg, fmt(t));
   }
@@ -109,8 +110,8 @@ export function junctionFigure(container, row, model, options = {}) {
 
   // The junction arc.
   const h = Math.min(64, 18 + Math.sqrt(Math.max(1, b - a)) * 2.2);
-  svgNode('text', {x: 8, y: arcBase - 22, class: 'ja-svg-track-title'}, svg, 'Selected junction');
-  svgNode('text', {x: 8, y: arcBase - 6, class: 'ja-svg-track-sub'}, svg, `${fmtSpan(row.lo, row.hi)} · ${row.strand} strand`);
+  if (!compact) svgNode('text', {x: 8, y: arcBase - 22, class: 'ja-svg-track-title'}, svg, options.label || 'Selected junction');
+  if (!compact) svgNode('text', {x: 8, y: arcBase - 6, class: 'ja-svg-track-sub'}, svg, `${fmtSpan(row.lo, row.hi)} · ${row.strand} strand`);
   svgNode('path', {
     d: `M${a} ${arcBase}Q${(a + b) / 2} ${arcBase - 2 * h} ${b} ${arcBase}`,
     fill: 'none',
@@ -124,13 +125,22 @@ export function junctionFigure(container, row, model, options = {}) {
     [a, row.lo, donorAt === 'lo' ? 'donor' : 'acceptor', row.strand === '-' ? row.acceptor_known : row.donor_known, 'left'],
     [b, row.hi, donorAt === 'hi' ? 'donor' : 'acceptor', row.strand === '-' ? row.donor_known : row.acceptor_known, 'right'],
   ];
-  if (row.strand === '.') ends.forEach(e => { e[2] = 'end'; e[3] = null; });
+  if (!['+', '-'].includes(row.strand)) ends.forEach(e => { e[2] = 'end'; e[3] = null; });
   const plotLeft = labelW;
   const plotRight = labelW + plotW;
   for (const [z, coord, role, isKnown, side] of ends) {
     if (z < plotLeft || z > plotRight) continue;
     svgNode('circle', {cx: z, cy: arcBase, r: 4, fill: isKnown === false ? '#bd4a20' : '#0b7268'}, svg);
     const text = `${role} ${fmt(coord)}${isKnown == null ? '' : isKnown ? ' · known' : ' · new'}`;
+    if (compact) {
+      // Reserve a caption below the arc, with one line per endpoint on phones.
+      const left = side === 'left';
+      svgNode('text', {
+        x: left ? 6 : W - 6, y: arcBase + 18 + (!left && W < 480 ? 17 : 0),
+        'text-anchor': left ? 'start' : 'end', class: 'ja-fig-end',
+      }, svg, text);
+      continue;
+    }
     const estW = Math.min(200, text.length * 6.4);
     let anchor = side === 'left' ? 'end' : 'start';
     let lx = side === 'left' ? z - 7 : z + 7;
@@ -152,7 +162,7 @@ export function junctionFigure(container, row, model, options = {}) {
     const y = top + k * rowH + rowH / 2;
     const g = svgNode('g', {class: t.match ? 'ja-fig-tx ja-fig-match' : 'ja-fig-tx'}, svg);
     svgNode('title', {}, g, `${t.transcript_id}${t.match ? ' · contains this junction' : ''} · ${t.exons.length} exons`);
-    svgNode('text', {x: 8, y: y + 4, class: t.match ? 'ja-fig-label ja-fig-label-match' : 'ja-fig-label'}, g,
+    if (!compact) svgNode('text', {x: 8, y: y + 4, class: t.match ? 'ja-fig-label ja-fig-label-match' : 'ja-fig-label'}, g,
       `${t.match ? '● ' : ''}${t.transcript_id}`);
     const ex = [...t.exons].sort((p, q) => p[0] - q[0]);
     const s = clamp(x(ex[0][0]));
@@ -191,6 +201,112 @@ export function junctionFigure(container, row, model, options = {}) {
     svg, total: inView.length, shown: rows.length, matching: inView.filter(t => t.match).length,
     mapping: {left: labelW / W, right: (W - right) / W, start: lo, end: hi, breakpoints: [[0, lo], [1, hi]]},
   };
+}
+
+// Use the transcript already returned by the locus query. Overlap is a geometric
+// description relative to that transcript, not a prediction of an expressed isoform.
+function transcriptContext(row, tx) {
+  const {lo, hi} = row;
+  const overlaps = ([a, b]) => Math.max(0, Math.min(hi, b) - Math.max(lo, a) + 1);
+  const exons = tx.exons;
+  const intron = exons.findIndex(([a, b], i) => b < lo && exons[i + 1]?.[0] > hi);
+  if (intron >= 0) {
+    const n = row.strand === '-' ? exons.length - 1 - intron : intron + 1;
+    const exact = exons[intron][1] + 1 === lo && exons[intron + 1][0] - 1 === hi;
+    return (exact ? 'Matches intron ' : 'Within intron ') + n + ' between exons ' + n + ' and ' + (n + 1) + '.';
+  }
+  const bases = exons.reduce((total, interval) => total + overlaps(interval), 0);
+  if (!bases) return 'Outside the displayed transcript.';
+  const full = exons.filter(([a, b]) => a >= lo && b <= hi).length;
+  const coding = tx.cds?.reduce((total, interval) => total + overlaps(interval), 0);
+  return 'The junction spans ' + fmt(bases) + ' exonic bp' +
+    (full ? ', including ' + full + ' complete exon' + (full > 1 ? 's' : '') : '') +
+    (coding ? ' (' + fmt(coding) + ' coding bp)' : '') + ' in this transcript.';
+}
+
+// Keep a whole-gene locator above the magnified intron, including on narrow screens.
+function geneMap(width, row, model) {
+  const {lo, hi} = junctionBounds(row, model, 'gene');
+  const tx = model.transcripts[0];
+  const labelWidth = width < 650 ? 78 : 190;
+  const x = n => labelWidth + (width - labelWidth - 16) * (n - lo) / (hi - lo);
+  const svg = svgNode('svg', {
+    viewBox: '0 0 ' + width + ' 48', width: '100%', role: 'img',
+    'aria-label': tx.transcript_id + ' exons and selected junction at gene scale',
+  });
+  svgNode('text', {x: 8, y: 21, class: 'ja-svg-track-title'}, svg, 'Gene ' + (row.strand === '-' ? '←' : '→'));
+  svgNode('text', {x: 8, y: 38, class: 'ja-svg-track-sub'}, svg, fmtSpan(model.lo, model.hi));
+  svgNode('path', {d: 'M' + x(tx.exons[0][0]) + ' 20H' + x(tx.exons.at(-1)[1] + 1), stroke: '#9eb0b7'}, svg);
+  const color = row.reference === 'pair' ? EVIDENCE_COLORS.pair : EVIDENCE_COLORS.outside;
+  const start = x(row.lo), end = x(row.hi + 1);
+  svgNode('rect', {x: start - 2, y: 5, width: end - start + 4, height: 24, fill: color, opacity: 0.16}, svg);
+  svgNode('path', {d: 'M' + (start - 2) + ' 6H' + (end + 2), stroke: color, 'stroke-width': 3}, svg);
+  const labels = [];
+  tx.exons.forEach(([a, b], i) => {
+    const n = row.strand === '-' ? tx.exons.length - i : i + 1;
+    const touches = b === row.lo - 1 || a === row.hi + 1;
+    const block = svgNode('rect', {
+      x: x(a), y: 13, width: Math.max(3, x(b + 1) - x(a)), height: 14,
+      fill: touches ? EVIDENCE_COLORS.boundary : EVIDENCE_COLORS.exon,
+    }, svg);
+    svgNode('title', {}, block, 'Exon ' + n + ' · ' + fmt(a) + '–' + fmt(b));
+    const center = (x(a) + x(b + 1)) / 2;
+    const previous = labels.at(-1);
+    if (previous && center - previous.x < 46) previous.end = n;
+    else labels.push({x: center, start: n, end: n});
+  });
+  for (const label of labels) {
+    const numbers = label.start === label.end ? label.start : label.start + '–' + label.end;
+    svgNode('text', {x: Math.min(width - 25, label.x), y: 41, 'text-anchor': 'middle', class: 'ja-svg-tick'}, svg, numbers);
+  }
+  return svg;
+}
+
+export function structurePreview(models, id) {
+  let wholeGene = false;
+  const map = el('div', {className: 'ja-gene-map'});
+  const frame = el('div', {className: 'ja-figure-frame'});
+  const description = el('span');
+  const compactLabel = el('small', {className: 'ja-muted'});
+  const toggle = el('button', {type: 'button', className: 'ja-link', onClick: () => {
+    wholeGene = !wholeGene;
+    draw();
+  }});
+  const legend = el('div', {className: 'ja-fig-legend ja-structure-key'},
+    el('span', {className: 'ja-lg-exon'}, 'Exon'),
+    models.cds?.length ? el('span', {className: 'ja-lg-cds'}, 'Coding sequence') : null,
+    el('span', {className: 'ja-lg-touch'}, 'Shared boundary'));
+  const panel = el('div', {className: 'ja-structure'},
+    el('div', {className: 'ja-structure-head'}, description, legend, toggle), map, compactLabel, frame);
+  const exons = models.exons.map(e => [e.lo, e.hi]);
+  const tx = {transcript_id: models.selected, exons, cds: models.cds};
+  const selected = models.transcripts.find(t => t.transcript_id === models.selected);
+  const gene = models.genes.find(g => g.gene_id === selected?.gene_id);
+  let row, label, model;
+  function draw() {
+    if (!row || !frame.clientWidth) return;
+    toggle.textContent = wholeGene ? 'Zoom to junction' : 'Show whole gene';
+    map.replaceChildren();
+    if (!wholeGene && model) map.append(geneMap(frame.clientWidth, row, model));
+    const view = junctionBounds(row, model, wholeGene ? 'gene' : 'local');
+    compactLabel.hidden = frame.clientWidth >= 1040;
+    compactLabel.textContent = [label, row.chrom, fmtSpan(row.lo, row.hi), model && models.selected].filter(Boolean).join(' · ');
+    junctionFigure(frame, row, model, {
+      weight: 1, palette: EVIDENCE_COLORS, showCDS: true, label, view, clipId: id + '-clip',
+    });
+  }
+  new ResizeObserver(draw).observe(frame);
+  return {panel, show(next, title) {
+    label = title;
+    row = next;
+    const sameGene = gene && gene.strand === row.strand && exons.length && gene.lo <= row.hi && gene.hi >= row.lo;
+    model = sameGene ? {...gene, transcripts: [tx]} : null;
+    legend.hidden = toggle.hidden = !model;
+    description.textContent = model
+      ? gene.symbol + ' · ' + exons.length + ' exons · ' + transcriptContext(row, tx)
+      : 'No matching reference transcript selected for this strand.';
+    draw();
+  }};
 }
 
 // Usage tiles shown in each cohort card.

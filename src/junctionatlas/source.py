@@ -599,11 +599,19 @@ def profile(c, config, i, cohort, field, ids):
             if cohort["cohort"] in ("gtex", "ccle")
             else PROFILE_MAX_GROUPS
         )
+    # Keep examples within the same eligible, filtered population as the heatmap.
+    examples = ", min(rail_id, 2) AS examples" if field == "study" else ""
+    metadata = ", st.title, s.examples" if field == "study" else ""
+    study_join = (
+        "LEFT JOIN studies st ON st.dataset=? AND st.study=s.label"
+        if field == "study"
+        else ""
+    )
     # Rank groups by distinct supporting runs before expanding their per-junction cells.
     data = rows(
         c,
         f"""WITH eligible AS (
-            SELECT {group} AS label, count(*) AS eligible FROM s{i}
+            SELECT {group} AS label, count(*) AS eligible{examples} FROM s{i}
             WHERE junction_count>0 GROUP BY 1
         ), qualifying AS (
             SELECT {group} AS label, id, rail_id, reads FROM hit{i}
@@ -612,7 +620,7 @@ def profile(c, config, i, cohort, field, ids):
             SELECT label, count(DISTINCT rail_id) AS supporting_runs
             FROM qualifying GROUP BY 1
         ), selected AS (
-            SELECT e.label, e.eligible, coalesce(s.supporting_runs, 0) AS supporting_runs,
+            SELECT e.*, coalesce(s.supporting_runs, 0) AS supporting_runs,
                 count(*) OVER () AS total
             FROM eligible e LEFT JOIN support s ON e.label IS NOT DISTINCT FROM s.label
             ORDER BY supporting_runs DESC, e.eligible DESC, e.label NULLS LAST LIMIT ?
@@ -624,13 +632,39 @@ def profile(c, config, i, cohort, field, ids):
             SELECT label, list(struct_pack(id := id, hits := hits, reads := reads)) AS cells
             FROM counts GROUP BY 1
         )
-        SELECT s.label, s.eligible, s.total, c.cells
+        SELECT s.label, s.eligible, s.total, c.cells{metadata}
         FROM selected s LEFT JOIN cells c ON s.label IS NOT DISTINCT FROM c.label
+        {study_join}
         ORDER BY s.supporting_runs DESC, s.eligible DESC, s.label NULLS LAST""",
-        [[identifier for identifier in ids if identifier is not None], ceiling],
+        [
+            [identifier for identifier in ids if identifier is not None],
+            ceiling,
+            *([cohort["dataset"]] if study_join else []),
+        ],
     )
     if data:
         result["total"] = data[0]["total"]
+    if field == "study" and data:
+        titles = {}
+        with samples.attached(c, config) as sample_db:
+            if sample_db:
+                titles = dict(
+                    c.execute(
+                        f"""SELECT rail_id, title FROM {sample_db}.sample_info
+                        WHERE dataset=? AND rail_id IN (SELECT unnest(?::UINTEGER[]))
+                        AND title IS NOT NULL""",
+                        [
+                            cohort["dataset"],
+                            [rid for row in data for rid in row["examples"]],
+                        ],
+                    ).fetchall()
+                )
+        for row in data:
+            row["sample_titles"] = list(
+                dict.fromkeys(
+                    titles[rid] for rid in row.pop("examples") if titles.get(rid)
+                )
+            )
     run_metadata = {}
     if field == "run" and data:
         with samples.attached(c, config) as sample_db:

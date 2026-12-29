@@ -208,9 +208,14 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         page.route("https://atlas3.test/**", serve)
         page.goto("https://atlas3.test/?q=ALPHA&tab=novel&novel_mode=rare")
         ranked = page.locator("#ja-novel-ranked")
-        rank_controls = page.get_by_role("group", name="Novel candidate ranking")
+        rank_controls = page.get_by_role("group", name="Candidate source")
         ranked.get_by_role("button", name=finding).wait_for()
-        assert rank_controls.get_by_role("button", name="Rare and specific").get_attribute("aria-pressed") == "true"
+        assert ranked.get_by_label("Order by").input_value() == "rare"
+        chart = ranked.locator(".ja-junction-figure")
+        chart.wait_for()
+        assert "donor 250" in chart.text_content()
+        assert "50 exonic bp" in ranked.locator(".ja-structure-head").inner_text()
+        assert ranked.get_by_label("Evidence tier").is_visible()
         assert ranked.get_by_role("cell", name="73.00").is_visible()
         assert ranked.get_by_text("SRP-A", exact=True).is_visible()
         assert ranked.get_by_text("RNA-seq", exact=True).is_visible()
@@ -218,17 +223,30 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         assert ranked.get_by_text("Rare score balances", exact=False).is_visible()
         assert any(q.get("order") == "rare" and q.get("kind") == "novel" for q in seen)
 
-        rank_controls.get_by_role("button", name="Replicated differences").click()
+        ranked.get_by_label("Order by").select_option("replicated")
         ranked.get_by_role("cell", name="38.00").wait_for()
         export_url = ranked.get_by_role("link", name="Export returned rows TSV").get_attribute("href")
         assert "order=replicated" in export_url and "kind=novel" in export_url
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.wait_for_function("""() => {
+          const plot = document.querySelector('#ja-novel-ranked .ja-junction-figure');
+          if (!plot || plot.viewBox.baseVal.width > 390) return false;
+          const [left, right] = [...plot.querySelectorAll('.ja-fig-end')].map(e => e.getBoundingClientRect());
+          return left.bottom <= right.top && left.left >= 0 && right.right <= innerWidth;
+        }""")
+        slider = ranked.get_by_role("slider", name="Scroll columns of novel junctions")
+        slider.press("End")
+        assert ranked.locator(".ja-table-scroll").evaluate("e => e.scrollLeft > 0")
         page.set_viewport_size({"width": 1720, "height": 900})
 
         rank_controls.get_by_role("button", name="Live cohort").click()
         live = page.locator("#ja-novel-live")
         live.get_by_role("button", name=finding).wait_for()
+        assert rank_controls.get_by_role("button", name="Live cohort").get_attribute("aria-pressed") == "true"
+        rank_controls.get_by_role("button", name="All human samples").click()
+        assert ranked.get_by_label("Order by").input_value() == "replicated"
+        rank_controls.get_by_role("button", name="Live cohort").click()
         live.get_by_label("Snaptron flag").select_option("unannotated")
         live.get_by_role("button", name=finding).click()
         page.locator("#ja-junction-heading").wait_for()
@@ -310,8 +328,30 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         region.get_by_label("Order by").select_option("rare")
         region.get_by_role("cell", name="73.00").first.wait_for()
         assert "highlights_order=rare" in page.url
-        region.get_by_text("More filters", exact=True).click()
-        assert region.get_by_role("button", name="Too few samples to compare").is_visible()
+        assert "undefined" not in region.inner_text()
+        assert "Too few samples to compare" in region.get_by_label("Evidence badge").text_content()
+        with page.expect_response(lambda response: "badge=Switch" in response.url):
+            region.get_by_label("Evidence badge").select_option("Switch")
+
+        page.goto("https://atlas3.test/?q=ALPHA&tab=compare&compare=")
+        comparison = page.locator("#ja-compare-panel")
+        study = comparison.get_by_role("link", name="SRPA")
+        study.hover()
+        assert "Study A" in comparison.get_by_role("tooltip").inner_text()
+        study.press("Escape")
+        assert not comparison.get_by_role("tooltip").is_visible()
+        comparison.get_by_label("Search rows").fill("Study B")
+        assert comparison.locator("tbody tr").count() == 1
+        comparison.get_by_label("Eligible ≥").fill("3")
+        assert comparison.locator("tbody tr").count() == 0
+        comparison.get_by_role("button", name="Reset rows").click()
+        comparison.get_by_label("Heatmap column").select_option("1")
+        assert "Junction 2" in comparison.locator(".ja-structure").inner_text()
+        assert "chr1:100-250:-" in comparison.locator(".ja-junction-figure").get_attribute("aria-label")
+        comparison.get_by_label("Detection % ≤").fill("0")
+        assert "0 with detection at column 2" in comparison.locator(".ja-heat-summary").inner_text()
+        comparison.get_by_label("Detected ≥").fill("1")
+        assert comparison.locator("tbody tr").count() == 0
 
         page.goto("https://atlas3.test/?tab=discover&discover_order=replicated")
         hub = page.locator("#ja-atlas-hub")
@@ -326,8 +366,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         # The default view ranks each class separately and keeps its filters in the URL.
         page.goto("https://atlas3.test/?tab=discover")
         hub.get_by_role("button", name="Split (1 known · 1 novel)").wait_for()
-        assert not hub.get_by_label("Evidence tier").is_visible()
-        hub.get_by_text("More filters", exact=True).click()
+        assert hub.get_by_label("Evidence tier").is_visible()
         hub.get_by_label("Evidence tier").select_option("Supported")
         page.wait_for_url("**discover_tier=Supported**")
         hub.get_by_role("button", name="Novel only").click()
@@ -335,8 +374,7 @@ def test_atlas3_rankings_and_evidence(request, tmp_path, monkeypatch):
         page.reload()
         hub.get_by_text("1 shown of 1 returned").wait_for()
         assert hub.get_by_role("button", name="Novel only").get_attribute("aria-pressed") == "true"
-        # An active filter keeps its section open after a reload.
-        assert hub.get_by_text("More filters (1 active)").is_visible()
+        assert hub.get_by_label("Evidence tier").is_visible()
         assert hub.get_by_label("Evidence tier").input_value() == "Supported"
         assert seen[-1]["kind"] == "novel" and seen[-1]["tier"] == "Supported"
         page.go_back()
